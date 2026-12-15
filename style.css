@@ -4080,6 +4080,8 @@ body.reduce-motion .pg-bubble, body.reduce-motion .pg-banner { transition: opaci
   .pg-bar { gap: 8px; padding: 8px 10px; }
   .pg-chips .bj-chip { width: 40px; height: 40px; }
   .pg-actions .pg-go { min-width: 120px; font-size: 14px; }
+}
+
 /* ===== 🦹 Dave's Big Score (the heist) ===== */
 html:has(> body.in-heist) { overflow: hidden; }
 /* the whole screen: no top bar, no phone, just you, a balaclava and some lasers */
