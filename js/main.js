@@ -26,6 +26,7 @@ import { createBlackjack } from './blackjack.js';
 import { createTableLife } from './tablelife.js';
 import { createGirlfriend, WHO } from './girlfriend.js';
 import { createNight } from './night.js';
+import { createStonks } from './stonks.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -782,6 +783,7 @@ document.addEventListener('keydown', (e) => {
 
 async function spin() {
   if (spinning) return;
+  if (stonks.halted()) return toast('📉 TRADING HALTED. The circuit breaker needs 3 seconds. So do you.');
   if (!bets.size) return toast('Place a bet first');
   const min = perkMin();
   if (totalBets() < min) return toast(`${goals.perk('whale') ? '🐋 Whale mode' : '🎩 The high-roller table'}: minimum ${money(min)} a spin. You have ${money(totalBets())} down.`);
@@ -1465,11 +1467,28 @@ function travelTo(id) {
   } else if (id === 'roulette') slots.hide({ quick: true });
 }
 
+// ---------- 📉 $YOU on the fake stock exchange (and the Leaderboard of Shame) ----------
+const stonks = createStonks({
+  bar: document.querySelector('.topbar'),
+  store,
+  sound,
+  booze,
+  dave,
+  gf,
+  wallet,
+  levels,
+  phone: () => phone,
+  getBalance: () => balance,
+  // the circuit breaker waits: never mid-spin, mid-hand, over YOU DIED or with ALL IN armed
+  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy(),
+});
+
 // every app on the phone (the grid, in order; dock apps sit along the bottom)
 [
   settings.app('style'),
   settings.app('store'),
   settings.app('goals'),
+  stonks.app,
   createRoadmap({ store, sound }),
   createMap({
     sound,

@@ -7,7 +7,7 @@ const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 
 export function createNight({ store }) {
-  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [] });
+  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], crash: 0, ath: 0 });
   let log = { ...fresh(), ...store.get('fr.night', {}) };
   const save = () => store.set('fr.night', log);
   const bump = (fn) => (fn(log), save());
@@ -20,6 +20,9 @@ export function createNight({ store }) {
   on('drink', (e) => bump((l) => (l.drinks++, e.bottle && l.bottles++)));
   on('ufo', (e) => bump((l) => (l.ufo += e.amount || 0)));
   on('grandma', (e) => bump((l) => (l.grandma += e.amount || 0)));
+  // 📉 the fake stock exchange: the worst crash (in %) and the best all-time high
+  on('crash', (e) => bump((l) => (l.crash = Math.max(l.crash, e.pct))));
+  on('ath', (e) => bump((l) => (l.ath = Math.max(l.ath, e.amount))));
   on('blackjack', (e) => bump((l) => {
     if (e.type === 'counted') l.counted = true;
     if (e.type === 'natural') l.naturals++;
@@ -41,8 +44,10 @@ export function createNight({ store }) {
     if (slap) h.push(`SLAP HEARD ACROSS CASINO FLOOR; ${(slap.name || 'PARTNER').toUpperCase()} "SAW EVERYTHING"`);
     if (log.ufo) h.push(`UFO BEAMS UP ${money(log.ufo)} IN CHIPS. CASINO: "IT'S IN THE T&Cs"`);
     if (log.counted) h.push('CARD COUNTER ESCORTED FROM BLACKJACK TABLE BY PIT BOSS');
+    if (log.crash) h.push(`$YOU PLUNGES ${log.crash}%; ANALYSTS BLAME "RED, ALWAYS RED"`);
     if (log.bigLoss >= 500) h.push(`LOCAL GAMBLER LOSES ${money(log.bigLoss)} ON A SINGLE BET`);
     if (log.bigWin >= 500) h.push(`LOCAL GAMBLER WINS ${money(log.bigWin)}, SPENDS IT ON NOTHING SENSIBLE`);
+    if (log.ath) h.push(`$YOU HITS ALL-TIME HIGH OF ${money(log.ath)}; DAVE ASKS TO BORROW SOME`);
     if (log.grandma) h.push(`GRANDMA CONFISCATES ${money(log.grandma)} "FOR SAFEKEEPING"`);
     if (log.bottles) h.push(`${log.bottles} BOTTLE${log.bottles > 1 ? 'S' : ''} OF CHAMPAGNE POPPED; SPARKLERS "EVERYWHERE"`);
     if (log.drinks >= 5) h.push(`BAR RUNS LOW AFTER ONE CUSTOMER ORDERS ${log.drinks} DRINKS`);
