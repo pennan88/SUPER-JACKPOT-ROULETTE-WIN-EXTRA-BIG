@@ -33,6 +33,15 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
+  { v: '2.1', name: 'Bad Decisions', date: 'Dec 15, 2026', items: [
+    ['🦹', "Dave's Big Score: Dave has a plan. Recruit Grandma and Marco by text, then dodge lasers, crack the vault and flee on a mobility scooter."],
+    ['🏛️', 'The House: buy the casino 1% at a time. At 51% rename it, fire the waiter, pick the felt, and fight off Preston.'],
+    ['🌀', 'The Blackout Dream: one drink past Wasted and you wake up as the ball, on a wheel the size of a planet.'],
+    ['🎡', 'Wheel of Misfortune: a live game show grabs you from the table. Spin the wheel, win a goat, play Deal or Dave.'],
+    ['🍺', 'Beer Pong vs Dave: 🍾 Drinks → Bar games. Every cup you lose, you drink. So does your aim.'],
+    ['📱', 'Drunk dialing: your phone texts Mom by itself. Beer goggles. Unsend never works. You may wake up with a tattoo.'],
+    ['🏆', 'Eight new trophies, including "Ocean\'s Eleventy" and "No Ragrets".'],
+  ] },
   { v: '2.0', name: 'The Big Night Out', date: 'Dec 15, 2026', items: [
     ['🐂', "Ol' Payout: a mechanical bull welded out of a slot machine. On the 🗺️ Map. Lean, or else."],
     ['📢', 'Happenings: fire drills, DJ Mild Sauce, blackouts, happy hour, a pigeon. Ding-dong.'],

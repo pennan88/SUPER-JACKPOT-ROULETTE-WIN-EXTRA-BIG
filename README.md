@@ -263,6 +263,24 @@ Walk to **🐂 Ol' Payout** on the map: a mechanical bull welded out of a retire
 
 Every 4 seconds it gets wilder: **BUCK MODE → SPIN CYCLE → DISCO**. At ×50 the warranty expires. Drunk? You lean late. Wasted? Left is a social construct. Stay on for 8 seconds for a trophy: **Eight Seconds**.
 
+### 🦹 DAVE'S BIG SCORE
+Play long enough and Dave texts: **"bro. i have a plan 🦹"**. Recruit a crew over text: **Grandma** drives (extra life), **Marco** puts the lasers on eco mode, your date keeps lookout (say no and ❤️ drops). Then the night: dodge a **laser corridor**, crack the **vault dial** (the code is your last 3 roulette numbers, on a napkin, under a beer stain), and weave **Grandma's mobility scooter** past security and one very committed wet-floor sign. Get away clean for up to $5,000 and a balaclava. Get caught and you're walked out. Dave always gets away.
+
+### 🏛️ BECOME THE HOUSE
+The **🏛️ The House** app sells you Club Jackpot 1% at a time, each share pricier than the last. Shareholders get a cut of what the other gamblers lose, every minute, never much. At **51%** it's yours: put your name on the sign, fire the waiter (he leaves with a box), ban Dave (he comes back in a moustache), pick the felt. Then Preston starts buying you out through seventeen shell companies. Bribe the board. Grandma likes cookies.
+
+### 🌀 THE BLACKOUT DREAM
+Already Wasted and you take one more? You pass out face-down on the felt and wake up as the ball, on a roulette wheel the size of a planet. Roll into a pocket of your choice before the dream ends: dream money is real money (once a day). Dave floats by as a balloon. The waiter walks upside down across the sky and, for the first time ever, stops at your table.
+
+### 🎡 WHEEL OF MISFORTUNE
+Every so often the lights drop, a spotlight finds you and the **ON AIR** sign comes on. Congratulations: you're on live TV. Buy in (or chicken out in front of a cardboard audience), then yank the giant wheel and pray it doesn't say **BANKRUPT**. Win a goat? Trade it in **DEAL OR DAVE**: three Daves, three briefcases, one IOU. Your host, Chip Chipperson, has never been sorry about anything.
+
+### 🍺 BEER PONG VS DAVE
+Open 🍾 Drinks → **🍺 Bar games** and Dave is waiting in the back room, six red cups at each end. Drag back and let go to lob. A bounce shot counts as two cups (house rules), and you get one re-rack at three cups. Lose a cup and you drink. The drunker you get, the more your aim sways in a figure-8. Dave drinks too: a few beers make him better (*"I'm in the zone…"*), a few more don't (*"…what zone"*). Win pays 2×.
+
+### 📱 DRUNK DIALING
+Get Drunk 🥴 and your phone starts texting people by itself. Mom. Grandma. Your boss. *"I love Yoghurt."* Wasted 🤪 and it calls them, with a hang-up button the size of a crumb. Everyone at the table gets weirdly attractive (*"Grandma looking kinda 🔥 tonight"*). The next morning you see everything you sent, and Unsend fails a new way every time. Big nights end in a tattoo. **No Ragrets.**
+
 ### 👛 THE WALLET & ⭐ LEVELS
 Fake cards buy chips, not crowns. The store only takes money from your **👛 wallet** (top bar; tap it to open the 🏦 Bank), and you fill it by **cashing out** casino chips in the Bank at **$10 in chips = $1 in the wallet**, up to a **daily limit** of wallet money ($300 at level 1, +$100 per level, resets at midnight). Watch the bills fly into a 3D leather wallet.
 
@@ -272,7 +290,7 @@ Every bet you make (one spin, on roulette or the slots) earns **XP**. Bigger bet
 Your phone has a **🏆 Goals** app:
 
 - **Daily challenges**: three a day (the same three for everyone), like *hit a straight-up number*, *win 2 spins in a row*, *order bottle service* or *lose 5 spins (we believe in you)*. Each pays XP and wallet money; finish all three for a bonus.
-- **Achievements**: twenty-eight of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
+- **Achievements**: thirty-six of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
 - **🎟️ Loyalty card**: one stamp for every $100 you lose. Fill all ten and redeem it: a rubber stamp slams down **REDEEMED**, the card flips over, and your prize is… **nothing**. Thank you for your loyalty.
 - **Level perks**: **🛋️ VIP booth** at level 5 (bottle service 20% off), **🎩 High-roller table** at level 10 (red velvet felt and velvet ropes around the wheel, minimum $100 a spin, ×1.5 XP), **🥂 High-limit blackjack** at level 12 (burgundy felt, a new dealer, $500 minimum, ×1.5 XP) and **🐋 Whale mode** at level 15 (enormous chips and an inflatable whale bobbing behind the wheel, minimum $1,000 a spin, ×2 XP). Switch the last three on and off whenever you like.
 
@@ -424,6 +442,12 @@ js/slots.js           DRAGON RUSH WIN BIG: tumbles, markers, free spins, buy bon
 js/rush-math.js       the slot maths: clusters, wilds, tumbles, ×1024 spots, the 10 markers
 js/slots3d.js         the 3D slot: gems, markers, pagoda gate, sky, the serpent dragon
 js/music.js           the procedural Vegas big-band loop
+js/heist.js           DAVE'S BIG SCORE: the group chat, the crew, the three stages (+ heist3d.js, heist-math.js)
+js/house.js           the 🏛️ The House app: shares, dividends, owner powers, takeovers (+ house-math.js)
+js/dream.js           the blackout dream: you are the ball (+ dream3d.js, dream-math.js)
+js/gameshow.js        WHEEL OF MISFORTUNE and DEAL OR DAVE (+ gameshow3d.js, gameshow-math.js)
+js/pong.js            beer pong vs Dave in the back room (+ pong3d.js, pong-math.js)
+js/drunkdial.js       drunk texts and calls, beer goggles, the regrets, tattoos (+ drunkdial-math.js)
 scripts/dev-server.js tiny zero-dependency local server (not deployed)
 scripts/simulate-slots.mjs  plays Dragon Rush a few hundred thousand times to check the return
 scripts/check-*.mjs   quick self-checks for the newer features' maths (run each with node)
