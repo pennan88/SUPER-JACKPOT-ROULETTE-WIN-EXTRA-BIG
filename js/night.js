@@ -7,7 +7,7 @@ const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 
 export function createNight({ store }) {
-  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0 });
+  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null });
   let log = { ...fresh(), ...store.get('fr.night', {}) };
   const save = () => store.set('fr.night', log);
   const bump = (fn) => (fn(log), save());
@@ -35,6 +35,11 @@ export function createNight({ store }) {
 
   // 🎩 Preston's duel: 'duel-won' (you got the ring) or 'duel-lost' (he got your hat)
   on('rival', (e) => e.type.startsWith('duel') && bump((l) => (l.duel = e.type)));
+  // 🏛️ you bought the casino ('owner'), then fired the waiter ('fired')
+  on('house', (e) => {
+    if (e.type === 'owner') bump((l) => (l.house = l.house || 'owner'));
+    if (e.type === 'fired' && e.who === 'waiter') bump((l) => (l.house = 'fired'));
+  });
 
   /** Headlines, the biggest story first. */
   function headlines() {
@@ -44,6 +49,7 @@ export function createNight({ store }) {
     const dumped = last('dumped');
     const broke = last('breakup');
     const slap = last('slapped');
+    if (log.house) h.push(log.house === 'fired' ? 'LOCAL GAMBLER BUYS CASINO, FIRES WAITER' : 'LOCAL GAMBLER BUYS CASINO; WAITER "NERVOUS"');
     if (wed) h.push(`LOCAL GAMBLER MARRIES ${(wed.name || 'STRANGER').toUpperCase()} IN VEGAS CHAPEL`);
     if (dumped) h.push(`${(dumped.name || 'DATE').toUpperCase()} DUMPS LOCAL GAMBLER BY TEXT`);
     if (broke) h.push(`GAMBLER BREAKS ${(broke.name || 'SOMEONE').toUpperCase()}'S HEART AT ROULETTE TABLE`);

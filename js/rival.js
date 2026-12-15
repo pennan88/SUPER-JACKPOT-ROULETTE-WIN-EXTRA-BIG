@@ -55,8 +55,9 @@ const BUSBOY_TEXTS = ['the agency says I must "clear glasses" now. which glasses
  * @param take(amount, point) / give(amount, point)  chips to him and back, flying across the screen
  * @param isIdle()   nothing else is going on at the table
  * @param phone()    the phone, once there is one (for the badge)
+ * @param banned()   🏛️ you own the casino and threw him off the premises
  */
-export function createRival({ wheel, stage, store, sound, toast, gf, dave, look, getBalance, myBets, take, give, isIdle, phone }) {
+export function createRival({ wheel, stage, store, sound, toast, gf, dave, look, getBalance, myBets, take, give, isIdle, phone, banned = () => false }) {
   let state = { ...fresh(), ...store.get('fr.rival', {}) };
   const save = () => store.set('fr.rival', state);
 
@@ -121,7 +122,7 @@ export function createRival({ wheel, stage, store, sound, toast, gf, dave, look,
   }
 
   function come(force = false) {
-    if (him || (visited && !force)) return;
+    if (him || banned() || (visited && !force)) return;
     visited = true;
     offers = 0;
     idleT = 0;

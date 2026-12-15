@@ -46,8 +46,15 @@ function roundedRect(w, h, r) {
 }
 
 // ---------- textures ----------
-// the felt's colours: classic green, or red velvet for the high-roller table
-const FELTS = { classic: ['#15864c', '#073d22'], highroller: ['#9a1832', '#3a0612'] };
+// the felt's colours: classic green, red velvet for the high-roller table, and the rest for 🏛️ the owner
+export const FELTS = {
+  classic: ['#15864c', '#073d22'],
+  highroller: ['#9a1832', '#3a0612'],
+  royal: ['#1f56b8', '#0a1c48'],
+  flamingo: ['#d2448a', '#4f0c2c'],
+  midnight: ['#3a3a46', '#0b0b10'],
+  aubergine: ['#6a2a9a', '#22093a'],
+};
 
 function feltTexture(renderer, style = 'classic') {
   const W = 2048;
@@ -550,10 +557,10 @@ export function buildScenery(scene, renderer, opts = {}) {
   const felts = {};
   let feltStyle = 'classic';
   return {
-    /** Swap the felt: 'classic' or 'highroller'. */
+    /** Swap the felt: any key of FELTS ('classic', 'highroller', …). */
     setFelt(style) {
       const f = animated.felt;
-      if (!f || style === feltStyle) return;
+      if (!f || style === feltStyle || !FELTS[style]) return;
       felts[feltStyle] ??= f.material.map;
       f.material.map = felts[style] ??= feltTexture(renderer, style);
       f.material.needsUpdate = true;

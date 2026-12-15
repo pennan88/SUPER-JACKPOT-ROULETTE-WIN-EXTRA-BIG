@@ -22,6 +22,7 @@ const JUNK = [
   { sym: 'SHRMP', px: 1.5, note: '🦐' },
   { sym: 'DAVECOIN', px: 0.04, note: '' },
   { sym: 'HOUSE', px: 9999, note: 'always wins', up: true },
+  { sym: 'CLUB', px: 1000, note: 'Club Jackpot · buy it in 🏛️ The House' },
 ];
 
 /**

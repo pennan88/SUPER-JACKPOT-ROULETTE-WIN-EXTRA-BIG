@@ -32,6 +32,7 @@ import { createMartingale } from './strategy.js';
 import { createHappenings } from './happenings.js';
 import { createStonks } from './stonks.js';
 import { createRival } from './rival.js';
+import { createHouse } from './house.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -1048,7 +1049,7 @@ const booze = createBar({
     render();
   },
 });
-startWaiter({
+const waiter = startWaiter({
   stage: document.querySelector('.stage'),
   canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)) && !slots?.isOpen(),
   onClink: () => sound.clink(),
@@ -1159,6 +1160,7 @@ document.body.classList.toggle('reduce-motion', prefs.reduceMotion);
 // your win style, flying out over every win (roulette and slots)
 const flair = createFlair();
 let phone = null; // created further down; the store plays ringtones through it
+let house = null; // 🏛️ created further down too; the owner's felt beats the perks' felt
 
 // ---------- 🏆 daily challenges, achievements, the loyalty card, level perks ----------
 const goals = createGoals({
@@ -1182,6 +1184,7 @@ function applyPerks() {
   const hr = goals.perk('highroller');
   const whale = goals.perk('whale');
   decor.set({ highroller: hr, whale });
+  house?.felt();
   document.body.classList.toggle('high-roller', hr);
   document.body.classList.toggle('whale-mode', whale);
 }
@@ -1440,6 +1443,24 @@ const rival = createRival({
   give: giveChips,
   isIdle: tableIdle,
   phone: () => phone,
+  banned: () => house?.banned('preston'),
+});
+
+// ---------- 🏛️ The House: buy Club Jackpot 1% at a time, then run it ----------
+house = createHouse({
+  store,
+  sound,
+  toast,
+  stage: document.querySelector('.stage'),
+  getBalance: () => balance,
+  take: takeChips,
+  give: giveChips,
+  isIdle: tableIdle,
+  phone: () => phone,
+  waiter,
+  setFelt: (s) => wheel.scenery.setFelt?.(s),
+  baseFelt: () => (goals.perk('highroller') ? 'highroller' : 'classic'),
+  dave,
 });
 
 phone = createPhone({
@@ -1630,6 +1651,7 @@ const stonks = createStonks({
   }),
   bank.app,
   rival.app,
+  house.app,
   settings.app('settings'),
 ].forEach((app) => phone.add(app));
 

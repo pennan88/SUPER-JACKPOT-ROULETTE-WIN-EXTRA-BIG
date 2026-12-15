@@ -3907,3 +3907,33 @@ body.reduce-motion .rd-gauge::before { animation: none; }
 .rm-ver.open .rm-ver-head em { rotate: 180deg; }
 .rm-ver .rm-list { display: none; padding: 0 8px 10px; }
 .rm-ver.open .rm-list { display: flex; }
+
+/* ===== 👑 Become the House ===== */
+/* the app: your stake, the progress bar to 51%, and (once it's yours) the owner's desk */
+.hs-bar { height: 10px; margin: 10px 0 12px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.hs-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #b8862f, #ffe9a8); transition: width 0.4s; }
+.hs-buy { display: block; width: 100%; margin-top: 12px; }
+.hs-h { margin: 18px 0 8px; font-size: 13px; letter-spacing: 0.04em; color: var(--gold); }
+.hs-row { display: flex; gap: 6px; }
+.hs-name { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(0, 0, 0, 0.35); color: #fff; font: inherit; font-size: 16px; /* 16px: no zoom-on-focus on phones */ }
+.hs-staff { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 6px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); }
+.hs-staff > div { flex: 1; min-width: 0; }
+.hs-staff small { display: block; font-size: 11.5px; color: var(--muted); }
+.hs-staff .btn { flex: none; padding: 6px 10px; font-size: 12.5px; }
+.hs-felts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.hs-felt { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; border-radius: 12px; border: 2px solid transparent; background: rgba(255, 255, 255, 0.05); color: inherit; font-size: 11.5px; font-weight: 700; }
+.hs-felt i { width: 100%; height: 26px; border-radius: 8px; background: radial-gradient(circle, var(--a), var(--b)); }
+.hs-felt.on { border-color: var(--gold); }
+.hs-edge { padding: 0; }
+.hs-edge .msg-tab.on { background: var(--gold); border-color: var(--gold); color: #1a1205; }
+/* the takeover card: board members and their bribes */
+.house-talk { max-height: calc(100% - 32px); overflow-y: auto; }
+.ht-member { margin: 6px 0; padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); }
+.ht-member small { color: #d8c79a; font-size: 11.5px; }
+.ht-pick { display: flex; gap: 6px; margin-top: 6px; }
+.ht-pick .btn { flex: 1; padding: 6px 8px; font-size: 12.5px; }
+.ht-pick .btn.on { border-color: #e8c35a; background: rgba(232, 195, 90, 0.2); }
+.ht-votes { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #fff4d6; }
+/* the waiter's last lap: no drinks, one cardboard box */
+.waiter.fired .waiter-body::after { content: '📦'; position: absolute; left: 50%; top: 42%; font-size: 64px; transform: translateX(-50%); }
+.waiter.fired { cursor: default; }
