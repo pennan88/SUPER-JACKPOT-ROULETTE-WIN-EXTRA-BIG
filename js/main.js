@@ -27,6 +27,7 @@ import { createTableLife } from './tablelife.js';
 import { createGirlfriend, WHO } from './girlfriend.js';
 import { createNight } from './night.js';
 import { createMartingale } from './strategy.js';
+import { createHappenings } from './happenings.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -763,7 +764,10 @@ const wheel = new RouletteWheel($('wheel'), {
   // in 🐔 chicken mode the knocks squeak instead (chickenMode is defined with the store, further down)
   onTick: (v) => (chickenMode() ? sound.squeak(0.25 + 0.5 * v) : sound.tick(v)),
   onRoll: (speed, trackPos) => sound.rollUpdate(speed, trackPos),
-  onClack: () => (chickenMode() ? sound.squeak() : sound.clack()),
+  onClack: () => {
+    chickenMode() ? sound.squeak() : sound.clack();
+    happen.clack();
+  },
 });
 // Frames stop while the tab is hidden, so don't leave the roll droning
 document.addEventListener('visibilitychange', () => document.hidden && sound.rollUpdate(0, 0));
@@ -861,7 +865,7 @@ function settle(n) {
   const net = returned - staked;
   balance += returned;
   session += net;
-  levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, returned / staked, perkMult() * life.xpMult());
+  levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, returned / staked, perkMult() * life.xpMult() * happen.xpMult(n));
   emit('spin', { game: 'roulette', net, staked, multiple: returned / staked, straight, n, labels, balance, drunk: booze.level() });
   life.onSpin(net);
 
@@ -1368,6 +1372,21 @@ const life = createTableLife({
   onGrandma: (amount) => emit('grandma', { amount }),
 });
 
+// ---------- 📢 happenings: fire drills, DJ Mild Sauce, blackouts, happy hour, a pigeon ----------
+const happen = createHappenings({
+  stage: document.querySelector('.stage'),
+  sound,
+  toast,
+  booze,
+  isIdle: tableIdle,
+  getBalance: () => balance,
+  give: giveChips,
+  take: takeChips,
+  bet: (key) => placeBet(key),
+  hits: (key, n) => BETS[key].covers.includes(n),
+  openPhone: (app) => phone.open(app),
+});
+
 // the morning after: the paper (then a fresh night), your hotel room, and whoever you married
 function morningInfo() {
   const paper = night.headlines();
@@ -1440,7 +1459,8 @@ createVip({
     levels.drink(price, bottle);
     emit('drink', { price, bottle });
   },
-  discount: () => (goals.perk('booth') ? BOOTH_DISCOUNT : 0),
+  // the booth's 20% off bottles, or happy hour's half off everything, whichever is better
+  discount: (bottle) => Math.max(bottle && goals.perk('booth') ? BOOTH_DISCOUNT : 0, happen.discount()),
 });
 
 // ---------- 🎰 SLOTS (DING DING DING) ----------
