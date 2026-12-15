@@ -7,7 +7,7 @@ const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 
 export function createNight({ store }) {
-  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null, texts: {}, dream: null });
+  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null, texts: {}, dream: null, pongWin: false });
   let log = { ...fresh(), ...store.get('fr.night', {}) };
   const save = () => store.set('fr.night', log);
   const bump = (fn) => (fn(log), save());
@@ -30,6 +30,7 @@ export function createNight({ store }) {
   on('rodeo', (e) => e.type === 'thrown' && bump((l) => l.thrown++));
   // 📱 drunk texts: { to }, counted per person
   on('drunkdial', (e) => bump((l) => (l.texts = { ...l.texts, [e.to]: (l.texts[e.to] || 0) + 1 })));
+  on('pong', (e) => e.type === 'win' && bump((l) => (l.pongWin = true)));
   // love life: { type: 'yes' | 'married' | 'dumped' | 'breakup' | 'slapped', name }
   on('girlfriend', (e) => bump((l) => (l.love = [...l.love, { type: e.type, name: e.name }].slice(-6))));
   // 📢 happenings: { type: 'fire' | 'dj' | 'stack' | …, choice }, the last choice per type
@@ -73,6 +74,7 @@ export function createNight({ store }) {
     if (log.happen.dj && log.happen.dj !== 'ignored') h.push('DJ MILD SAUCE SPOTTED AT ROULETTE TABLE. WITNESSES: "HE WAS FINE"');
     if (log.crash) h.push(`$YOU PLUNGES ${log.crash}%; ANALYSTS BLAME "RED, ALWAYS RED"`);
     if (log.thrown) h.push(`GAMBLER THROWN BY SLOT MACHINE${log.thrown > 1 ? ` ${log.thrown} TIMES; HAT STILL MISSING` : ''}`);
+    if (log.pongWin) h.push("DAVE LOSES AT BEER PONG, BLAMES 'THE WIND'");
     if (log.bigLoss >= 500) h.push(`LOCAL GAMBLER LOSES ${money(log.bigLoss)} ON A SINGLE BET`);
     if (log.bigWin >= 500) h.push(`LOCAL GAMBLER WINS ${money(log.bigWin)}, SPENDS IT ON NOTHING SENSIBLE`);
     if (log.ath) h.push(`$YOU HITS ALL-TIME HIGH OF ${money(log.ath)}; DAVE ASKS TO BORROW SOME`);
