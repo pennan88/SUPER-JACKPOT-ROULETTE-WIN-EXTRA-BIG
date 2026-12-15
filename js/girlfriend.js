@@ -521,6 +521,8 @@ export function createGirlfriend({ wheel, store, sound, toast, booze, look, leve
     ended: () => state.ended || 'dumped',
     engaged: () => engaged,
     love: () => state.love,
+    /** someone else moves the ❤️ (a rival's joke lands) */
+    nudge: (d) => setLove(state.love + d),
     thread: () => state.thread,
     gifts: () => state.gifts,
     replies: REPLIES,

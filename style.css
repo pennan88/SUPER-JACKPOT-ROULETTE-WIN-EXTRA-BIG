@@ -3659,3 +3659,21 @@ body.reduce-motion .hype { animation: none; }
 .gf-warn { display: block; margin: -4px 0 10px; color: #ffb347; font-size: 12px; font-weight: 700; }
 .gf-act.breakup { flex: 0 0 auto; padding: 7px 10px; border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); }
 .gf-act.breakup.sure { flex: 1 1 100%; background: #8a1024; border-color: #ff6b81; color: #fff; }
+
+/* ===== 🎩 Preston Goldworth III, the rival ===== */
+/* his side-bet card borrows the pick-up card, but sits bottom left: he stands right of the wheel, and your date's card owns the right */
+.rival-talk { right: auto; left: 16px; background: rgba(14, 11, 4, 0.95); border-color: rgba(232, 195, 90, 0.65); }
+.rival-talk .gf-who { color: #e8c35a; }
+.rival-talk .gf-warn { color: #d8c79a; font-weight: 600; }
+.rival-talk .gf-lines .btn:hover { border-color: #e8c35a; }
+.rival-talk.duel { border-color: #ff4d4d; box-shadow: 0 0 0 2px rgba(255, 77, 77, 0.25), 0 12px 34px rgba(0, 0, 0, 0.55); }
+body.reduce-motion .rival-talk { animation: none; }
+.rival-bubble { background: #fff6dc; }
+.rival-bubble::after { border-top-color: #fff6dc; }
+/* his app on your phone: the record, his texts, a block button that blocks nothing */
+.v-rival { background: #0d0b06; }
+.rv-record { flex: none; display: grid; justify-items: center; gap: 2px; padding: 12px 14px; border-bottom: 1px solid rgba(232, 195, 90, 0.2); text-align: center; }
+.rv-record b { font-family: Cinzel, serif; font-size: 30px; color: #e8c35a; }
+.rv-record small { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.6; }
+.rv-record span { font-size: 13px; opacity: 0.85; }
+.rv-block { flex: none; margin: 8px 14px 12px; }

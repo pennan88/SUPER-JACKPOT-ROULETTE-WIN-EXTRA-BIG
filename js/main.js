@@ -26,6 +26,7 @@ import { createBlackjack } from './blackjack.js';
 import { createTableLife } from './tablelife.js';
 import { createGirlfriend, WHO } from './girlfriend.js';
 import { createNight } from './night.js';
+import { createRival } from './rival.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -1357,6 +1358,25 @@ const gf = createGirlfriend({
   },
 });
 
+// ---------- 🎩 Preston Goldworth III (old money, new hair, bets against you on purpose) ----------
+const rival = createRival({
+  wheel,
+  stage: document.querySelector('.stage'),
+  store,
+  sound,
+  toast,
+  gf,
+  dave,
+  look: () => settings.look(),
+  getBalance: () => balance,
+  // he takes the other colour: what's on the felt now, or what you just spun on
+  myBets: () => (bets.size ? bets : lastBets) || new Map(),
+  take: takeChips,
+  give: giveChips,
+  isIdle: tableIdle,
+  phone: () => phone,
+});
+
 phone = createPhone({
   gf,
   button: $('phoneBtn'),
@@ -1486,6 +1506,7 @@ function travelTo(id) {
     daveMet: () => dave.met(),
   }),
   bank.app,
+  rival.app,
   settings.app('settings'),
 ].forEach((app) => phone.add(app));
 
