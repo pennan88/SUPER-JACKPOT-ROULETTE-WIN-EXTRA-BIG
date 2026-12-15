@@ -64,6 +64,7 @@ export const CATALOG = [
   { id: 'tophat', slot: 'hat', name: 'Top Hat', emoji: '🎩', price: 500 },
   { id: 'davetie', slot: 'hat', name: "Dave's Tie", emoji: '👔', price: 777, note: 'Worn round the head. As Dave intended.' },
   { id: 'crown', slot: 'hat', name: 'High Roller Crown', emoji: '👑', price: 5000 },
+  { id: 'balaclava', slot: 'hat', name: 'Balaclava', emoji: '🦹', price: 3000, note: "Kept from Dave's big score. Or bought, which is less cool." },
 
   { id: 'aviators', slot: 'glasses', name: 'Aviators', emoji: '😎', price: 120 },
   { id: 'shutters', slot: 'glasses', name: 'Shutter Shades', emoji: '🕶️', price: 300 },
@@ -231,7 +232,7 @@ function torsoExit(y, dx, dz, bx, bz) {
 }
 
 // Hats that cover the top of the head squash tall hair down to a short cut underneath
-const HAT_COVERS = new Set(['party', 'cone', 'cap', 'chef', 'cowboy', 'tophat', 'crown', 'beanie', 'sombrero', 'viking']);
+const HAT_COVERS = new Set(['party', 'cone', 'cap', 'chef', 'cowboy', 'tophat', 'crown', 'beanie', 'sombrero', 'viking', 'balaclava']);
 const TALL_HAIR = new Set(['spiky', 'afro', 'mohawk', 'bun']);
 
 function patternTexture(draw, size = 128) {
@@ -651,6 +652,14 @@ function buildHat(id, head) {
       ridge.rotation.x = Math.PI / 2;
       ridge.position.y = -0.12;
       g.add(ridge);
+      break;
+    }
+    case 'balaclava': {
+      // the whole head, with a slot for the eyes (it's a heist, not a spa)
+      g.position.y = 0;
+      const wool = mat(0x18181c, { roughness: 1 });
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.465, 28, 16, 0, Math.PI * 2, 0, Math.PI * 0.39), wool));
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(0.465, 28, 16, 0, Math.PI * 2, Math.PI * 0.49, Math.PI * 0.51), wool));
       break;
     }
     case 'halo': {

@@ -197,6 +197,7 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
   const save = () => store.set('fr.dave', state);
   // the phone plugs in here: open/close it, is it open, where its button is
   const hooks = {};
+  let story = null;
   const listeners = [];
   const emit = (type, data) => listeners.forEach((fn) => fn(type, data));
 
@@ -665,5 +666,16 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
     on: (fn) => listeners.push(fn),
     /** The phone plugs in: openPhone(app), closePhone(), isReading(), phonePoint(), onText(msg), tone(). */
     setHooks: (h) => Object.assign(hooks, h),
+    /** A storyline (🦹 the heist) plugs in its own answer chips: { chips() => [{ id, m }], pick(id) }. */
+    setStory: (s) => (story = s),
+    storyChips: () => story?.chips() || [],
+    storyPick(id, m) {
+      state.thread = [...state.thread, { from: 'me', m, t: Date.now() }].slice(-60);
+      state.lastRead = Date.now();
+      clearTimeout(readTimer);
+      save();
+      story?.pick(id);
+      emit('message');
+    },
   };
 }

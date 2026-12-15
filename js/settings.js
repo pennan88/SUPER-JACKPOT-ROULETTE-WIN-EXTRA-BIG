@@ -296,6 +296,14 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
     app: (id) => apps.find((a) => a.id === id),
     look: () => look,
     owns: (id) => owned.has(id),
+    /** an item earned, not bought (🦹 the heist's balaclava): true if it's new */
+    grant(id) {
+      if (owned.has(id)) return false;
+      owned.add(id);
+      save();
+      redraw();
+      return true;
+    },
     /** wallet or level changed: redraw, keeping your scroll */
     refresh() {
       redraw();

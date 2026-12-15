@@ -25,6 +25,7 @@ import { createBank } from './bank.js';
 import { createArcade } from './arcade.js';
 import { createBlackjack } from './blackjack.js';
 import { createRodeo } from './rodeo.js';
+import { createHeist } from './heist.js';
 import { createTableLife } from './tablelife.js';
 import { createGirlfriend, WHO } from './girlfriend.js';
 import { createNight } from './night.js';
@@ -73,6 +74,7 @@ let spinning = false;
 let slots = null;          // the slot machine room, created further down
 let blackjack = null;      // the blackjack room, likewise
 let rodeo = null;          // 🐂 the mechanical bull, likewise
+let heist = null;          // 🦹 Dave's big score, likewise
 
 // only one 3D room renders at a time: the phone, settings etc. pause whichever room you're in
 function pause3dRooms() {
@@ -796,6 +798,7 @@ document.addEventListener('keydown', (e) => {
     return dismissFx();
   }
   if (blackjack?.isOpen()) return blackjack.key(e);
+  if (heist?.isOpen()) return heist.key(e);
   if (rodeo?.isOpen()) return rodeo.key(e);
   if (slots?.isOpen()) {
     // in the slots room: Space pulls the lever, Escape walks back to roulette
@@ -814,6 +817,7 @@ document.addEventListener('keydown', (e) => {
 async function spin() {
   if (spinning) return;
   if (stonks.halted()) return toast('📉 TRADING HALTED. The circuit breaker needs 3 seconds. So do you.');
+  if (heist?.banned()) return toast(`🚨 Security has your photo. No roulette for ${heist.banned()}s. (Dave is fine, thanks for asking.)`);
   if (!bets.size) return toast('Place a bet first');
   const min = perkMin();
   if (totalBets() < min) return toast(`${goals.perk('whale') ? '🐋 Whale mode' : '🎩 The high-roller table'}: minimum ${money(min)} a spin. You have ${money(totalBets())} down.`);
@@ -1050,7 +1054,7 @@ const booze = createBar({
 });
 startWaiter({
   stage: document.querySelector('.stage'),
-  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)) && !slots?.isOpen(),
+  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo', 'in-heist'].some((c) => document.body.classList.contains(c)) && !slots?.isOpen(),
   onClink: () => sound.clink(),
   pickDrink: booze.pickDrink,
   getTarget: booze.target,
@@ -1078,7 +1082,7 @@ const tab = createTab({
   resume3d: () => resume3dRooms(),
   isBusy: () =>
     spinning || fxActive() || !!document.querySelector('dialog[open]') ||
-    ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)),
+    ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo', 'in-heist'].some((c) => document.body.classList.contains(c)),
 });
 
 // chips off your rack, flying to someone on screen (Dave, Grandma, a UFO), and back again
@@ -1102,7 +1106,7 @@ function giveChips(amount, from) {
 function tableIdle(ignorePhone = false) {
   return (
     !spinning && !fxActive() && !slots?.isOpen() && !document.querySelector('dialog[open]') &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)) &&
+    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack', 'in-rodeo', 'in-heist'].some((c) => document.body.classList.contains(c)) &&
     (ignorePhone || !document.body.classList.contains('phone-on'))
   );
 }
@@ -1461,7 +1465,7 @@ phone = createPhone({
   pause3d: () => pause3dRooms(),
   resume3d: () => resume3dRooms(),
   canOpen: () =>
-    !spinning && !fxActive() && !document.querySelector('dialog[open]') && !rodeo?.busy() &&
+    !spinning && !fxActive() && !document.querySelector('dialog[open]') && !rodeo?.busy() && !heist?.isOpen() &&
     !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on'].some((c) => document.body.classList.contains(c)),
   roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen() && !rodeo?.isOpen(),
   bannersOn: () => prefs.banners,
@@ -1576,6 +1580,34 @@ function travelTo(id) {
   } else if (id === 'roulette') slots.hide({ quick: true });
 }
 
+// ---------- 🦹 DAVE'S BIG SCORE (he texts you the plan; the night is full screen) ----------
+heist = createHeist({
+  store,
+  sound,
+  toast,
+  dave,
+  gf,
+  booze,
+  look: () => settings.look(),
+  lastNumbers: () => history,
+  typicalBet: () => [...(lastBets || new Map()).values()].reduce((a, b) => a + b, 0),
+  adjust: (delta) => {
+    balance += delta;
+    render();
+  },
+  isIdle: tableIdle,
+  canStart: () => !spinning && !fxActive() && !document.querySelector('dialog[open]') && !slots.busy() && !blackjack.busy() && !rodeo.busy(),
+  grantHat: () => settings.grant('balaclava'),
+  closePhone: () => phone.close(),
+  // the heist starts from the roulette floor, wherever your phone was
+  onOpen: () => {
+    travelTo('roulette');
+    setAllIn(false);
+    setTimeout(() => heist.isOpen() && wheel.pause(), 400);
+  },
+  onClose: () => wheel.resume(),
+});
+
 // ---------- 📉 $YOU on the fake stock exchange (and the Leaderboard of Shame) ----------
 const stonks = createStonks({
   bar: document.querySelector('.topbar'),
@@ -1589,7 +1621,7 @@ const stonks = createStonks({
   phone: () => phone,
   getBalance: () => balance,
   // the circuit breaker waits: never mid-spin, mid-hand, over YOU DIED or with ALL IN armed
-  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy(),
+  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !heist.isOpen(),
 });
 
 // every app on the phone (the grid, in order; dock apps sit along the bottom)
