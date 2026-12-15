@@ -803,6 +803,7 @@ async function spin() {
 function settle(n) {
   const staked = totalBets();
   const straight = bets.has('n' + n);
+  const labels = [...bets.keys()].map((k) => BETS[k].label);
   let returned = 0;
   [...bets.entries()].forEach(([key, amt], k) => {
     const win = BETS[key].covers.includes(n);
@@ -842,7 +843,7 @@ function settle(n) {
   balance += returned;
   session += net;
   levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, returned / staked, perkMult() * life.xpMult());
-  emit('spin', { game: 'roulette', net, staked, multiple: returned / staked, straight });
+  emit('spin', { game: 'roulette', net, staked, multiple: returned / staked, straight, n, labels, balance, drunk: booze.level() });
   life.onSpin(net);
 
   history.unshift(n);
@@ -1065,6 +1066,15 @@ function giveChips(amount, from) {
   render();
 }
 
+// nothing else is going on at the roulette table: anyone (Dave, a rival, an incident) may drop by
+function tableIdle(ignorePhone = false) {
+  return (
+    !spinning && !fxActive() && !slots?.isOpen() && !document.querySelector('dialog[open]') &&
+    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack'].some((c) => document.body.classList.contains(c)) &&
+    (ignorePhone || !document.body.classList.contains('phone-on'))
+  );
+}
+
 // ---------- 🍺 Dave (he remembers you) ----------
 const dave = createDave({
   wheel,
@@ -1078,10 +1088,7 @@ const dave = createDave({
   borrow: takeChips,
   repay: giveChips,
   // (an angry Dave doesn't care that your phone is out: he closes it and comes over anyway)
-  isIdle: (ignorePhone = false) =>
-    !spinning && !fxActive() && !slots?.isOpen() && !document.querySelector('dialog[open]') &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack'].some((c) => document.body.classList.contains(c)) &&
-    (ignorePhone || !document.body.classList.contains('phone-on')),
+  isIdle: tableIdle,
   onSpill: () => {
     document.body.classList.add('sticky-table');
     clearTimeout(stickyTimer);

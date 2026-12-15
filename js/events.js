@@ -12,6 +12,7 @@ export function on(name, fn) {
 /**
  * Tell whoever is listening. Events used:
  *   spin      { game: 'roulette' | 'slots' | 'blackjack', net, staked, multiple, straight }
+ *             (roulette also has n: the winning number, labels: the bets' names, balance, drunk)
  *   drink     { price, bottle }
  *   selfie, food, cashout { amount }, buy { item }, freespins, dishes, broke, level { level }, ufo
  *   girlfriend { type: 'yes' | 'date' | 'married' | 'dumped' | 'breakup' | 'slapped', name }
