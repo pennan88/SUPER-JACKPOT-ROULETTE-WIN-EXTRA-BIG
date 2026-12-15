@@ -205,6 +205,28 @@ export class RouletteWheel {
     );
     this.ball.castShadow = true;
     this.scene.add(this.ball);
+
+    // 🐔 Chicken mode (from the store): a tiny rubber chicken, ball-sized, rides the ball's path
+    const yellow = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.35 });
+    const chick = (this.chicken = new THREE.Group());
+    const part = (geo, mat, y, z) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(0, y, z);
+      m.castShadow = true;
+      chick.add(m);
+      return m;
+    };
+    part(new THREE.SphereGeometry(BALL_R, 16, 12), yellow, 0, 0).scale.set(1, 0.85, 1.25);
+    part(new THREE.SphereGeometry(BALL_R * 0.55, 12, 10), yellow, BALL_R * 0.8, BALL_R * 0.75);
+    part(new THREE.ConeGeometry(BALL_R * 0.2, BALL_R * 0.5, 8), new THREE.MeshStandardMaterial({ color: 0xff7a1a }), BALL_R * 0.75, BALL_R * 1.4).rotation.x = Math.PI / 2;
+    chick.visible = false;
+    this.scene.add(chick);
+  }
+
+  /** 🐔 Swap the ball for the rubber chicken (or back). Looks only: the path and the result don't change. */
+  setChicken(on) {
+    this.ball.visible = !on;
+    this.chicken.visible = on;
   }
 
   makeDiscTexture() {
@@ -373,6 +395,14 @@ export class RouletteWheel {
     }
     this.wheel.rotation.y = this.phi;
     this.ball.position.copy(polar(r, this.phi + rel, y));
+    if (this.chicken.visible) {
+      // beak first, whichever way the ball is going
+      const a = this.phi + rel;
+      const d = a - (this.chickA ?? a);
+      this.chickA = a;
+      this.chicken.position.copy(this.ball.position);
+      if (Math.abs(d) > 1e-5) this.chicken.rotation.y = d > 0 ? a + Math.PI : a;
+    }
 
     for (const h of this.hooks) h(dt, this.clock.elapsedTime);
     this.controls.update();

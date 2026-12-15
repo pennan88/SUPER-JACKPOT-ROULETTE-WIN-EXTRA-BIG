@@ -26,6 +26,7 @@ import { createBlackjack } from './blackjack.js';
 import { createTableLife } from './tablelife.js';
 import { createGirlfriend, WHO } from './girlfriend.js';
 import { createNight } from './night.js';
+import { createMartingale } from './strategy.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -260,6 +261,23 @@ const sound = {
     src.start(t, Math.random(), 0.1);
     this.blip(820, 0.06, 'sine', 0.2);
     this.blip(1250, 0.05, 'triangle', 0.1, 0.09);
+  },
+  squeak(v = 1) {
+    // 🐔 a rubber chicken, squeezed: a nasal "eeek" that bends up, then sags
+    if (this.muted) return;
+    const c = this.ensure();
+    const t = c.currentTime;
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(900, t);
+    o.frequency.exponentialRampToValueAtTime(2000 + Math.random() * 600, t + 0.05);
+    o.frequency.exponentialRampToValueAtTime(1300, t + 0.16);
+    g.gain.setValueAtTime(0.06 * v, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    o.connect(g).connect(this.bus());
+    o.start(t);
+    o.stop(t + 0.19);
   },
   boom(vol = 0.5, delay = 0) {
     if (this.muted) return;
@@ -742,9 +760,10 @@ $('doubleBtn').addEventListener('click', () => {
 
 // ---------- spin ----------
 const wheel = new RouletteWheel($('wheel'), {
-  onTick: (v) => sound.tick(v),
+  // in 🐔 chicken mode the knocks squeak instead (chickenMode is defined with the store, further down)
+  onTick: (v) => (chickenMode() ? sound.squeak(0.25 + 0.5 * v) : sound.tick(v)),
   onRoll: (speed, trackPos) => sound.rollUpdate(speed, trackPos),
-  onClack: () => sound.clack(),
+  onClack: () => (chickenMode() ? sound.squeak() : sound.clack()),
 });
 // Frames stop while the tab is hidden, so don't leave the roll droning
 document.addEventListener('visibilitychange', () => document.hidden && sound.rollUpdate(0, 0));
@@ -1213,6 +1232,25 @@ function refreshApps() {
 setWinFlair(({ level, origin }) => {
   const style = settings.look().winFx;
   if (style && style !== 'classic') flair.burst(style, origin, level);
+});
+
+// ---------- 🔁 the Martingale button (📚 systems from the store) and 🐔 chicken mode ----------
+const chickenMode = () => settings.look().ball === 'chickenball';
+wheel.setChicken(chickenMode());
+settings.onChange(() => wheel.setChicken(chickenMode()));
+createMartingale({
+  placeBet,
+  spin,
+  getBets: () => bets,
+  getLast: () => lastBets,
+  getBalance: () => balance,
+  busy: () => spinning || fxActive(),
+  idle: tableIdle,
+  minBet: perkMin,
+  covers: (key) => BETS[key].covers,
+  system: () => settings.look().strategy,
+  toast,
+  sound,
 });
 
 function renderProgress() {

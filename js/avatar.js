@@ -150,6 +150,13 @@ export const CATALOG = [
   { id: 'suite', slot: 'hotel', name: 'Gold Suite', emoji: '🛎️', price: 1500, level: 5, note: 'A gold headboard and champagne on ice. See it the morning after.' },
   { id: 'hottub', slot: 'hotel', name: 'Hot Tub Suite', emoji: '🛁', price: 4000, level: 9, note: 'The Gold Suite, plus a bubbling hot tub by the window.' },
   { id: 'tiger', slot: 'hotel', name: 'Penthouse (with Tiger)', emoji: '🐅', price: 12000, level: 14, note: 'Hot tub, chandelier and a pet tiger. Nobody asks where it came from.' },
+  // 📚 the strategy shelf: what the 🔁 Martingale button plays (ids are strategy.js SYSTEMS keys)
+  { id: 'davesystem', slot: 'strategy', name: "Dave's System", emoji: '🍺', price: 77, note: 'Red. Always red. Doubled when it isn\'t. He lost the car this way.' },
+  { id: 'reverse', slot: 'strategy', name: 'Reverse Martingale', emoji: '🔃', price: 150, note: 'Doubles after every WIN instead. Ride the heater all the way to the table max.' },
+  { id: 'grandma', slot: 'strategy', name: "Grandma's Birthday", emoji: '🎂', price: 300, note: '6, 19 and 33, straight up, every spin. Doubled when she forgets.' },
+  { id: 'fibonacci', slot: 'strategy', name: 'The Fibonacci Thing', emoji: '🐚', price: 500, note: 'Your uncle swears by it. 1, 1, 2, 3, 5, 8… He also swears at the TV.' },
+  // 🐔 the ball, if you insist
+  { id: 'chickenball', slot: 'ball', name: 'Chicken Mode', emoji: '🐔', price: 199, note: 'The ball is a tiny rubber chicken. It squeaks off the diamonds. Pays the same. Sounds worse.' },
 ];
 export const SLOTS = [
   ['top', '👕 Outfit'],
@@ -164,6 +171,8 @@ export const SLOTS = [
   ['winFx', '🎉 Win style'],
   ['emote', '🤳 Selfie emote'],
   ['hotel', '🏨 Hotel room'],
+  ['strategy', '📚 Strategy'],
+  ['ball', '🐔 Ball'],
 ];
 /** Slots you always have something in (no "None"). */
 export const REQUIRED_SLOTS = new Set(['top', 'phoneSkin', 'wallpaper', 'ringtone', 'winFx', 'emote', 'hotel']);

@@ -3659,3 +3659,19 @@ body.reduce-motion .hype { animation: none; }
 .gf-warn { display: block; margin: -4px 0 10px; color: #ffb347; font-size: 12px; font-weight: 700; }
 .gf-act.breakup { flex: 0 0 auto; padding: 7px 10px; border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); }
 .gf-act.breakup.sure { flex: 1 1 100%; background: #8a1024; border-color: #ff6b81; color: #fff; }
+
+/* ===== Martingale button, strategy shelf & chicken mode ===== */
+.mg-btn { white-space: nowrap; }
+.mg-btn.on, .mg-auto.on { background: linear-gradient(#f0c872, var(--gold-2)); color: #1d1406; border-color: #f5d38a; font-weight: 800; }
+.mg-btn.on:hover:not(:disabled), .mg-auto.on:hover:not(:disabled) { background: linear-gradient(#f7d58a, #c9973d); }
+.mg-btn.on { animation: mgPulse 1.4s ease-in-out infinite; }
+@keyframes mgPulse { 50% { box-shadow: 0 0 0 5px rgba(224, 180, 92, 0.3); } }
+body.reduce-motion .mg-btn.on { animation: none; }
+/* the heat-death meter, under the buttons while the system runs */
+.mg-meter { max-width: 560px; margin: 10px auto 0; padding: 7px 12px; border-radius: 10px; background: var(--panel); border: 1px solid rgba(224, 180, 92, 0.4); color: var(--muted); font-size: 12.5px; text-align: center; font-variant-numeric: tabular-nums; }
+.mg-meter b { color: var(--text); }
+.mg-meter.doom { border-color: var(--neg); }
+.mg-meter.doom b { color: var(--neg); }
+@media (max-width: 640px) {
+  .mg-meter { margin: 8px 0 0; font-size: 12px; }
+}
