@@ -7,7 +7,7 @@ const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 
 export function createNight({ store }) {
-  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null });
+  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null, texts: {} });
   let log = { ...fresh(), ...store.get('fr.night', {}) };
   const save = () => store.set('fr.night', log);
   const bump = (fn) => (fn(log), save());
@@ -28,6 +28,8 @@ export function createNight({ store }) {
     if (e.type === 'natural') l.naturals++;
   }));
   on('rodeo', (e) => e.type === 'thrown' && bump((l) => l.thrown++));
+  // 📱 drunk texts: { to }, counted per person
+  on('drunkdial', (e) => bump((l) => (l.texts = { ...l.texts, [e.to]: (l.texts[e.to] || 0) + 1 })));
   // love life: { type: 'yes' | 'married' | 'dumped' | 'breakup' | 'slapped', name }
   on('girlfriend', (e) => bump((l) => (l.love = [...l.love, { type: e.type, name: e.name }].slice(-6))));
   // 📢 happenings: { type: 'fire' | 'dj' | 'stack' | …, choice }, the last choice per type
@@ -56,6 +58,10 @@ export function createNight({ store }) {
     if (slap) h.push(`SLAP HEARD ACROSS CASINO FLOOR; ${(slap.name || 'PARTNER').toUpperCase()} "SAW EVERYTHING"`);
     if (log.duel === 'duel-won') h.push('HEIR LOSES SIGNET RING TO NOBODY');
     if (log.duel === 'duel-lost') h.push('OLD MONEY BEATS NO MONEY; GOLDWORTH III SEEN IN LOCAL GAMBLER\'S HAT');
+    const t = log.texts;
+    if (t.mom) h.push(`LOCAL GAMBLER TEXTS MOTHER ${t.mom > 1 ? `${t.mom} TIMES` : 'AT 3 AM'} ABOUT 'RED'`);
+    if (t.boss) h.push('EMPLOYEE QUITS, UNQUITS, SAYS "I LOVE YOU" TO BOSS IN SINGLE TEXT');
+    if (t.grandma && !t.mom) h.push('GRANDMA RECEIVES 3 AM TEXT, REPLIES "WHO IS THIS"');
     if (log.ufo) h.push(`UFO BEAMS UP ${money(log.ufo)} IN CHIPS. CASINO: "IT'S IN THE T&Cs"`);
     if (log.counted) h.push('CARD COUNTER ESCORTED FROM BLACKJACK TABLE BY PIT BOSS');
     if (log.happen.fire === 'stay') h.push('FIRE DRILL: ONE GAMBLER REFUSES TO LEAVE ROULETTE TABLE');

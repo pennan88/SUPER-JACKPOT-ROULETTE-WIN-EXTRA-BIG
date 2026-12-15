@@ -33,6 +33,7 @@ import { createHappenings } from './happenings.js';
 import { createStonks } from './stonks.js';
 import { createRival } from './rival.js';
 import { createHouse } from './house.js';
+import { createDrunkDial } from './drunkdial.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -1145,6 +1146,7 @@ const hangover = createHangover({
   pause3d: () => pause3dRooms(),
   resume3d: () => resume3dRooms(),
   morning: () => morningInfo(),
+  regrets: (card) => drunkdial.morning(card), // 📱 last night's texts, created further down
   setLoud: (on) => {
     if (!sound.ctx) return;
     sound.master.gain.setTargetAtTime(on ? 1.9 : 1, sound.ctx.currentTime, 0.3);
@@ -1487,6 +1489,9 @@ phone = createPhone({
   roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen() && !rodeo?.isOpen(),
   bannersOn: () => prefs.banners,
 });
+
+// ---------- 📱 drunk dialing, beer goggles and the regrets (your phone, unsupervised) ----------
+const drunkdial = createDrunkDial({ stage: document.querySelector('.stage'), store, sound, toast, booze, dave, gf, settings, phone: () => phone });
 
 // ---------- 🍾 drinks menu + VIP bottle service ----------
 createVip({
