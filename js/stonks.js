@@ -128,7 +128,8 @@ export function createStonks({ bar, store, sound, booze, dave, gf, wallet, level
     const chg = pctChange(data.pts[data.pts.length - 2] ?? last(), last());
     const love = gf.dating() && gf.love();
     const items = [
-      item(`<b>$YOU</b> ${money(last())} <i>${pct(chg)}</i>`, chg),
+      // the live price: side bets, Dave and the arcade move your chips between spins too
+      item(`<b>$YOU</b> ${money(getBalance())} <i>${pct(chg)}</i>`, chg),
       dave.met() && item(`<b>DAVE</b> (owes ${money(dave.owed())}) <i>▲</i>`, 1),
       love !== false && item(`<b>${gf.name().toUpperCase()}</b> ❤️ ${love}% <i>${love >= 50 ? '▲' : '▼'}</i>`, love >= 50 ? 1 : -1),
       item(`<b>$XP</b> LVL ${levels.level()} <i>▲</i>`, 1),
