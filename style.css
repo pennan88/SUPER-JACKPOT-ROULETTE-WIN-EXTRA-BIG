@@ -4128,3 +4128,54 @@ body.reduce-motion .hs-banner { transition: opacity 0.2s; scale: 1; }
   .hs-pads { width: calc(100% - 20px); }
   .hs-napkin { top: 64px; font-size: 15px; }
 }
+/* ===== 🎡 Wheel of Misfortune ===== */
+html:has(> body.in-show) { overflow: hidden; }
+/* the lights go down on the casino, one spotlight finds you, and the ON AIR sign comes on */
+.gs-intro { position: fixed; inset: 0; z-index: 54; display: grid; place-items: center; align-content: center; gap: 22px; padding: 20px; opacity: 0; transition: opacity 0.6s; background: radial-gradient(circle at 50% 72%, rgba(255, 250, 220, 0.18) 0 90px, rgba(4, 2, 12, 0.9) 210px); text-align: center; }
+.gs-intro.on { opacity: 1; }
+.gs-intro p { margin: 0; color: #fff4d6; text-shadow: 0 3px 14px #000; }
+.gs-intro p b { display: block; font-family: Cinzel, serif; font-size: clamp(20px, 5vw, 34px); }
+.gs-intro p small { display: block; margin-top: 6px; font-size: 14px; opacity: 0.8; }
+.gs-onair { padding: 6px 16px; border-radius: 10px; border: 3px solid #5a1010; background: #2a0606; color: #6a2020; font: 900 clamp(22px, 5vw, 34px) / 1 Georgia, serif; letter-spacing: 0.12em; transition: color 0.4s 0.5s, background 0.4s 0.5s, box-shadow 0.4s 0.5s; }
+.gs-intro.on .gs-onair, .gs-onair.on { color: #fff; background: #d0101e; border-color: #ff6a6a; box-shadow: 0 0 24px rgba(255, 40, 40, 0.8), inset 0 0 12px rgba(255, 255, 255, 0.3); }
+/* the studio */
+.gs { position: fixed; inset: 0; z-index: 55; background: #0a0620; opacity: 0; transition: opacity 0.35s; }
+.gs.on { opacity: 1; }
+.gs-stage { position: absolute; inset: 0; touch-action: none; }
+.gs-stage canvas { display: block; width: 100%; height: 100%; }
+.gs.spin-ready .gs-stage { cursor: grab; }
+.gs.spin-ready .gs-stage:active { cursor: grabbing; }
+.gs .gs-onair { position: absolute; top: 12px; left: 12px; z-index: 2; font-size: 16px; padding: 4px 10px; pointer-events: none; }
+.gs-logo { position: absolute; top: 12px; right: 12px; z-index: 2; padding: 8px 14px 7px; border-radius: 14px; text-align: center; pointer-events: none; background: linear-gradient(180deg, #3a1a6a, #12062a); border: 2px solid #ffd23f; box-shadow: 0 0 0 4px rgba(255, 210, 63, 0.15), 0 10px 30px rgba(0, 0, 0, 0.6); }
+.gs-logo b { display: block; font-family: Cinzel, serif; font-size: 20px; letter-spacing: 0.06em; color: #ffd23f; text-shadow: 0 2px 0 #3a1004; }
+.gs-logo small { display: block; margin-top: 2px; font-size: 11px; color: rgba(255, 244, 214, 0.75); }
+/* Chip Chipperson talks in bubbles (gameshow3d.js keeps it over his head) */
+.gs-bubble { position: absolute; z-index: 3; left: 30%; top: 40%; width: max-content; max-width: min(300px, 84vw); translate: -50% -100%; padding: 10px 14px; border-radius: 18px; background: #fff; color: #1a1030; font-weight: 700; font-size: 14px; line-height: 1.35; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); pointer-events: none; opacity: 0; }
+.gs-bubble::after { content: ""; position: absolute; left: 50%; bottom: -9px; margin-left: -9px; border: 9px solid transparent; border-bottom: 0; border-top-color: #fff; }
+.gs-bubble.on { opacity: 1; animation: gsPop 0.25s ease-out; }
+@keyframes gsPop { from { scale: 0.85; } }
+.gs-banner { position: absolute; left: 50%; top: 24%; z-index: 3; translate: -50% -50%; max-width: 94vw; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(26px, 7vw, 60px); color: #fff4d6; text-align: center; text-shadow: 0 4px 20px #000, 0 0 30px rgba(255, 45, 154, 0.7); opacity: 0; scale: 0.6; transition: opacity 0.25s, scale 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); pointer-events: none; }
+.gs-banner.on { opacity: 1; scale: 1; }
+.gs-banner.win { color: #ffdf7a; }
+.gs-banner.lose { color: #ff8a9a; }
+.gs-bar { position: absolute; left: 50%; bottom: 12px; z-index: 3; translate: -50% 0; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 14px; width: min(640px, calc(100% - 20px)); padding: 10px 14px; border-radius: 18px; background: rgba(14, 6, 34, 0.85); border: 1px solid rgba(255, 210, 63, 0.4); backdrop-filter: blur(4px); }
+.gs-bar:has(.gs-actions:empty):has(.gs-pot:empty) { display: none; }
+.gs-pot { color: rgba(255, 244, 214, 0.8); font-size: 13px; }
+.gs-pot b { color: #ffd23f; font-size: 16px; }
+.gs-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.gs-actions .btn { padding: 10px 14px; font-weight: 800; }
+.gs-hint { align-self: center; color: #fff4d6; font-weight: 700; font-size: 14px; }
+/* hold to spin: the button fills up and drains while you hold it */
+.gs-actions .gs-power { min-width: 170px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; background: linear-gradient(90deg, #ff2d9a calc(var(--p) * 100%), #e8c35a 0); }
+@media (max-width: 640px) {
+  .gs-logo { padding: 5px 9px; }
+  .gs-logo b { font-size: 14px; }
+  .gs-logo small { display: none; }
+  .gs .gs-onair { font-size: 13px; }
+  .gs-bubble { font-size: 13px; }
+  .gs-bar { gap: 8px; padding: 8px 10px; }
+  .gs-actions .btn { padding: 9px 11px; font-size: 13px; }
+  .gs-actions .gs-power { min-width: 140px; }
+}
+body.reduce-motion .gs-bubble.on { animation: none; }
+body.reduce-motion :is(.gs-onair, .gs-banner) { transition: none; }

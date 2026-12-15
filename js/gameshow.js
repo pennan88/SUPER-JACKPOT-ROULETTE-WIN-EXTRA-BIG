@@ -1,0 +1,420 @@
+// 🎡 WHEEL OF MISFORTUNE: a TV game show that takes over the casino. About every 15 minutes at a
+// quiet roulette table (if you have chips, and nothing else is happening) the lights drop, a spotlight
+// finds you and the ON AIR sign comes on: you've been picked from the audience. Chip Chipperson, host
+// and sequin enthusiast, invites you to buy in (10% of your chips) or chicken out in front of everyone.
+// Round 1: drag the giant wheel down (or hold the button) and see where it stops: cash, BANKRUPT, or a
+// joke prize like A GOAT. Round 2, DEAL OR DAVE: trade the joke prize for Chip's cash offer, or pick one
+// of three briefcases held by three sweating Daves. The maths, and the house's cut, live in gameshow-math.js.
+
+import { Studio } from './gameshow3d.js';
+import { celebrate, winLevel, youDied } from './fx.js';
+import { emit } from './events.js';
+import { pickWedge, wedgeAt, openBox, buyIn, prizeValue, offer, shuffleCases, nextDelay, MIN_BALANCE } from './gameshow-math.js';
+
+const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
+const pick = (a) => a[(Math.random() * a.length) | 0];
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const FLICK = 0.055; // pegs/s per px/s of downward flick
+const SPEED = [30, 150]; // pegs/s: the softest and hardest spin the wheel takes
+const NUDGE = 250; // px/s: slower than this isn't a spin, it's a nudge
+
+// ---------- 🎤 Chip Chipperson's material ----------
+const LAND = {
+  bankrupt: ['BANKRUPT! Oh, that is the worst one! Folks, this is why we do it live.', 'BANKRUPT! The wheel giveth, and mostly it taketh.'],
+  goat: ['A GOAT! A real, live goat! Valued by our experts at one dollar.', 'A GOAT! He has a name, but he won\'t tell us what it is.'],
+  cookies: ["A YEAR OF GRANDMA'S COOKIES! She baked them all this morning. She's very tired.", "GRANDMA'S COOKIES! Three hundred and sixty-five of them. In one tin."],
+  car: ["DAVE'S CAR! I'm being told it's a shopping cart. Dave says it \"drives fine\".", "DAVE'S CAR! One careful owner. The owner was not careful."],
+  x2: ['×2! Real money! Somebody check on our accountant!'],
+  x3: ['×3! The wheel likes you! Nobody else does, but the wheel does!'],
+  x5: ['×5! FIVE TIMES! Cut to the producer crying! Cut to the producer crying!'],
+  again: ['SPIN AGAIN! The wheel wants more of you. So do we. Mostly the wheel.'],
+  mystery: ["THE MYSTERY BOX! What's inside? Nobody knows. Legally, nobody is allowed to know."],
+};
+const CASE_SAY = {
+  10: ['×10! Dave is dabbing! Somebody stop Dave!', "×10! I've never seen a Dave this happy. Or this sweaty."],
+  1: ['×1! You get exactly what it was worth. Which is… the prize. Congratulations?'],
+  0: ['An IOU! Signed by Dave! Redeemable on the twelfth of never!', "An IOU from Dave. Frame it. That's all you can do with it."],
+};
+const WANT = { goat: 'a goat', cookies: "a year of Grandma's cookies", car: "Dave's car", box: 'a slightly smaller box' };
+const PROMPT = ['Grab that wheel and give it a big pull downward! The harder you pull, the more it spins. That\'s science.', 'Give it a good yank, champ! Downward! Like you\'re starting a lawnmower!'];
+
+/**
+ * @param isIdle(ignorePhone)  nothing else is going on at the roulette table
+ * @param take(amount, point) / give(amount, point)  chips off and onto your rack
+ * @param onOpen / onClose  the studio takes over the screen (pause the wheel, disarm ALL IN)
+ */
+export function createGameShow({ sound, toast, music, booze, levels, look, daveMet, getBalance, take, give, isIdle, onOpen, onClose }) {
+  let left = nextDelay(); // seconds at a quiet table until the producers come looking
+  let live = false; // from the ON AIR sign to the last chip landing
+  let el = null;
+  let studio = null;
+  let flick = null; // a finger on the wheel: { id, samples: [[t, y]] }
+  let launch = null; // the wheel is waiting for a spin: (pegs/s) => void
+  let power = null; // the hold-to-spin button: { t0, raf }
+  let answer = null; // a choice card is up: (id) => void
+  let goat = false; // you won a goat tonight (it stays at the studio)
+
+  const $ = (s) => el.querySelector(s);
+  const reduced = () => document.body.classList.contains('reduce-motion');
+
+  // ---------- 🔊 studio sounds (all synthesised, all original) ----------
+  const fanfare = () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => sound.blip(f, i === 6 ? 0.9 : 0.16, 'square', 0.06, i * 0.13));
+  const applause = (secs = 2) => {
+    for (let i = 0; i < secs * 30; i++) sound.blip(1400 + Math.random() * 1600, 0.03, 'triangle', 0.025 + Math.random() * 0.03, Math.random() * secs);
+  };
+  const boo = () => [150, 135, 120, 160].forEach((f, i) => sound.blip(f, 1.4, 'sawtooth', 0.035, i * 0.12));
+  const chicken = () => [[700, 0], [650, 0.18], [700, 0.36], [980, 0.6]].forEach(([f, t]) => sound.blip(f, t > 0.5 ? 0.35 : 0.12, 'square', 0.06, t)); // bawk bawk bawk-AWK
+  const bleat = () => [0, 0.09, 0.18, 0.27].forEach((t, i) => sound.blip(520 - i * 30, 0.1, 'sawtooth', 0.05, t));
+  const chatter = (text) => {
+    for (let i = 0; i < Math.min(14, text.length / 7); i++) sound.blip(170 + Math.random() * 110, 0.05, 'square', 0.025, i * 0.09);
+  };
+
+  // ---------- 🖥️ bits of the studio overlay ----------
+  async function say(text, ms = 2800) {
+    if (!el) return;
+    const b = $('.gs-bubble');
+    b.textContent = text;
+    b.classList.remove('on');
+    void b.offsetWidth;
+    b.classList.add('on');
+    studio.talking = true;
+    chatter(text);
+    clearTimeout(say.t);
+    say.t = setTimeout(() => studio && (studio.talking = false), Math.min(ms || 2200, 2200));
+    if (ms) await wait(ms);
+  }
+  function banner(text, cls = '') {
+    const b = $('.gs-banner');
+    b.className = `gs-banner on ${cls}`;
+    b.textContent = text;
+    clearTimeout(banner.t);
+    banner.t = setTimeout(() => b.classList.remove('on'), 1800);
+  }
+  function cheer(on = true, secs = 2) {
+    studio.applause = on;
+    studio.crowd = on ? 'cheer' : 'idle';
+    if (on) applause(secs);
+  }
+  const pot = (text) => ($('.gs-pot').innerHTML = text);
+
+  /** Buttons along the bottom; resolves with the id of the one you press (or `timeout` after `ms`). */
+  function choose(buttons, { ms = 0, timeout = null } = {}) {
+    return new Promise((resolve) => {
+      const box = $('.gs-actions');
+      box.innerHTML = buttons.map(([id, label, cls = '']) => `<button type="button" class="btn ${cls}" data-choice="${id}">${label}</button>`).join('');
+      let timer = 0;
+      answer = (id) => {
+        clearTimeout(timer);
+        answer = null;
+        box.innerHTML = '';
+        sound.blip(900, 0.05, 'triangle', 0.08);
+        resolve(id);
+      };
+      if (ms) timer = setTimeout(() => answer?.(timeout), ms);
+      box.querySelector('button')?.focus({ preventScroll: true });
+    });
+  }
+
+  // ---------- 🎡 spinning the wheel: a flick down, or hold-and-release ----------
+  function spinRound() {
+    return new Promise((resolve) => {
+      $('.gs-actions').innerHTML = `<span class="gs-hint">👇 Drag down on the wheel</span>
+        <button type="button" class="btn gold gs-power" data-power style="--p:0">HOLD TO SPIN</button>`;
+      el.classList.add('spin-ready');
+      launch = (v) => {
+        launch = null;
+        el.classList.remove('spin-ready');
+        $('.gs-actions').innerHTML = '';
+        const v0 = Math.max(SPEED[0], Math.min(SPEED[1], v));
+        const w = pickWedge();
+        studio.spin(v0, w.start + 0.2 + Math.random() * (w.pegs - 0.4), (k) => sound.tick(k), () => resolve(wedgeAt(-studio.theta)));
+        sound.blip(220, 0.25, 'sawtooth', 0.05);
+      };
+    });
+  }
+  const tick = (k) => sound.tick(k);
+  function onDown(e) {
+    if (!launch) return;
+    flick = { id: e.pointerId, samples: [[performance.now(), e.clientY]] };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  }
+  function onMove(e) {
+    if (flick?.id !== e.pointerId) return;
+    const s = flick.samples;
+    const dy = e.clientY - s[s.length - 1][1];
+    s.push([performance.now(), e.clientY]);
+    if (s.length > 12) s.shift();
+    studio.nudge(Math.max(0, dy) * 0.03, tick); // the wheel follows your hand down
+  }
+  function onUp(e) {
+    if (flick?.id !== e.pointerId) return;
+    const s = flick.samples;
+    flick = null;
+    const now = performance.now();
+    const first = s.find(([t]) => now - t < 140) || s[s.length - 1];
+    const v = ((e.clientY - first[1]) / Math.max(16, now - first[0])) * 1000;
+    if (v >= NUDGE) launch?.(v * FLICK);
+    else if (e.clientY - s[0][1] > 12) say(pick(["That's not a spin, that's a nudge! Put some arm into it!", 'Gently does it? NO! Not on this show!']), 0);
+  }
+  function powerDown() {
+    if (!launch || power) return;
+    power = { t0: performance.now() };
+    const meter = () => {
+      if (!power) return;
+      const u = (performance.now() - power.t0) / 1100;
+      power.p = 1 - Math.abs((u % 2) - 1); // up and down, until you let go
+      $('[data-power]')?.style.setProperty('--p', power.p.toFixed(3));
+      power.raf = requestAnimationFrame(meter);
+    };
+    meter();
+  }
+  function powerUp() {
+    if (!power) return;
+    cancelAnimationFrame(power.raf);
+    const p = power.p || 0;
+    power = null;
+    launch?.(SPEED[0] + p * (SPEED[1] - SPEED[0]));
+  }
+
+  // ---------- 📺 the show ----------
+  async function run() {
+    cheer(true, 2.5);
+    await say("Welcome back to WHEEL! OF! MISFORTUNE! I'm your host, Chip Chipperson!");
+    cheer(false);
+    if (booze.level() >= 2) await say("Our contestant has been enjoying the free drinks. Let's hear it for the free drinks!", 2400);
+    const stake = buyIn(getBalance());
+    say(`Tonight's contestant is… YOU! It's ${money(stake)} to play. That's ten percent of everything you own. Our lawyers say that's fine.`, 0);
+    const c = await choose([['in', `🎡 Buy in · ${money(stake)}`, 'gold'], ['chicken', '🐔 Chicken out']], { ms: 30000, timeout: 'chicken' });
+    if (c === 'chicken' || !take(stake, { x: innerWidth / 2, y: innerHeight * 0.6 })) {
+      studio.crowd = 'boo';
+      boo();
+      chicken();
+      emit('show', { type: 'chicken' });
+      await say(c === 'chicken' ? 'Ohhh! Folks, we have a CHICKEN! Bawk bawk! Roll the ad break!' : "You can't afford the buy-in? On MY show? Security!", 3200);
+      return finish(stake, null);
+    }
+    pot(`Buy-in <b>${money(stake)}</b>`);
+    sound.chip();
+
+    // 🎡 round 1
+    let w;
+    do {
+      say(pick(PROMPT), 0);
+      w = await spinRound();
+      banner(`${w.emoji} ${w.label}`, w.id === 'bankrupt' ? 'lose' : w.cash ? 'win' : '');
+      emit('show', { type: w.id });
+      if (w.id === 'again') await say(LAND.again[0], 2200);
+    } while (w.id === 'again');
+
+    if (w.id === 'bankrupt') {
+      studio.crowd = 'boo';
+      studio.mePose = 'facepalm';
+      boo();
+      sound.boom?.(0.3);
+      await say(pick(LAND.bankrupt), 3200);
+      return finish(stake, 0, true);
+    }
+    await say(pick(LAND[w.id]), 2800);
+    let prize = w;
+    if (w.id === 'mystery') {
+      for (let i = 0; i < 6; i++) sound.blip(300 + i * 80, 0.12, 'triangle', 0.06, i * 0.15); // drumroll-ish
+      await wait(1000);
+      prize = openBox();
+      banner(`${prize.emoji} ${prize.label}`, prize.cash ? 'win' : '');
+      emit('show', { type: prize.id === 'goat' ? 'goat' : 'box' });
+      await say(prize.cash ? `It's ${prize.label}! The box was full of money! Who packed this box?` : prize.id === 'goat' ? "It's… another goat. How did a goat get in a box? How did a goat get in ANY of this?" : "It's a slightly smaller box! We'll value it for you. Generously-ish.", 3000);
+    }
+    if (prize.id === 'goat') (studio.goat(bleat), (goat = true));
+    const value = prizeValue(prize, stake);
+    if (prize.cash) {
+      cheer(true, 3);
+      studio.mePose = 'flex';
+      await say(`That's ${money(value)} in cold, hard chips! Take it before the wheel changes its mind!`, 3000);
+      return finish(stake, value);
+    }
+
+    // 💼 round 2: DEAL OR DAVE
+    pot(`Prize <b>${prize.emoji} ${money(value)}</b>`);
+    studio.lookY = 1.7;
+    studio.bringDaves();
+    await say(`But do you really want ${WANT[prize.id]}? Of course not! Let's play… DEAL! OR! DAVE!`, 3200);
+    cheer(true, 1.5);
+    await say(`Three Daves. Three briefcases. One holds ×10 your prize, one holds ×1, and one holds an IOU from Dave.${daveMet() ? ' You know what those are worth.' : ''}`, 3600);
+    cheer(false);
+    const cases = shuffleCases();
+    const deal = offer(value);
+    say(`The studio offers you ${money(deal)}, right now, in chips. So… DEAL? Or DAVE?`, 0);
+    const choice = await choose([['deal', `🤝 DEAL · ${money(deal)}`, 'gold'], ['0', '💼 Dave 1'], ['1', '💼 Dave 2'], ['2', '💼 Dave 3']]);
+    let payout;
+    if (choice === 'deal') {
+      payout = deal;
+      cheer(true, 2);
+      emit('show', { type: 'deal' });
+      await say("DEAL! Smart. Boring, but smart. Now let's see what you would have had…", 3000);
+      cheer(false);
+      for (let i = 0; i < 3; i++) {
+        studio.openCase(i, cases[i]);
+        sound.blip(cases[i] === 10 ? 1047 : 330, 0.3, 'triangle', 0.08);
+        await wait(900);
+      }
+      const best = cases.indexOf(10);
+      await say(`The ×10 was with Dave ${best + 1} the whole time. Dave ${best + 1} would like you to know that.`, 2800);
+    } else {
+      const i = +choice;
+      await say(`Dave number ${i + 1}! Dave… open… the case!`, 2200);
+      for (let k = 0; k < 8; k++) sound.blip(110, 0.08, 'square', 0.05, k * 0.12); // drumroll
+      await wait(1100);
+      studio.openCase(i, cases[i]);
+      payout = value * cases[i];
+      emit('show', { type: cases[i] === 10 ? 'ten' : cases[i] ? 'one' : 'iou' });
+      if (cases[i] === 10) (cheer(true, 3), (studio.mePose = 'flex'));
+      else if (!cases[i]) (studio.crowd = 'boo'), boo();
+      await say(pick(CASE_SAY[cases[i]]), 3000);
+      cheer(false);
+      for (let k = 0; k < 3; k++) if (k !== i) (studio.openCase(k, cases[k]), await wait(600));
+    }
+    return finish(stake, payout);
+  }
+
+  /** The end of the show: credits, then the money (and the confetti) back at the roulette table. */
+  async function finish(stake, payout, bankrupt = false) {
+    const played = payout !== null;
+    const net = played ? payout - stake : 0;
+    await say(played ? "That's our show! Remember, folks: the wheel always wins. Goodnight!" : "We'll be right back after these messages!", 2600);
+    close();
+    await wait(450);
+    if (payout > 0) give(payout, { x: innerWidth / 2, y: innerHeight * 0.35 });
+    // after the payout, so everyone listening sees the balance you walked off with
+    if (played) {
+      levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', stake, payout / stake);
+      emit('spin', { game: 'show', net, staked: stake, multiple: payout / stake });
+      if (net > 0) emit('show', { type: 'win' });
+    }
+    if (net > 0) {
+      const level = winLevel(net, stake);
+      sound.win(level);
+      celebrate({ net, level, origin: { x: innerWidth / 2, y: innerHeight * 0.4 } });
+    } else if (bankrupt) youDied({ lost: stake });
+    else if (played) toast(payout ? `📺 You won ${money(payout)} on live TV. Your buy-in was ${money(stake)}. Showbiz!` : "📺 Dave's IOU has been added to your collection.");
+    if (goat) setTimeout(() => toast('🐐 The goat stays at the studio. It has a better contract than you.'), 3500);
+    live = false;
+    left = nextDelay();
+  }
+
+  // ---------- 🚪 lights down, ON AIR, the studio ----------
+  function start() {
+    live = true;
+    goat = false;
+    document.body.classList.add('in-show'); // from now on nobody else drops by the table
+    music.duck(0.2, 300);
+    fanfare();
+    const intro = document.createElement('div');
+    intro.className = 'gs-intro';
+    intro.innerHTML = `<div class="gs-onair">ON AIR</div><p><b>📺 You've been picked from the audience!</b><small>Come on down! Mind the cables.</small></p>`;
+    document.body.appendChild(intro);
+    requestAnimationFrame(() => intro.classList.add('on'));
+    emit('show', { type: 'picked' });
+    setTimeout(() => {
+      open();
+      setTimeout(() => intro.remove(), 600);
+      run().catch((err) => {
+        console.error(err);
+        close();
+        document.body.classList.remove('in-show');
+        live = false;
+      });
+    }, reduced() ? 1600 : 2800);
+  }
+
+  function fitTop() {
+    // the top bar stays: phone, wallet and drinks still work from the studio
+    if (el) el.style.top = `${Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0)}px`;
+  }
+
+  function open() {
+    el = document.createElement('div');
+    el.className = 'gs';
+    el.innerHTML = `
+      <div class="gs-stage"></div>
+      <div class="gs-logo"><b>🎡 WHEEL OF MISFORTUNE</b><small>Live · Unrehearsed · Uninsured</small></div>
+      <div class="gs-onair on">ON AIR</div>
+      <div class="gs-bubble" role="status" aria-live="polite"></div>
+      <div class="gs-banner"></div>
+      <div class="gs-bar"><span class="gs-pot"></span><div class="gs-actions"></div></div>`;
+    document.body.appendChild(el);
+    fitTop();
+    addEventListener('resize', fitTop);
+    addEventListener('keyup', keyUp);
+    onOpen?.();
+    studio = new Studio($('.gs-stage'), look());
+    studio.bubble = $('.gs-bubble');
+    const st = $('.gs-stage');
+    st.addEventListener('pointerdown', onDown);
+    st.addEventListener('pointermove', onMove);
+    st.addEventListener('pointerup', onUp);
+    st.addEventListener('pointercancel', () => (flick = null));
+    el.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-choice]');
+      if (b) answer?.(b.dataset.choice);
+    });
+    el.addEventListener('pointerdown', (e) => e.target.closest('[data-power]') && powerDown());
+    addEventListener('pointerup', powerUp);
+    addEventListener('pointercancel', powerUp);
+    requestAnimationFrame(() => el?.classList.add('on'));
+  }
+
+  function close() {
+    if (!el) return;
+    const dying = el;
+    const s = studio;
+    el = studio = null;
+    launch = answer = flick = null;
+    if (power) cancelAnimationFrame(power.raf);
+    power = null;
+    removeEventListener('resize', fitTop);
+    removeEventListener('keyup', keyUp);
+    removeEventListener('pointerup', powerUp);
+    removeEventListener('pointercancel', powerUp);
+    music.duck(1, 0);
+    dying.classList.remove('on');
+    setTimeout(() => {
+      s?.dispose();
+      dying.remove();
+      document.body.classList.remove('in-show');
+      onClose?.();
+    }, 350);
+  }
+
+  /** Keys in the studio: hold Space to spin (when it's time), Esc chickens out of the buy-in. */
+  function key(e) {
+    if (!el || ['phone-on', 'settings-on'].some((c) => document.body.classList.contains(c))) return;
+    if (e.code === 'Space' && launch) {
+      e.preventDefault();
+      if (!e.repeat) powerDown();
+    } else if (e.code === 'Escape' && answer && el.querySelector('[data-choice="chicken"]')) {
+      e.preventDefault();
+      answer('chicken');
+    }
+  }
+  function keyUp(e) {
+    if (e.code === 'Space') powerUp();
+  }
+
+  // ---------- ⏱️ the producers' clock: only quiet time at the roulette table counts ----------
+  // shortcut: a happening is "on" while any of its hp-* overlays is on the wheel's stage; switch to a
+  // busy() from happenings.js if it ever gets one
+  const happening = () => !!document.querySelector('.stage [class*="hp-"]');
+  setInterval(() => {
+    if (live || document.hidden || !isIdle(true) || happening()) return;
+    if (--left <= 0 && isIdle() && getBalance() >= MIN_BALANCE) start();
+  }, 1000);
+
+  (window.casino ??= {}).show = () => {
+    if (live) return 'Already on air.';
+    if (!isIdle() || happening()) return 'Not now: something else is going on at the table.';
+    start();
+    return '📺 ON AIR';
+  };
+
+  return { key, isOpen: () => live };
+}

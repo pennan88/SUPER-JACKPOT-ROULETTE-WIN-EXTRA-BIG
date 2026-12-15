@@ -7,7 +7,7 @@ const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 
 export function createNight({ store }) {
-  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null, texts: {}, dream: null, pongWin: false });
+  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null, texts: {}, dream: null, pongWin: false, show: {} });
   let log = { ...fresh(), ...store.get('fr.night', {}) };
   const save = () => store.set('fr.night', log);
   const bump = (fn) => (fn(log), save());
@@ -33,6 +33,8 @@ export function createNight({ store }) {
   on('pong', (e) => e.type === 'win' && bump((l) => (l.pongWin = true)));
   // 🦹 Dave's big score: { type: 'success' | 'caught', grandma }
   on('heist', (e) => bump((l) => (l.heist = e)));
+  // 🎡 Wheel of Misfortune: { type: 'goat' | 'bankrupt' | 'chicken' | 'ten' | … }, every type seen tonight
+  on('show', (e) => bump((l) => (l.show = { ...l.show, [e.type]: true })));
   // love life: { type: 'yes' | 'married' | 'dumped' | 'breakup' | 'slapped', name }
   on('girlfriend', (e) => bump((l) => (l.love = [...l.love, { type: e.type, name: e.name }].slice(-6))));
   // 📢 happenings: { type: 'fire' | 'dj' | 'stack' | …, choice }, the last choice per type
@@ -77,6 +79,10 @@ export function createNight({ store }) {
     if (log.happen.stack === 'caught') h.push('SECURITY CHARGES GAMBLER $25 "HANDLING FEE" FOR PICKING UP STRANGER\'S CHIPS');
     if (log.happen.dj && log.happen.dj !== 'ignored') h.push('DJ MILD SAUCE SPOTTED AT ROULETTE TABLE. WITNESSES: "HE WAS FINE"');
     if (log.crash) h.push(`$YOU PLUNGES ${log.crash}%; ANALYSTS BLAME "RED, ALWAYS RED"`);
+    if (log.show.goat) h.push('LOCAL GAMBLER WINS GOAT ON LIVE TV');
+    if (log.show.ten) h.push('DAVE DABS ON LIVE TV AFTER ×10 BRIEFCASE; NETWORK APOLOGISES');
+    if (log.show.bankrupt) h.push('GAMBLER GOES BANKRUPT ON LIVE TV; RATINGS "THROUGH THE ROOF"');
+    if (log.show.chicken) h.push('GAMBLER CHICKENS OUT ON LIVE TV; STUDIO AUDIENCE "NOT SURPRISED"');
     if (log.thrown) h.push(`GAMBLER THROWN BY SLOT MACHINE${log.thrown > 1 ? ` ${log.thrown} TIMES; HAT STILL MISSING` : ''}`);
     if (log.pongWin) h.push("DAVE LOSES AT BEER PONG, BLAMES 'THE WIND'");
     if (log.bigLoss >= 500) h.push(`LOCAL GAMBLER LOSES ${money(log.bigLoss)} ON A SINGLE BET`);
