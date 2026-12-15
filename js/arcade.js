@@ -232,7 +232,8 @@ export function createArcade({ sound, toast, levels, booze, dave, gf, getBalance
       line = `${pick(GRANDMA)} −${money(fine)}`;
       down(i, 'OW! My hip! 👵', 'bonked oops');
     } else {
-      line = pick(DATE(gf.name()));
+      gf.nudge(-3);
+      line = `${pick(DATE(gf.name()))} ❤️ −3`;
       down(i, 'OW?! 😢', 'bonked oops');
     }
     paint();
