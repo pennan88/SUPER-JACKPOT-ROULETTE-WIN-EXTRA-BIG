@@ -259,7 +259,7 @@ function dudeSvg() {
  * @param onBuy(price, bottle)  you ordered something (XP)
  * @param discount(bottle)      0..1 off (the VIP booth perk on bottles, happy hour on everything)
  */
-export function createVip({ button, sound, music, musicOn, toast, booze, getBalance, spend, onBroke, tab, onDave, onBuy, discount }) {
+export function createVip({ button, sound, music, musicOn, toast, booze, getBalance, spend, onBroke, tab, onDave, onBuy, discount, onGames }) {
   const BOTTLES = new Set(MENU.find((m) => m.title.includes('Bottle')).items.map((i) => i.id));
   const priceOf = (it) => Math.round(it.price * (1 - (discount?.(BOTTLES.has(it.id)) || 0)));
   const priced = (it) => ({ ...it, price: priceOf(it) });
@@ -342,6 +342,14 @@ export function createVip({ button, sound, music, musicOn, toast, booze, getBala
   const urlInput = $('.vip-url input');
   const status = $('.vip-song-status');
   const barSec = $('.pm-bar');
+  // 🍺 the back room: inside the bar section, so it travels with it onto the phone's single page
+  if (onGames) {
+    barSec.insertAdjacentHTML('beforeend', '<button type="button" class="btn pm-games">🍺 Bar games <small>Beer pong vs Dave in the back room</small></button>');
+    barSec.querySelector('.pm-games').addEventListener('click', () => {
+      close(true);
+      setTimeout(onGames, 380); // once the menu has slid away
+    });
+  }
   const narrow = matchMedia('(max-width: 700px)');
 
   let order = null; // the item waiting for a song
