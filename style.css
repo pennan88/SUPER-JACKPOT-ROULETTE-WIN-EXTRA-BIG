@@ -3719,3 +3719,59 @@ body.reduce-motion .mg-btn.on { animation: none; }
 body.reduce-motion :is(.hp-banner, .hp-card, .hp-chip, .hp-sprite, .hp-dim) { animation: none; }
 body.reduce-motion .hp-alarm { animation: none; opacity: 0.55; }
 body.reduce-motion .hp-pigeon.away { transform: none; transition: opacity 0.6s; }
+/* ===== 📉 $YOU on the fake stock exchange (Stonks) ===== */
+/* the ticker runs full width along the bottom of the top bar (it wraps onto its own row) */
+.stk-ticker { flex: 1 0 calc(100% + 40px); margin: -4px -20px -12px; height: 22px; overflow: hidden; background: #040a06; border-top: 1px solid rgba(224, 180, 92, 0.18); font: 600 11.5px/22px Inter, sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
+.stk-track { display: inline-flex; animation: stkScroll 70s linear infinite; }
+.stk-ticker:hover .stk-track { animation-play-state: paused; }
+.stk-i { padding: 0 14px; color: var(--muted); border-right: 1px solid rgba(255, 255, 255, 0.08); }
+.stk-i b { color: #fff; font-weight: 800; }
+.stk-i small { opacity: 0.7; }
+.stk-i i { font-style: normal; font-weight: 800; }
+.stk-i.up i { color: var(--pos); }
+.stk-i.down i { color: var(--neg); }
+@keyframes stkScroll { to { transform: translateX(-50%); } }
+body.reduce-motion .stk-track { animation: none; }
+body.reduce-motion .stk-ticker { overflow-x: auto; scrollbar-width: none; }
+@media (max-width: 640px) {
+  .stk-ticker { flex-basis: calc(100% + 32px); margin: -4px -16px -10px; height: 18px; font-size: 10px; line-height: 18px; }
+  .stk-i { padding: 0 10px; }
+}
+
+/* the circuit breaker: a red flash with the boom, and the banner slams in */
+.stk-crash { position: fixed; inset: 0; z-index: 66; display: grid; place-items: center; pointer-events: none; animation: stkFlash 3s ease-out forwards; }
+@keyframes stkFlash { 0%, 30% { background: rgba(255, 20, 40, 0); } 34% { background: rgba(255, 20, 40, 0.55); } 100% { background: rgba(120, 0, 10, 0); } }
+.stk-crash-band { width: 100%; padding: 22px 16px; text-align: center; color: #fff; background: linear-gradient(90deg, transparent, rgba(30, 0, 4, 0.92) 12%, rgba(30, 0, 4, 0.92) 88%, transparent); border-block: 2px solid #ff3b4a; animation: stkStamp 0.35s 1s cubic-bezier(0.2, 1.6, 0.4, 1) backwards; }
+.stk-crash-band b { display: block; font-size: 12px; letter-spacing: 0.3em; color: #ff8a8a; }
+.stk-crash-band strong { display: block; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(20px, 6.5vw, 56px); letter-spacing: 0.08em; color: #ff3b4a; text-shadow: 0 0 18px rgba(255, 40, 60, 0.6); }
+.stk-crash-band small { display: block; margin-top: 6px; font-size: 13px; color: #ffd0d0; }
+@keyframes stkStamp { from { opacity: 0; transform: scale(1.6); } }
+body.reduce-motion .stk-crash { animation: none; background: rgba(120, 0, 10, 0.3); }
+body.reduce-motion .stk-crash-band { animation: none; }
+body.trading-halted #spinBtn { opacity: 0.45; filter: grayscale(1); }
+
+/* the 📉 Stonks app */
+.v-stonks { background: radial-gradient(120% 60% at 50% 0%, #0c2a1a, #040a06 70%); }
+.stk { padding: 12px 16px 16px; }
+.stk .up { color: var(--pos); }
+.stk .down { color: var(--neg); }
+.stk-quote small { display: block; font-size: 11px; letter-spacing: 0.08em; color: var(--muted); }
+.stk-quote b { display: block; font-size: 34px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+.stk-quote span { font-weight: 800; }
+.stk-quote span small { display: inline; letter-spacing: 0; }
+.stk-chart { display: block; width: 100%; height: 150px; margin: 12px 0; overflow: visible; }
+.stk-line { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.stk-area { fill: currentColor; opacity: 0.15; }
+.stk-ath { stroke: var(--gold); stroke-dasharray: 4 4; opacity: 0.7; vector-effect: non-scaling-stroke; }
+.stk-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stk-stats div { padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
+.stk-stats small { display: block; font-size: 11px; color: var(--muted); }
+.stk-stats b { font-size: 17px; }
+.stk-foot { margin: 14px 0 0; font-size: 11px; color: var(--muted); text-align: center; opacity: 0.8; }
+.stk-empty { padding: 40px 10px; text-align: center; opacity: 0.75; }
+.stk-shame { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.stk-shame li { display: grid; grid-template-columns: 30px 1fr; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); }
+.stk-shame li.top { border-color: var(--gold); background: rgba(224, 180, 92, 0.12); }
+.stk-rank { font-size: 18px; font-weight: 900; text-align: center; color: var(--muted); }
+.stk-shame b { font-size: 16px; color: var(--neg); }
+.stk-shame small { display: block; font-size: 12px; color: var(--muted); }
