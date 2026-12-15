@@ -3894,3 +3894,16 @@ body.reduce-motion .rd-gauge::before { animation: none; }
   .rd-chips .bj-chip { width: 40px; height: 40px; }
   .rd-actions .rd-go { min-width: 120px; font-size: 15px; }
 }
+
+/* ===== 🆕 What's new (the Soon™ app's versions) ===== */
+.rm-phone[hidden] { display: none; }
+.rm-ver { margin-bottom: 8px; border-radius: 14px; background: rgba(255, 255, 255, 0.04); overflow: hidden; }
+.rm-ver-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 14px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.rm-ver-head b { min-width: 38px; font-size: 15px; color: #ffd34d; }
+.rm-ver-head span { flex: 1; display: flex; flex-direction: column; font-weight: 700; font-size: 14px; }
+.rm-ver-head small { font-weight: 400; font-size: 11px; opacity: 0.6; }
+.rm-ver-head i { font-style: normal; }
+.rm-ver-head em { font-style: normal; opacity: 0.6; transition: rotate 0.2s; }
+.rm-ver.open .rm-ver-head em { rotate: 180deg; }
+.rm-ver .rm-list { display: none; padding: 0 8px 10px; }
+.rm-ver.open .rm-list { display: flex; }
