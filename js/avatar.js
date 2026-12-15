@@ -157,6 +157,12 @@ export const CATALOG = [
   { id: 'fibonacci', slot: 'strategy', name: 'The Fibonacci Thing', emoji: '🐚', price: 500, note: 'Your uncle swears by it. 1, 1, 2, 3, 5, 8… He also swears at the TV.' },
   // 🐔 the ball, if you insist
   { id: 'chickenball', slot: 'ball', name: 'Chicken Mode', emoji: '🐔', price: 199, note: 'The ball is a tiny rubber chicken. It squeaks off the diamonds. Pays the same. Sounds worse.' },
+  // 🖋️ tattoos: usually you wake up with one after a Wasted night (drunkdial.js). `ink` is the lettering.
+  { id: 'tatdave', slot: 'tattoo', name: 'DAVE 4 EVER', emoji: '🍺', ink: 'DAVE 4 EVER', price: 250, note: 'Dave has the matching one. Dave does not have the matching one.' },
+  { id: 'tatmom', slot: 'tattoo', name: 'MOM', emoji: '❤️', ink: 'MOM', price: 200, note: 'A classic. She still read the texts.' },
+  { id: 'tatwheel', slot: 'tattoo', name: 'Roulette Wheel', emoji: '🎡', ink: 'LUCKY 17', price: 300, note: 'It landed on 17 once. You were there.' },
+  { id: 'tatragrets', slot: 'tattoo', name: 'No Ragrets', emoji: '🌹', ink: 'NO RAGRETS', price: 350, note: 'Not even one letter.' },
+  { id: 'tatred', slot: 'tattoo', name: 'RED', emoji: '🔴', ink: 'ALWAYS RED', price: 150, note: "Dave's System, forever. Black came up next." },
 ];
 export const SLOTS = [
   ['top', '👕 Outfit'],
@@ -165,6 +171,7 @@ export const SLOTS = [
   ['neck', '⛓️ Neck'],
   ['held', '✋ In hand'],
   ['back', '🦸 Back'],
+  ['tattoo', '🖋️ Tattoo'],
   ['phoneSkin', '📱 Phone case'],
   ['wallpaper', '🖼️ Wallpaper'],
   ['ringtone', '🔔 Ringtone'],
@@ -1110,6 +1117,30 @@ function buildHandPhone(look, arm) {
   return g;
 }
 
+/** 🖋️ Ink wrapped round the front of the left upper arm. shortcut: drawn over sleeves too (cartoon logic); give arms a skin forearm if anyone minds. */
+function buildTattoo(id, arm) {
+  const item = id && CATALOG.find((c) => c.id === id && c.slot === 'tattoo');
+  if (!item) return;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.textAlign = 'center';
+  g.font = '62px serif';
+  g.fillText(item.emoji, 64, 72);
+  g.font = `bold ${item.ink.length > 6 ? 19 : 30}px Georgia, serif`;
+  g.fillStyle = '#1b2a6e';
+  g.fillText(item.ink, 64, 114);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  // a strip of cylinder just outside the sleeve, facing forward (theta 0 is +z)
+  const m = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.146, 0.146, 0.27, 16, 1, true, -0.95, 1.9),
+    new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.8 })
+  );
+  m.position.y = -0.38;
+  arm.add(m);
+}
+
 /**
  * Build your character.
  * opts.phoneInHand: hold your phone up (the store's phone-case preview)
@@ -1275,6 +1306,7 @@ export function buildAvatar(look = DEFAULT_LOOK, opts = {}) {
   armL.g.add(thumb);
 
   root.traverse((o) => o.isMesh && (o.castShadow = true));
+  buildTattoo(look.tattoo, armL.g); // after the shadows: a sticker shouldn't cast one
   return { root, body, head, armL, armR, legs, holding: !!look.held, phoneInHand: !!opts.phoneInHand, props: { peace, thumb } };
 }
 

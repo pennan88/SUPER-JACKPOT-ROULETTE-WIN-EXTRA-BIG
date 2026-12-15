@@ -296,6 +296,12 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
     app: (id) => apps.find((a) => a.id === id),
     look: () => look,
     owns: (id) => owned.has(id),
+    /** free, and put on (the mystery tattoo you wake up with) */
+    give(id) {
+      owned.add(id);
+      setLook({ [byId(id).slot]: id });
+      redraw();
+    },
     /** wallet or level changed: redraw, keeping your scroll */
     refresh() {
       redraw();
