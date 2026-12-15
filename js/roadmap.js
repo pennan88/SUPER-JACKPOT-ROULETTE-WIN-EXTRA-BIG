@@ -8,8 +8,8 @@ const HEADLINERS = [
 ];
 const MAYBES = [
   ['🃏', 'Blackjack table in the corner, dealt by a suspiciously smug dealer', 'LIVE ✅'],
-  ['🏆', 'Leaderboard of Shame, ranked by the biggest fake loss in one spin', 'someday'],
-  ['🐔', 'Chicken mode: the ball is a tiny rubber chicken. Pays the same. Sounds worse.', 'please'],
+  ['🏆', 'Leaderboard of Shame, ranked by the biggest fake loss in one spin', 'LIVE ✅'],
+  ['🐔', 'Chicken mode: the ball is a tiny rubber chicken. Pays the same. Sounds worse.', 'LIVE ✅'],
   ['🍸', 'Free drinks: a waiter walks past every 30 seconds and never stops at your table', 'LIVE ✅'],
   ['🍾', 'VIP bottle service: bottle girls, sparklers, and your song from YouTube', 'LIVE ✅'],
   ['🧽', "Bar tab: can't pay? Wash dishes in the kitchen until the chef lets you go", 'LIVE ✅'],
@@ -21,9 +21,9 @@ const MAYBES = [
   ['🎲', 'Craps, purely so we can say "craps" in the game', 'lol'],
   ['🧓', 'Your grandma, who tells you to stop after 3 losses in a row', 'LIVE ✅'],
   ['🎟️', 'Loyalty card: earn points for every fake dollar lost, redeem for nothing', 'LIVE ✅'],
-  ['📉', 'Fake stock ticker of your net worth, with dramatic crash sounds', 'maybe'],
+  ['📉', 'Fake stock ticker of your net worth, with dramatic crash sounds', 'LIVE ✅'],
   ['🌙', 'Night mode, even though casinos famously have no clocks or windows', 'ironic'],
-  ['🔁', 'Martingale button: doubles your bet after every loss until the heat death of the universe', 'dangerous'],
+  ['🔁', 'Martingale button: doubles your bet after every loss until the heat death of the universe', 'LIVE ✅'],
   ['🎤', 'Hype announcer who screams "HE\'S ON FIRE" after two wins in a row', 'LIVE ✅'],
   ['🐋', 'Whale mode: 10× bigger chips and a velvet rope around the table', 'LIVE ✅'],
   ['🛸', 'Alien abduction: a UFO beams your chips away (it\'s in the T&Cs)', 'LIVE ✅'],

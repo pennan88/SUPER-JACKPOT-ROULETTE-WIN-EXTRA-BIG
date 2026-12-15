@@ -18,6 +18,9 @@ export function on(name, fn) {
  *   girlfriend { type: 'yes' | 'date' | 'married' | 'dumped' | 'breakup' | 'slapped', name }
  *   ufo { amount }, grandma { amount }
  *   blackjack { type: 'natural' | 'double' | 'charlie' | 'split' | 'sidebet' | 'perfect' | 'tip' | 'counted' }
+ *   happening { type: 'fire' | 'dj' | 'blackout' | 'happy' | 'stack' | 'pigeon', choice }
+ *   rival     { type: 'win' | 'lose' | 'decline' | 'dave' | 'flirt' | 'duel-won' | 'duel-lost' | 'busboy' }
+ *   crash { pct }, ath { amount }, shame { loss }   (📉 Stonks)
  */
 export function emit(name, data = {}) {
   subs.get(name)?.forEach((fn) => fn(data));

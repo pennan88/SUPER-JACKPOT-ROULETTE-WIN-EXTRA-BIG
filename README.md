@@ -166,6 +166,28 @@ And the room can be upgraded in the store (🏨 Hotel room, paid from your walle
 - **🔥 You're on fire**: win three spins in a row and an announcer yells **YOU'RE ON FIRE!**, the wheel's rim bursts into flames, and every spin earns **×1.5 XP** until you lose one.
 - **🛸 Alien abduction**: once in a blue moon a UFO swoops over the table and beams up a stack of your chips. It's in the terms and conditions. There's a trophy for it: **Close Encounter**.
 
+### 📢 HAPPENINGS
+Every few minutes the PA goes *ding-dong* and the casino gets weird:
+- **🔥 Fire drill**: evacuate, keep spinning for **×2 XP** (the sprinklers might get you), or pocket the abandoned chips. Grandma saw that.
+- **⭐ DJ Mild Sauce** drops a bet on the table. Copy it for ×2 XP if it hits, or ask for a selfie.
+- **💡 Blackout**: the lights go out and chips glow on the floor. Grab them.
+- **🍹 Happy hour**: drinks half price for 60 seconds.
+- **💰 A high roller's tower topples** and chips roll everywhere. Grab more than five and security charges you a $25 "handling fee".
+- **🐦 A pigeon** lands on the wheel. Shoo it, or it rides your next spin, cooing.
+
+### 🎩 PRESTON GOLDWORTH III
+Old money, new hair. About ten spins in, he strolls up to your table and bets against you on purpose: *"My black against your red, old sport. $200?"* Zero is his (house rules). Say no and he texts you about it. Send Dave over and Dave "borrows" from him, and you get a cut. Keep it up and he flirts with your date, then challenges you to **THE DUEL**: his signet ring against a big chunk of your chips. Win it and he's clearing your glasses. Lose it and he's wearing your hat. His texts, your record and a block button live in the 🎩 Preston app.
+
+### 🔁 THE MARTINGALE BUTTON
+Tap 🔁 and it doubles your bet after every loss, until the heat death of the universe (or the $50,000 table max; the pit boss says *"Nice try, Martingale."*). Hit **AUTO** and watch the heat-death meter count the steps to broke. Grandma will unplug it.
+
+Buy dumber systems in the store: **Dave's System** (red, always red), **Reverse Martingale**, **Grandma's Birthday** (6, 19, 33) and **The Fibonacci Thing Your Uncle Swears By**. Or buy **🐔 Chicken Mode**: the ball is a tiny rubber chicken. Pays the same. Sounds worse.
+
+### 📉 $YOU ON THE FAKE STOCK EXCHANGE
+A ticker under the top bar tracks **$YOU**, Dave's debt (▲, always), and blue chips like GRANDMA HOLDINGS, CONE and DAVECOIN. Tap it for the **📉 Stonks** app: a chart of every spin, and an all-time high that rings the opening bell. Lose half your money inside 10 spins and the **CIRCUIT BREAKER** trips: whistle, boom, **TRADING HALTED**. On you. Personally.
+
+The **🏆 Leaderboard of Shame** keeps your 10 worst spins: the bets, how drunk you were, and whether Dave saw. Beat your own #1 to become the **Biggest Idiot**.
+
 ### 💋 DATING
 Win a couple of roulette spins in a row and someone walks over to the table. Pick a line: smooth, cheesy, or one Dave taught you. Whether it lands depends on the line, your winning streak, how drunk you are and whether you dressed up (cheesy works when you're on a roll; Dave's line only works if you're both a bit tipsy).
 
@@ -272,8 +294,8 @@ On narrow screens the table flips vertical: 0 on top, numbers running down the s
 ### 🧪 Also maybe, possibly, who knows
 
 - ~~🃏 **Blackjack table** in the corner, dealt by a suspiciously smug dealer~~ ✅ **SHIPPED**
-- 🏆 **Leaderboard of Shame**, ranked by the biggest fake money lost in a single spin
-- 🐔 **Chicken mode**, where the ball is replaced with a tiny rubber chicken. Pays the same. Sounds worse.
+- ~~🏆 **Leaderboard of Shame**, ranked by the biggest fake money lost in a single spin~~ ✅ **SHIPPED** (in 📉 Stonks)
+- ~~🐔 **Chicken mode**, where the ball is replaced with a tiny rubber chicken. Pays the same. Sounds worse.~~ ✅ **SHIPPED** (in the store)
 - ~~🍸 **Free drinks**, a waiter who walks past every 30 seconds and never stops at your table~~ ✅ **SHIPPED**
 - ~~🍾 **VIP bottle service**, with bottle girls, sparklers and your own song from YouTube~~ ✅ **SHIPPED**
 - ~~🧽 **A bar tab** you can pay off by washing dishes~~ ✅ **SHIPPED**
@@ -285,9 +307,9 @@ On narrow screens the table flips vertical: 0 on top, numbers running down the s
 - 🎲 **Craps**, purely so we can put the word "craps" in a README
 - ~~🧓 **Your grandma**, who shows up and tells you to stop after 3 losses in a row~~ ✅ **SHIPPED**
 - ~~🎟️ **Loyalty card**, earn points for every fake dollar lost and redeem them for absolutely nothing~~ ✅ **SHIPPED**
-- 📉 **Fake stock ticker** of your net worth, with dramatic crash sound effects
+- ~~📉 **Fake stock ticker** of your net worth, with dramatic crash sound effects~~ ✅ **SHIPPED**
 - 🌙 **Night mode**, even though casinos famously have no clocks or windows
-- 🔁 **Martingale button**, which doubles your bet after every loss until the heat death of the universe
+- ~~🔁 **Martingale button**, which doubles your bet after every loss until the heat death of the universe~~ ✅ **SHIPPED**
 - ~~🎤 **Hype announcer** who screams "HE'S ON FIRE" after two wins in a row~~ ✅ **SHIPPED** (three wins, and the wheel catches fire)
 - ~~🐋 **Whale mode**: the chips are 10× bigger and the table gets a velvet rope~~ ✅ **SHIPPED** (level 15)
 - ~~🛸 **Alien abduction**: a UFO beams your chips away. It's in the terms and conditions.~~ ✅ **SHIPPED**
@@ -363,6 +385,10 @@ js/phone.js           the phone: home screen, Messages, CabCab, GrubGrab, Camera
 js/phone3d.js         the 3D handset (CSS3D screen) and the selfie camera scene
 js/courier.js         Marco the food courier, walking across your table in 3D
 js/tablelife.js       Grandma, being on fire, and the UFO: life around the roulette table
+js/happenings.js      the PA ding-dong: fire drills, DJ Mild Sauce, blackouts, happy hour, the pigeon
+js/rival.js           Preston Goldworth III in 3D, his side bets, his texts (rival-feud.js: the feud maths)
+js/strategy.js        the Martingale button, the strategy shelf's systems and the heat-death meter
+js/stonks.js          the $YOU ticker, the Stonks app, the circuit breaker (stonks-math.js: the maths)
 js/girlfriend.js      dating: meeting someone, texts, the ❤️ meter, dates, gifts, the wedding
 js/night.js           what happened tonight, for the morning newspaper
 js/avatar.js          your 3D character, the store catalogue, the turntable
@@ -387,6 +413,7 @@ js/slots3d.js         the 3D slot: gems, markers, pagoda gate, sky, the serpent 
 js/music.js           the procedural Vegas big-band loop
 scripts/dev-server.js tiny zero-dependency local server (not deployed)
 scripts/simulate-slots.mjs  plays Dragon Rush a few hundred thousand times to check the return
+scripts/check-*.mjs   quick self-checks for the newer features' maths (run each with node)
 ```
 
 - **Fair-ish odds:** results come from `crypto.getRandomValues`, with no bias toward any number. The ball is then physically simulated (frets, diamonds, walls) until a run lands in that pocket, so what you see is what you get. The house edge is the good old single zero, same as a real European wheel.
