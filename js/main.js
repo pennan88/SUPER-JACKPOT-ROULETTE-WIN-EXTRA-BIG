@@ -32,6 +32,7 @@ import { createMartingale } from './strategy.js';
 import { createHappenings } from './happenings.js';
 import { createStonks } from './stonks.js';
 import { createRival } from './rival.js';
+import { createGameShow } from './gameshow.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -73,6 +74,7 @@ let spinning = false;
 let slots = null;          // the slot machine room, created further down
 let blackjack = null;      // the blackjack room, likewise
 let rodeo = null;          // 🐂 the mechanical bull, likewise
+let show = null;           // 🎡 Wheel of Misfortune, the game show that takes over the casino
 
 // only one 3D room renders at a time: the phone, settings etc. pause whichever room you're in
 function pause3dRooms() {
@@ -797,6 +799,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (blackjack?.isOpen()) return blackjack.key(e);
   if (rodeo?.isOpen()) return rodeo.key(e);
+  if (show?.isOpen()) return show.key(e);
   if (slots?.isOpen()) {
     // in the slots room: Space pulls the lever, Escape walks back to roulette
     if (e.code === 'Space') {
@@ -1078,7 +1081,7 @@ const tab = createTab({
   resume3d: () => resume3dRooms(),
   isBusy: () =>
     spinning || fxActive() || !!document.querySelector('dialog[open]') ||
-    ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)),
+    ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo', 'in-show'].some((c) => document.body.classList.contains(c)),
 });
 
 // chips off your rack, flying to someone on screen (Dave, Grandma, a UFO), and back again
@@ -1102,7 +1105,7 @@ function giveChips(amount, from) {
 function tableIdle(ignorePhone = false) {
   return (
     !spinning && !fxActive() && !slots?.isOpen() && !document.querySelector('dialog[open]') &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)) &&
+    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack', 'in-rodeo', 'in-show'].some((c) => document.body.classList.contains(c)) &&
     (ignorePhone || !document.body.classList.contains('phone-on'))
   );
 }
@@ -1462,7 +1465,7 @@ phone = createPhone({
   resume3d: () => resume3dRooms(),
   canOpen: () =>
     !spinning && !fxActive() && !document.querySelector('dialog[open]') && !rodeo?.busy() &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on'].some((c) => document.body.classList.contains(c)),
+    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-show'].some((c) => document.body.classList.contains(c)),
   roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen() && !rodeo?.isOpen(),
   bannersOn: () => prefs.banners,
 });
@@ -1560,6 +1563,26 @@ rodeo = createRodeo({
 });
 (window.casino ??= {}).rodeo = () => travelTo('rodeo');
 
+// ---------- 🎡 WHEEL OF MISFORTUNE: now and then the producers pick you out of the audience ----------
+show = createGameShow({
+  sound,
+  toast,
+  music,
+  booze,
+  levels,
+  look: () => settings.look(),
+  daveMet: () => dave.met(),
+  getBalance: () => balance,
+  take: takeChips,
+  give: giveChips,
+  isIdle: tableIdle,
+  onOpen: () => {
+    setAllIn(false);
+    setTimeout(() => show.isOpen() && wheel.pause(), 400);
+  },
+  onClose: () => wheel.resume(),
+});
+
 // ---------- 🗺️ getting around: the Map on your phone ----------
 // You walk there on the map, so the room itself just whooshes past while the phone drops away.
 function travelTo(id) {
@@ -1589,7 +1612,7 @@ const stonks = createStonks({
   phone: () => phone,
   getBalance: () => balance,
   // the circuit breaker waits: never mid-spin, mid-hand, over YOU DIED or with ALL IN armed
-  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy(),
+  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !show.isOpen(),
 });
 
 // every app on the phone (the grid, in order; dock apps sit along the bottom)
@@ -1607,6 +1630,7 @@ const stonks = createStonks({
     blocked: (id) =>
       blackjack.busy() ? '🃏 Finish your hand first!' :
       rodeo.busy() ? '🐂 Hang on. Literally.' :
+      show.isOpen() ? "📺 You're on live TV! Stay where the cameras can see you." :
       slots.busy() ? '🐉 Let the reels finish first!' :
       ['blackjack', 'rodeo'].includes(id) && spinning ? 'Hold on, the ball is still rolling! 🎡' :
       ['blackjack', 'rodeo'].includes(id) && bets.size ? 'Take your chips off the roulette table first. 🃏' :
