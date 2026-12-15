@@ -58,6 +58,8 @@ export const ACHIEVEMENTS = [
   { id: 'counted', name: 'Counted Out', desc: 'Get walked out of blackjack by the pit boss', kind: 'cup', tier: 'bronze', on: 'blackjack', test: (e) => e.type === 'counted' },
   { id: 'sticky', name: 'Sticky Fingers', desc: "Get caught pocketing a high roller's chips", kind: 'chip', tier: 'bronze', on: 'happening', test: (e) => e.type === 'stack' && e.choice === 'caught' },
   { id: 'idiot', name: 'Biggest Idiot', desc: 'Beat your own #1 on the Leaderboard of Shame (📉 Stonks)', kind: 'crown', tier: 'bronze', on: 'shame' },
+  { id: 'oldsport', name: 'Old Sport', desc: 'Win a side bet against Preston Goldworth III', kind: 'chip', tier: 'silver', on: 'rival', test: (e) => e.type === 'win' },
+  { id: 'signet', name: 'Signet Ring', desc: "Win the duel and Preston's family ring. He'll be fine. He has staff.", kind: 'crown', tier: 'gold', on: 'rival', test: (e) => e.type === 'duel-won' },
 ];
 const ACH_XP = 150;
 const KIND_EMOJI = { cup: '🏆', star: '⭐', chip: '🪙', bottle: '🍾', crown: '👑' };
@@ -185,7 +187,7 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
     }
     handle('spin', e);
   });
-  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame']) on(name, (e) => handle(name, e));
+  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame', 'rival']) on(name, (e) => handle(name, e));
 
   // ---------- perks ----------
   const unlocked = (p) => levels.level() >= p.level;

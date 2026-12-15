@@ -29,6 +29,7 @@ import { createNight } from './night.js';
 import { createMartingale } from './strategy.js';
 import { createHappenings } from './happenings.js';
 import { createStonks } from './stonks.js';
+import { createRival } from './rival.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -1416,6 +1417,25 @@ const gf = createGirlfriend({
   },
 });
 
+// ---------- 🎩 Preston Goldworth III (old money, new hair, bets against you on purpose) ----------
+const rival = createRival({
+  wheel,
+  stage: document.querySelector('.stage'),
+  store,
+  sound,
+  toast,
+  gf,
+  dave,
+  look: () => settings.look(),
+  getBalance: () => balance,
+  // he takes the other colour: what's on the felt now, or what you just spun on
+  myBets: () => (bets.size ? bets : lastBets) || new Map(),
+  take: takeChips,
+  give: giveChips,
+  isIdle: tableIdle,
+  phone: () => phone,
+});
+
 phone = createPhone({
   gf,
   button: $('phoneBtn'),
@@ -1563,6 +1583,7 @@ const stonks = createStonks({
     daveMet: () => dave.met(),
   }),
   bank.app,
+  rival.app,
   settings.app('settings'),
 ].forEach((app) => phone.add(app));
 
