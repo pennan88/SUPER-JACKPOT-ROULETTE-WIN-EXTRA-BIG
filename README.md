@@ -227,7 +227,7 @@ Drink the $5 water to feel fine, or put your sunglasses on and go back to the ca
 ### 📱 YOUR PHONE
 Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into your hand, tilting as you move. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap.
 
-- **🗺️ Map**: the whole casino floor as a little **3D diorama**: the roulette table with its wheel spinning, the Dragon Rush cabinets flashing, Dave hanging around, and **you**, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail, then the phone goes away and you're in. The 🃏 blackjack table is on the floor too.
+- **🗺️ Map**: the whole casino floor as a little **3D diorama**: the roulette table with its wheel spinning, the Dragon Rush cabinets flashing, Dave hanging around, and **you**, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail, then the phone goes away and you're in. The 🃏 blackjack table and 🐂 Ol' Payout are on the floor too.
 - **🏦 Bank**: your casino chips and your wallet, cashing out, and adding fake funds (below).
 
 - **💬 Messages**: your whole conversation with Dave, and a proper phone **text tone** every time he writes. Reply with one tap and watch his **mood** (🥰 → 😐 → 😤): be nice and he sends you a drink (or, once in a blue moon, some of your money back). Ask "who is this?" and he floods you with *ITS DAVE*. Be mean enough and he texts **"omw 😤"**, closes your phone, storms onto your table **red-faced with steam coming out of his ears**, takes your chips "as interest" or pours his beer over the table (it's sticky now), and refuses to leave until you text him **"sorry dave 🥺"**. Leave him on read and he notices.
@@ -258,6 +258,11 @@ Pick your chips, press **DEAL**, then **Hit**, **Stand**, **Double**, **Split** 
 
 You're not alone: up to four other players sit around the table, and they **come and go** between hands. Crypto Kevin (buying the dip), Grandma Edna (always hits on 16), Big Tony, Tourist Tim, Chad (only doubles), Sweaty Steve (that was the rent), Dave's cousin Rob and friends each bet, get dealt in turn, play their own hand in their own (questionable) style, and have something to say about it. The dealer has opinions about every move, dabs when he gets blackjack and facepalms when you do. Hands earn XP like spins, and there are blackjack challenges and four new trophies: **Natural**, **Five Card Charlie**, **Perfect Pair** and **Counted Out**.
 
+### 🐂 OL' PAYOUT
+Walk to **🐂 Ol' Payout** on the map: a mechanical bull welded out of a retired slot cabinet, reels down its sides, the lever for a tail, two chrome horns. Bet, climb on, and watch the multiplier climb while it bucks. The gauge warns you which way the next buck is going: lean against it (drag, ←/→ or A/D). **JUMP OFF** (or Space) whenever you like. Fall off and the hay keeps your stake. Your hat goes somewhere else entirely.
+
+Every 4 seconds it gets wilder: **BUCK MODE → SPIN CYCLE → DISCO**. At ×50 the warranty expires. Drunk? You lean late. Wasted? Left is a social construct. Stay on for 8 seconds for a trophy: **Eight Seconds**.
+
 ### 👛 THE WALLET & ⭐ LEVELS
 Fake cards buy chips, not crowns. The store only takes money from your **👛 wallet** (top bar; tap it to open the 🏦 Bank), and you fill it by **cashing out** casino chips in the Bank at **$10 in chips = $1 in the wallet**, up to a **daily limit** of wallet money ($300 at level 1, +$100 per level, resets at midnight). Watch the bills fly into a 3D leather wallet.
 
@@ -267,7 +272,7 @@ Every bet you make (one spin, on roulette or the slots) earns **XP**. Bigger bet
 Your phone has a **🏆 Goals** app:
 
 - **Daily challenges**: three a day (the same three for everyone), like *hit a straight-up number*, *win 2 spins in a row*, *order bottle service* or *lose 5 spins (we believe in you)*. Each pays XP and wallet money; finish all three for a bonus.
-- **Achievements**: twenty-three of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
+- **Achievements**: twenty-eight of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
 - **🎟️ Loyalty card**: one stamp for every $100 you lose. Fill all ten and redeem it: a rubber stamp slams down **REDEEMED**, the card flips over, and your prize is… **nothing**. Thank you for your loyalty.
 - **Level perks**: **🛋️ VIP booth** at level 5 (bottle service 20% off), **🎩 High-roller table** at level 10 (red velvet felt and velvet ropes around the wheel, minimum $100 a spin, ×1.5 XP), **🥂 High-limit blackjack** at level 12 (burgundy felt, a new dealer, $500 minimum, ×1.5 XP) and **🐋 Whale mode** at level 15 (enormous chips and an inflatable whale bobbing behind the wheel, minimum $1,000 a spin, ×2 XP). Switch the last three on and off whenever you like.
 
@@ -395,6 +400,8 @@ js/rival.js           Preston Goldworth III in 3D, his side bets, his texts (riv
 js/strategy.js        the Martingale button, the strategy shelf's systems and the heat-death meter
 js/stonks.js          the $YOU ticker, the Stonks app, the circuit breaker (stonks-math.js: the maths)
 js/arcade.js          the Arcade app: Spot Me, Bro and Stack the House (arcade-math.js: the payouts)
+js/rodeo.js           OL' PAYOUT: the ride, the bets, the bucks (rodeo-math.js: the maths)
+js/rodeo3d.js         the 3D ring: hay, the slot-cabinet bull, you, your hat
 js/girlfriend.js      dating: meeting someone, texts, the ❤️ meter, dates, gifts, the wedding
 js/night.js           what happened tonight, for the morning newspaper
 js/avatar.js          your 3D character, the store catalogue, the turntable
