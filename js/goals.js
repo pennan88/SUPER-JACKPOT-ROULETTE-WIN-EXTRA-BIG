@@ -60,6 +60,7 @@ export const ACHIEVEMENTS = [
   { id: 'idiot', name: 'Biggest Idiot', desc: 'Beat your own #1 on the Leaderboard of Shame (📉 Stonks)', kind: 'crown', tier: 'bronze', on: 'shame' },
   { id: 'oldsport', name: 'Old Sport', desc: 'Win a side bet against Preston Goldworth III', kind: 'chip', tier: 'silver', on: 'rival', test: (e) => e.type === 'win' },
   { id: 'signet', name: 'Signet Ring', desc: "Win the duel and Preston's family ring. He'll be fine. He has staff.", kind: 'crown', tier: 'gold', on: 'rival', test: (e) => e.type === 'duel-won' },
+  { id: 'lucid', name: 'Lucid', desc: 'Pass out, and pick your own pocket in the dream (you are the ball)', kind: 'star', tier: 'silver', on: 'dream', test: (e) => e.settled },
   { id: 'eight', name: 'Eight Seconds', desc: "Stay on Ol' Payout, the mechanical bull, for 8 seconds", kind: 'star', tier: 'silver', on: 'rodeo', test: (e) => e.type === 'eight' },
 ];
 const ACH_XP = 150;

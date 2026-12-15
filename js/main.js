@@ -32,6 +32,7 @@ import { createMartingale } from './strategy.js';
 import { createHappenings } from './happenings.js';
 import { createStonks } from './stonks.js';
 import { createRival } from './rival.js';
+import { createDream } from './dream.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -1047,6 +1048,7 @@ const booze = createBar({
     balance -= v;
     render();
   },
+  passOut: () => dream.start(), // 🌀 created below, with the morning after it wakes you into
 });
 startWaiter({
   stage: document.querySelector('.stage'),
@@ -1441,6 +1443,20 @@ const rival = createRival({
   isIdle: tableIdle,
   phone: () => phone,
 });
+// ---------- 🌀 the blackout dream (one drink past Wasted) ----------
+const dream = createDream({
+  store,
+  sound,
+  music,
+  toast,
+  booze,
+  hangover,
+  give: giveChips,
+  isIdle: tableIdle,
+  pause3d: () => pause3dRooms(),
+  look: () => settings.look(),
+});
+(window.casino ??= {}).dream = () => dream.start();
 
 phone = createPhone({
   gf,

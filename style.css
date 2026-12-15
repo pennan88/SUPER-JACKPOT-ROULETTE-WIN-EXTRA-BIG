@@ -3907,3 +3907,46 @@ body.reduce-motion .rd-gauge::before { animation: none; }
 .rm-ver.open .rm-ver-head em { rotate: 180deg; }
 .rm-ver .rm-list { display: none; padding: 0 8px 10px; }
 .rm-ver.open .rm-list { display: flex; }
+/* ===== 🌀 THE BLACKOUT DREAM ===== */
+html:has(> body.dreaming) { overflow: hidden; }
+/* above the hotel room (57), so the white can lift off it */
+.dm { position: fixed; inset: 0; z-index: 58; transition: opacity 1.2s; }
+.dm.waking { opacity: 0; pointer-events: none; }
+.dm-stage { position: absolute; inset: 0; background: #12042e; opacity: 0; transition: opacity 0.9s; touch-action: none; cursor: grab; }
+.dm.open .dm-stage { opacity: 1; }
+.dm-stage canvas { display: block; width: 100%; height: 100%; }
+/* the tunnel: a black ring closing in on the middle of the screen */
+.dm-tunnel { position: absolute; inset: 0; overflow: hidden; pointer-events: none; transition: opacity 1s 0.3s; }
+.dm-tunnel::before { content: ''; position: absolute; left: 50%; top: 50%; width: 160vmax; height: 160vmax; border-radius: 50%; transform: translate(-50%, -50%) scale(1); box-shadow: 0 0 0 160vmax #000, inset 0 0 10vmax 6vmax #000; transition: transform 1.6s cubic-bezier(0.6, 0, 0.9, 0.6); }
+.dm.closing .dm-tunnel::before { transform: translate(-50%, -50%) scale(0); }
+.dm-tunnel b { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 54px; letter-spacing: 0.2em; color: #c9a8ff; opacity: 0; transition: opacity 0.6s 1s; }
+.dm.closing .dm-tunnel b { opacity: 1; }
+.dm.open .dm-tunnel { opacity: 0; }
+.dm-hud { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.8s; }
+.dm.playing .dm-hud { opacity: 1; }
+.dm-title { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 16px 7px; border-radius: 14px; text-align: center; white-space: nowrap; background: linear-gradient(180deg, rgba(60, 16, 100, 0.85), rgba(26, 6, 50, 0.85)); border: 2px solid #ffcf6b; box-shadow: 0 0 24px rgba(255, 180, 94, 0.35); }
+.dm-title b { display: block; font-family: Cinzel, serif; font-size: 20px; letter-spacing: 0.08em; color: #ffe2a0; }
+.dm-title small { font-size: 12px; color: #e6d2ff; }
+.dm-time { position: absolute; top: 80px; left: 50%; transform: translateX(-50%); font-family: Cinzel, serif; font-size: 52px; font-weight: 700; color: #ffe2a0; text-shadow: 0 0 18px rgba(255, 190, 90, 0.8), 0 3px 0 #3a0f55; }
+.dm-time.low { color: #ff9ec8; animation: dmPulse 1s ease-in-out infinite; }
+@keyframes dmPulse { 50% { transform: translateX(-50%) scale(1.12); } }
+.dm-bottom { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.dm-take { pointer-events: auto; font-size: 16px; padding: 11px 20px; box-shadow: 0 0 22px rgba(255, 207, 107, 0.6); }
+.dm-pocket { padding: 8px 14px; border-radius: 12px; background: rgba(26, 6, 50, 0.8); border: 1px solid rgba(255, 207, 107, 0.5); color: #f3e6ff; font-size: 14px; text-align: center; }
+.dm-pocket b { font-size: 18px; margin-right: 6px; color: #fff; }
+.dm-pocket i { font-style: normal; font-weight: 800; color: #ffcf6b; }
+.dm-hint { font-size: 12px; color: rgba(243, 230, 255, 0.75); text-align: center; text-shadow: 0 1px 3px #000; }
+.dm-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100% - 32px)); padding: 20px; border-radius: 18px; text-align: center; color: #f3e6ff; background: rgba(30, 8, 56, 0.82); backdrop-filter: blur(6px); border: 2px solid #ffcf6b; box-shadow: 0 0 40px rgba(255, 180, 94, 0.4); }
+.dm-card h3 { margin: 0 0 6px; font-family: Cinzel, serif; font-size: 34px; color: #ffe2a0; }
+.dm-card h3 small { font-family: system-ui, sans-serif; font-size: 13px; font-weight: 400; opacity: 0.75; }
+.dm-card p { margin: 0 0 10px; font-size: 14px; }
+.dm-prize { font-size: 22px; color: #ffcf6b; }
+.dm-white { position: absolute; inset: 0; background: #fff8ee; opacity: 0; pointer-events: none; transition: opacity 1.4s ease-in; }
+.dm.white .dm-white { opacity: 1; }
+@media (max-width: 480px) {
+  .dm-title b { font-size: 16px; }
+  .dm-time { top: 70px; font-size: 42px; }
+  .dm-hint { font-size: 11px; }
+}
+body.reduce-motion .dm-time.low { animation: none; }
+body.reduce-motion .dm-tunnel::before { transition-duration: 1.2s; }
