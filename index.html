@@ -59,9 +59,12 @@
           <button id="clearBtn" class="btn">Clear</button>
           <button id="rebetBtn" class="btn">Rebet</button>
           <button id="doubleBtn" class="btn">×2</button>
+          <button id="mgBtn" class="btn mg-btn" aria-pressed="false" title="The Martingale button: doubles your bet after every loss, until the heat death of the universe. Systems from the 📱 Store change what it does.">🔁 Martingale</button>
+          <button id="mgAutoBtn" class="btn mg-auto" aria-pressed="false" hidden title="Let the system spin by itself">AUTO</button>
           <button id="spinBtn" class="btn spin">SPIN</button>
         </div>
       </div>
+      <p class="mg-meter" id="mgMeter" hidden></p>
       <p class="hint">
         <span class="hint-desktop">Click a spot to drop the selected chip · Right-click to take it back · Space to spin</span>
         <span class="hint-touch">Tap a spot or a line to bet · Undo takes the last chip back</span>
