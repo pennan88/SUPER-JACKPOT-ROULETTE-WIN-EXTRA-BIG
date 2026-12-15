@@ -650,6 +650,11 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
     unread,
     met: () => state.met,
     owed: () => state.owed,
+    /** the arcade's Daves borrow too (on paper), and a golden one pays back $1 (negative) */
+    owe: (amt) => {
+      state.owed = Math.max(0, state.owed + amt);
+      save();
+    },
     mood: () => state.mood,
     thread: () => state.thread,
     texts: () => state.thread.filter((x) => x.from === 'dave').map((x) => x.m),

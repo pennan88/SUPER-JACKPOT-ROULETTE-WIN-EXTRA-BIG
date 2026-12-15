@@ -22,6 +22,7 @@ import { createPerkDecor } from './perks3d.js';
 import { createRoadmap } from './roadmap.js';
 import { createMap } from './map.js';
 import { createBank } from './bank.js';
+import { createArcade } from './arcade.js';
 import { createBlackjack } from './blackjack.js';
 import { createTableLife } from './tablelife.js';
 import { createGirlfriend, WHO } from './girlfriend.js';
@@ -1484,6 +1485,20 @@ function travelTo(id) {
       '',
     look: () => settings.look(),
     daveMet: () => dave.met(),
+  }),
+  // 🕹️ two skill games, from any room: chips in and out like the slots room
+  createArcade({
+    sound,
+    toast,
+    levels,
+    booze,
+    dave,
+    gf,
+    getBalance: () => balance,
+    adjust: (delta) => {
+      balance += delta;
+      render();
+    },
   }),
   bank.app,
   settings.app('settings'),

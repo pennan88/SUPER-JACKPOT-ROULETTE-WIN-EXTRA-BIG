@@ -3659,3 +3659,60 @@ body.reduce-motion .hype { animation: none; }
 .gf-warn { display: block; margin: -4px 0 10px; color: #ffb347; font-size: 12px; font-weight: 700; }
 .gf-act.breakup { flex: 0 0 auto; padding: 7px 10px; border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); }
 .gf-act.breakup.sure { flex: 1 1 100%; background: #8a1024; border-color: #ff6b81; color: #fff; }
+
+/* ===== 🕹️ Arcade ===== */
+.i-arcade { background: linear-gradient(#ff5fa2, #7a1fd1); }
+.v-arcade { background: radial-gradient(circle at 50% 0%, #2a0f40, #0b0b10 70%); }
+.ar { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+.ar-card { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; padding: 16px; border: 0; border-radius: 18px; color: #fff; text-align: left; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45); transition: transform 0.1s; }
+.ar-card span { grid-row: span 2; font-size: 42px; }
+.ar-card b { font-family: Cinzel, serif; font-size: 18px; letter-spacing: 0.04em; }
+.ar-card small { font-size: 12.5px; line-height: 1.35; opacity: 0.85; }
+.ar-card.bonk { background: linear-gradient(135deg, #e0284f, #5a0a2a 75%); }
+.ar-card.tower { background: linear-gradient(135deg, #1d8f57, #0a3a24 75%); }
+.ar-card:active { transform: scale(0.98); }
+.ar-owed { margin: 4px 0 0; text-align: center; font-size: 14px; }
+.ar-owed b, .ar-debt b { color: #ffdf7a; }
+.ar-foot { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
+
+/* a game: the numbers, the play area, what just happened, the button */
+.ar-game { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 12px; }
+.ar-hud { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ar-line { min-height: 34px; margin: 0; font-size: 12.5px; line-height: 1.35; text-align: center; color: #ffe9a8; }
+.ar-prizes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 0; font-size: 11px; color: var(--muted); text-align: center; }
+.ar-prizes b { color: #fff; }
+
+/* 👊 nine tiny slot machines, with Daves in them */
+.ar-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ar-hole { position: relative; height: 112px; overflow: hidden; padding: 0; border: 0; border-radius: 14px; background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.09), transparent 70%); }
+.ar-cab { position: absolute; left: 10%; right: 10%; bottom: 0; z-index: 2; height: 50px; display: grid; place-items: center; border-radius: 12px 12px 4px 4px; background: linear-gradient(#e8b650, #8a5a12); box-shadow: inset 0 -6px 0 rgba(0, 0, 0, 0.25); }
+.ar-cab b { padding: 2px 6px; border-radius: 4px; background: #160a04; color: #ff4d5e; font-size: 12px; letter-spacing: 1px; }
+.ar-pop { position: absolute; left: 0; right: 0; bottom: 26px; z-index: 1; font-size: 40px; line-height: 1; font-style: normal; transform: translateY(64px); transition: transform 0.12s ease-in; }
+.ar-pop small { margin-left: -10px; font-size: 17px; vertical-align: top; }
+.ar-hole.up .ar-pop { transform: none; transition: transform 0.1s ease-out; }
+.ar-hole.k-gold .ar-pop { filter: sepia(1) saturate(5) hue-rotate(-10deg) brightness(1.2) drop-shadow(0 0 8px #ffd34d); }
+.ar-say { position: absolute; left: 4px; right: 4px; top: 4px; z-index: 3; font-style: normal; font-size: 10.5px; font-weight: 700; line-height: 1.2; }
+.ar-say:not(:empty) { padding: 3px 5px; border-radius: 8px; background: rgba(0, 0, 0, 0.7); }
+.ar-hole.k-grandma .ar-say, .ar-hole.k-date .ar-say { color: #ffb3c7; }
+.ar-hole.oops .ar-say { color: #ff8a8a; }
+.ar-hole.grabbed .ar-say { color: #7dffb0; }
+.ar-hole.bonked::after { content: "💥"; position: absolute; left: 50%; top: 45%; z-index: 4; font-size: 34px; translate: -50% -50%; pointer-events: none; animation: arBonk 0.35s ease-out forwards; }
+.ar-hole.bonked .ar-cab { animation: arShake 0.25s; }
+@keyframes arBonk { from { scale: 0.3; opacity: 1; } to { scale: 1.4; opacity: 0; } }
+@keyframes arShake { 25% { translate: -3px 0; } 75% { translate: 3px 0; } }
+
+/* 🗼 the tower: a felt, a sliding chip, and a stack of squashed chips (the shared chip look, seen from the side) */
+.ar-stage { position: relative; display: block; flex: 1; min-height: 0; width: 100%; padding: 0; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 18px; background: radial-gradient(circle at 50% 110%, rgba(255, 200, 90, 0.18), transparent 60%), linear-gradient(#141020, #0b0b10); }
+.ar-stage.fell { overflow: visible; z-index: 5; } /* the chips go everywhere */
+.ar-felt { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; border-top: 2px solid var(--gold-2); border-radius: 0 0 17px 17px; background: linear-gradient(var(--felt), var(--felt-dark)); }
+.ar-cam { position: absolute; left: 50%; bottom: 28px; width: 0; height: 0; }
+.ar-tower { position: absolute; left: 0; bottom: 0; width: 0; height: 0; }
+.ar-stage .pchip { position: absolute; width: 64px; height: 20px; border-width: 1.5px; background: radial-gradient(ellipse, var(--c) 50%, transparent 52%), repeating-conic-gradient(var(--c) 0 30deg, #fff 30deg 45deg); box-shadow: 0 4px 0 color-mix(in srgb, var(--c) 55%, #000), 0 6px 6px rgba(0, 0, 0, 0.5); }
+.ar-slider { top: 14px; left: calc(50% - 32px); opacity: 0.35; }
+.ar-stage.live .ar-slider { opacity: 1; }
+.ar-hand { position: absolute; left: 0; font-size: 44px; font-style: normal; transform: translateX(280px); }
+.ar-bets { display: flex; justify-content: center; gap: 6px; }
+.ar-bets .st-chip:disabled { opacity: 0.4; }
+body.reduce-motion .ar-pop { transition: none; }
+body.reduce-motion .ar-hole.bonked::after { display: none; }
+body.reduce-motion .ar-hole.bonked .ar-cab, body.reduce-motion .ar-card { animation: none; transition: none; }
