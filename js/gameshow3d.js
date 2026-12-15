@@ -194,7 +194,7 @@ export class Studio extends Stage3D {
     const wheel = (this.wheel = new THREE.Group());
     wheel.position.copy(HUB);
     s.add(wheel);
-    const disc = mesh(new THREE.CircleGeometry(R, 96), new THREE.MeshStandardMaterial({ map: face, roughness: 0.4 }), 0, 0, 0.1);
+    const disc = mesh(new THREE.CircleGeometry(R, 96), new THREE.MeshStandardMaterial({ map: face, roughness: 0.4 }), 0, 0, 0.11); // just in front of the backing's face (0.1), or they z-fight
     wheel.add(disc);
     const back = mesh(new THREE.CylinderGeometry(R + 0.06, R + 0.06, 0.2, 64), std(0x3a1a5a, { metalness: 0.5 }));
     back.rotation.x = Math.PI / 2;
