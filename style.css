@@ -3659,3 +3659,50 @@ body.reduce-motion .hype { animation: none; }
 .gf-warn { display: block; margin: -4px 0 10px; color: #ffb347; font-size: 12px; font-weight: 700; }
 .gf-act.breakup { flex: 0 0 auto; padding: 7px 10px; border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); }
 .gf-act.breakup.sure { flex: 1 1 100%; background: #8a1024; border-color: #ff6b81; color: #fff; }
+
+/* ===== 🐂 OL' PAYOUT (the mechanical bull) ===== */
+html:has(> body.in-rodeo) { overflow: hidden; }
+/* like blackjack, the ring sits under the top bar so the phone, wallet and drinks still work */
+.rd { position: fixed; inset: 0; z-index: 55; background: #140b06; opacity: 0; transition: opacity 0.35s; }
+.rd.on { opacity: 1; }
+.rd-stage { position: absolute; inset: 0; touch-action: none; } /* drag anywhere to lean */
+.rd-stage canvas { display: block; width: 100%; height: 100%; }
+.rd-title { position: absolute; top: 14px; right: 16px; z-index: 2; padding: 9px 16px 8px; border-radius: 14px; text-align: center; pointer-events: none; background: linear-gradient(180deg, #2a1408, #0e0703); border: 2px solid #ffa040; box-shadow: 0 0 0 4px rgba(255, 160, 64, 0.15), 0 10px 30px rgba(0, 0, 0, 0.6); }
+.rd-title b { display: block; font-family: Cinzel, serif; font-size: 24px; line-height: 1.1; letter-spacing: 0.08em; color: #ffd27a; text-shadow: 0 2px 0 #3a1a06; }
+.rd-title small { display: block; margin-top: 3px; color: rgba(255, 236, 200, 0.75); font-size: 11.5px; }
+.rd-banner { position: absolute; left: 50%; top: 32%; z-index: 3; translate: -50% -50%; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(28px, 7vw, 64px); color: #fff4d6; text-shadow: 0 4px 20px #000, 0 0 30px rgba(255, 160, 64, 0.7); white-space: nowrap; opacity: 0; scale: 0.6; transition: opacity 0.25s, scale 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); pointer-events: none; }
+.rd-banner.on { opacity: 1; scale: 1; }
+.rd-banner.win { color: #ffdf7a; }
+.rd-banner.lose { color: #ff8a9a; }
+.rd-bottom { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 8px; width: min(640px, calc(100% - 20px)); }
+/* the multiplier, the clock and the lean gauge (green middle, red edges, the needle is you) */
+.rd-hud { width: min(440px, 100%); padding: 8px 14px 12px; border-radius: 16px; background: rgba(14, 7, 3, 0.85); border: 1px solid rgba(255, 160, 64, 0.4); }
+.rd-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; font-weight: 800; color: rgba(255, 236, 200, 0.8); }
+.rd-phase { text-align: right; letter-spacing: 0.05em; }
+.rd-mult { font-family: Cinzel, serif; font-size: 34px; line-height: 1; color: #fff4d6; font-variant-numeric: tabular-nums; }
+.rd-gauge { position: relative; height: 14px; border-radius: 99px; background: linear-gradient(90deg, #c0182a, #e8a33a 20%, #2e8b3e 40% 60%, #e8a33a 80%, #c0182a); box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5); }
+.rd-needle { position: absolute; top: -5px; bottom: -5px; left: 50%; width: 6px; margin-left: -3px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 2px #140b06, 0 0 8px rgba(255, 255, 255, 0.8); }
+/* a buck is coming: that end of the gauge lights up */
+.rd-gauge::before { content: ""; position: absolute; top: -4px; bottom: -4px; width: 28%; border-radius: 99px; opacity: 0; background: rgba(255, 60, 60, 0.55); box-shadow: 0 0 16px #ff3c3c; }
+.rd-gauge.warn-l::before { left: -4px; opacity: 1; animation: rdWarn 0.25s ease-in-out infinite alternate; }
+.rd-gauge.warn-r::before { right: -4px; opacity: 1; animation: rdWarn 0.25s ease-in-out infinite alternate; }
+.rd-hud:has(.warn-l, .warn-r) .rd-phase { color: #ff8a8a; }
+@keyframes rdWarn { to { opacity: 0.45; } }
+body.reduce-motion .rd-gauge::before { animation: none; }
+.rd-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; width: 100%; padding: 10px 14px; border-radius: 18px; background: rgba(14, 7, 3, 0.85); border: 1px solid rgba(255, 160, 64, 0.35); backdrop-filter: blur(4px); }
+.rd-chips { display: flex; gap: 8px; }
+.rd-chips[hidden] { display: none; }
+.rd-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.rd-actions .btn { padding: 10px 14px; font-weight: 800; }
+.rd-actions .rd-go { min-width: 150px; font-size: 17px; letter-spacing: 0.06em; }
+.rd-go b { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.rd.disco .rd-hud, .rd.disco .rd-bar { border-color: #ff2d9a; box-shadow: 0 0 18px rgba(255, 45, 154, 0.35); }
+@media (max-width: 640px) {
+  .rd-title { top: 10px; right: 10px; padding: 6px 10px; }
+  .rd-title b { font-size: 16px; }
+  .rd-title small { display: none; }
+  .rd-mult { font-size: 28px; }
+  .rd-bar { gap: 8px; padding: 8px 10px; }
+  .rd-chips .bj-chip { width: 40px; height: 40px; }
+  .rd-actions .rd-go { min-width: 120px; font-size: 15px; }
+}

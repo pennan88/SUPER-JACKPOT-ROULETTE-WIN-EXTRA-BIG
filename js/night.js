@@ -7,7 +7,7 @@ const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 
 export function createNight({ store }) {
-  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [] });
+  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, thrown: 0, love: [] });
   let log = { ...fresh(), ...store.get('fr.night', {}) };
   const save = () => store.set('fr.night', log);
   const bump = (fn) => (fn(log), save());
@@ -24,6 +24,7 @@ export function createNight({ store }) {
     if (e.type === 'counted') l.counted = true;
     if (e.type === 'natural') l.naturals++;
   }));
+  on('rodeo', (e) => e.type === 'thrown' && bump((l) => l.thrown++));
   // love life: { type: 'yes' | 'married' | 'dumped' | 'breakup' | 'slapped', name }
   on('girlfriend', (e) => bump((l) => (l.love = [...l.love, { type: e.type, name: e.name }].slice(-6))));
 
@@ -41,6 +42,7 @@ export function createNight({ store }) {
     if (slap) h.push(`SLAP HEARD ACROSS CASINO FLOOR; ${(slap.name || 'PARTNER').toUpperCase()} "SAW EVERYTHING"`);
     if (log.ufo) h.push(`UFO BEAMS UP ${money(log.ufo)} IN CHIPS. CASINO: "IT'S IN THE T&Cs"`);
     if (log.counted) h.push('CARD COUNTER ESCORTED FROM BLACKJACK TABLE BY PIT BOSS');
+    if (log.thrown) h.push(`GAMBLER THROWN BY SLOT MACHINE${log.thrown > 1 ? ` ${log.thrown} TIMES; HAT STILL MISSING` : ''}`);
     if (log.bigLoss >= 500) h.push(`LOCAL GAMBLER LOSES ${money(log.bigLoss)} ON A SINGLE BET`);
     if (log.bigWin >= 500) h.push(`LOCAL GAMBLER WINS ${money(log.bigWin)}, SPENDS IT ON NOTHING SENSIBLE`);
     if (log.grandma) h.push(`GRANDMA CONFISCATES ${money(log.grandma)} "FOR SAFEKEEPING"`);

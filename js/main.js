@@ -23,6 +23,7 @@ import { createRoadmap } from './roadmap.js';
 import { createMap } from './map.js';
 import { createBank } from './bank.js';
 import { createBlackjack } from './blackjack.js';
+import { createRodeo } from './rodeo.js';
 import { createTableLife } from './tablelife.js';
 import { createGirlfriend, WHO } from './girlfriend.js';
 import { createNight } from './night.js';
@@ -66,14 +67,17 @@ let chipValue = 25;
 let spinning = false;
 let slots = null;          // the slot machine room, created further down
 let blackjack = null;      // the blackjack room, likewise
+let rodeo = null;          // 🐂 the mechanical bull, likewise
 
 // only one 3D room renders at a time: the phone, settings etc. pause whichever room you're in
 function pause3dRooms() {
   wheel.pause();
   blackjack?.pause();
+  rodeo?.pause();
 }
 function resume3dRooms() {
   if (blackjack?.isOpen()) blackjack.resume();
+  else if (rodeo?.isOpen()) rodeo.resume();
   else if (!slots?.isOpen()) wheel.resume();
 }
 
@@ -766,6 +770,7 @@ document.addEventListener('keydown', (e) => {
     return dismissFx();
   }
   if (blackjack?.isOpen()) return blackjack.key(e);
+  if (rodeo?.isOpen()) return rodeo.key(e);
   if (slots?.isOpen()) {
     // in the slots room: Space pulls the lever, Escape walks back to roulette
     if (e.code === 'Space') {
@@ -1018,7 +1023,7 @@ const booze = createBar({
 });
 startWaiter({
   stage: document.querySelector('.stage'),
-  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-blackjack'].some((c) => document.body.classList.contains(c)) && !slots?.isOpen(),
+  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)) && !slots?.isOpen(),
   onClink: () => sound.clink(),
   pickDrink: booze.pickDrink,
   getTarget: booze.target,
@@ -1046,7 +1051,7 @@ const tab = createTab({
   resume3d: () => resume3dRooms(),
   isBusy: () =>
     spinning || fxActive() || !!document.querySelector('dialog[open]') ||
-    ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-blackjack'].some((c) => document.body.classList.contains(c)),
+    ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)),
 });
 
 // chips off your rack, flying to someone on screen (Dave, Grandma, a UFO), and back again
@@ -1070,7 +1075,7 @@ function giveChips(amount, from) {
 function tableIdle(ignorePhone = false) {
   return (
     !spinning && !fxActive() && !slots?.isOpen() && !document.querySelector('dialog[open]') &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack'].some((c) => document.body.classList.contains(c)) &&
+    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack', 'in-rodeo'].some((c) => document.body.classList.contains(c)) &&
     (ignorePhone || !document.body.classList.contains('phone-on'))
   );
 }
@@ -1376,9 +1381,9 @@ phone = createPhone({
   pause3d: () => pause3dRooms(),
   resume3d: () => resume3dRooms(),
   canOpen: () =>
-    !spinning && !fxActive() && !document.querySelector('dialog[open]') &&
+    !spinning && !fxActive() && !document.querySelector('dialog[open]') && !rodeo?.busy() &&
     !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on'].some((c) => document.body.classList.contains(c)),
-  roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen(),
+  roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen() && !rodeo?.isOpen(),
   bannersOn: () => prefs.banners,
 });
 
@@ -1449,16 +1454,41 @@ blackjack = createBlackjack({
     if (balance < 1) emit('broke');
   },
 });
+// ---------- 🐂 OL' PAYOUT, the mechanical bull (formerly a slot machine) ----------
+rodeo = createRodeo({
+  sound,
+  toast,
+  booze,
+  look: () => settings.look(),
+  getBalance: () => balance,
+  adjust: (delta) => {
+    balance += delta;
+    render();
+  },
+  // after any room we walked out of has finished closing (its onClose resumes the wheel)
+  onOpen: () => {
+    setAllIn(false);
+    setTimeout(() => rodeo.isOpen() && wheel.pause(), 400);
+  },
+  onClose: () => !blackjack.isOpen() && wheel.resume(),
+  onRide: ({ net, staked, multiple }) => {
+    levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, multiple);
+    emit('spin', { game: 'rodeo', net, staked, multiple });
+    if (balance < 1) emit('broke');
+  },
+});
+(window.casino ??= {}).rodeo = () => travelTo('rodeo');
 
 // ---------- 🗺️ getting around: the Map on your phone ----------
 // You walk there on the map, so the room itself just whooshes past while the phone drops away.
 function travelTo(id) {
   phone.close();
   if (blackjack.isOpen()) blackjack.close();
-  if (id === 'blackjack') {
+  if (rodeo.isOpen()) rodeo.close();
+  if (id === 'blackjack' || id === 'rodeo') {
     slots.hide({ quick: true });
     scrollTo({ top: 0, behavior: 'smooth' });
-    blackjack.open();
+    (id === 'rodeo' ? rodeo : blackjack).open();
   } else if (id === 'slots') {
     scrollTo({ top: 0, behavior: 'smooth' });
     slots.show({ quick: true });
@@ -1474,13 +1504,14 @@ function travelTo(id) {
   createMap({
     sound,
     toast,
-    here: () => (blackjack.isOpen() ? 'blackjack' : slots.isOpen() ? 'slots' : 'roulette'),
+    here: () => (blackjack.isOpen() ? 'blackjack' : rodeo.isOpen() ? 'rodeo' : slots.isOpen() ? 'slots' : 'roulette'),
     go: travelTo,
     blocked: (id) =>
       blackjack.busy() ? '🃏 Finish your hand first!' :
+      rodeo.busy() ? '🐂 Hang on. Literally.' :
       slots.busy() ? '🐉 Let the reels finish first!' :
-      id === 'blackjack' && spinning ? 'Hold on, the ball is still rolling! 🎡' :
-      id === 'blackjack' && bets.size ? 'Take your chips off the roulette table first. 🃏' :
+      ['blackjack', 'rodeo'].includes(id) && spinning ? 'Hold on, the ball is still rolling! 🎡' :
+      ['blackjack', 'rodeo'].includes(id) && bets.size ? 'Take your chips off the roulette table first. 🃏' :
       '',
     look: () => settings.look(),
     daveMet: () => dave.met(),

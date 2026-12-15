@@ -1,5 +1,6 @@
 // 🗺️ The casino map, in 3D, on your phone: a little diorama of the floor (the roulette table, the
-// Dragon Rush cabinets, and the blackjack table behind a velvet rope). You're on it, as your own character.
+// Dragon Rush cabinets, the blackjack table, and the mechanical bull across the aisle). You're on it,
+// as your own character.
 // Tap somewhere and you walk there along a glowing trail.
 
 import * as THREE from 'three';
@@ -9,7 +10,7 @@ import { buildDave } from './dave.js';
 
 const ME_SCALE = 0.3; // your character, map-sized
 const FLOOR = { w: 10, d: 16 }; // portrait, like the phone
-const AISLE_X = 2.7; // the walkway down the side of the floor, round the tables
+const AISLE_X = 0.3; // the walkway down the floor, between the tables and the bull ring
 const VIEW = { yaw: 0, pitch: 0.95 };
 const FOV = 45;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -235,6 +236,38 @@ MODELS.blackjack = (u) => {
   u.push((dt, t) => {
     tease.rotation.y += dt * 1.6;
     tease.position.y = 1.25 + Math.sin(t * 1.8) * 0.08;
+  });
+  return g;
+};
+
+// the mechanical bull: a slot cabinet on a piston, bucking away in a ring of hay
+MODELS.rodeo = (u) => {
+  const g = new THREE.Group();
+  const hay = std(0xd9b44a, { roughness: 0.95 });
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.45;
+    const b = box(0.55, 0.3, 0.32, hay, Math.sin(a) * 1.22, 0.15, Math.cos(a) * 1.22);
+    b.rotation.y = a;
+    g.add(b);
+  }
+  const chrome = std(0xdddddd, { metalness: 1, roughness: 0.2 });
+  g.add(cyl(0.85, 0.85, 0.1, std(0xb0202a, { roughness: 0.5 }), 0, 0.05, 0, 8)); // the crash mat
+  g.add(cyl(0.08, 0.1, 0.5, chrome, 0, 0.35, 0, 12)); // the piston
+  const bull = new THREE.Group();
+  bull.position.y = 0.66;
+  bull.add(box(0.42, 0.34, 0.9, std(0x2a1640, { metalness: 0.6, roughness: 0.35 }), 0, 0, 0));
+  const lit = new THREE.MeshBasicMaterial({ color: 0xffa040 });
+  bull.add(box(0.36, 0.28, 0.28, lit, 0, 0.12, 0.5)); // its head: the cabinet's lit-up topper
+  for (const side of [-1, 1]) {
+    const horn = cyl(0, 0.05, 0.3, chrome, side * 0.25, 0.3, 0.52, 8);
+    horn.rotation.z = -side * 1.0;
+    bull.add(horn);
+  }
+  g.add(bull);
+  u.push((dt, t) => {
+    bull.rotation.x = Math.sin(t * 5) * 0.25;
+    bull.rotation.y = Math.sin(t * 1.3) * 0.5;
+    lit.color.setHSL((0.08 + t * 0.15) % 1, 1, 0.55);
   });
   return g;
 };
