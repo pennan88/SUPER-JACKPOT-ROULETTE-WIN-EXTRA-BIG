@@ -27,7 +27,8 @@ const CAB_FARE = 20;
 const levelOf = (bac) => [...LEVELS].reverse().find((l) => bac >= l.at);
 const pick = (arr) => arr[(Math.random() * arr.length) | 0];
 
-export function createBar({ stage, store, sound, toast, getBalance, spend }) {
+// passOut: () => bool, one more drink while Wasted starts 🌀 the blackout dream (false if the casino's busy)
+export function createBar({ stage, store, sound, toast, getBalance, spend, passOut }) {
   // persisted, with the sobering-up that happened while you were away
   const saved = store.get('fr.booze', { bac: 0, drinks: [], t: Date.now() });
   let bac = Math.max(0, saved.bac - Math.floor((Date.now() - saved.t) / SOBER_EVERY));
@@ -93,6 +94,8 @@ export function createBar({ stage, store, sound, toast, getBalance, spend }) {
   /** A drink arrives (already flown in by the waiter). */
   function add(drink) {
     if (blackedOut) return;
+    // 🌀 already at the top of the meter and still going? You pass out mid-sip (dream.js takes it from here)
+    if (current.fx >= 4 && passOut?.()) return;
     drinks.push(drink.emoji);
     sound.clink();
     const before = levelOf(bac);

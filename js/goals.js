@@ -62,6 +62,7 @@ export const ACHIEVEMENTS = [
   { id: 'signet', name: 'Signet Ring', desc: "Win the duel and Preston's family ring. He'll be fine. He has staff.", kind: 'crown', tier: 'gold', on: 'rival', test: (e) => e.type === 'duel-won' },
   { id: 'shareholder', name: 'Shareholder', desc: 'Buy 1% of Club Jackpot (🏛️ The House)', kind: 'chip', tier: 'bronze', on: 'house', test: (e) => e.type === 'share' },
   { id: 'thehouse', name: 'The House Always Wins', desc: 'Own 51% of the casino. The keys are in the drawer.', kind: 'crown', tier: 'gold', on: 'house', test: (e) => e.type === 'owner' },
+  { id: 'lucid', name: 'Lucid', desc: 'Pass out, and pick your own pocket in the dream (you are the ball)', kind: 'star', tier: 'silver', on: 'dream', test: (e) => e.settled },
   { id: 'eight', name: 'Eight Seconds', desc: "Stay on Ol' Payout, the mechanical bull, for 8 seconds", kind: 'star', tier: 'silver', on: 'rodeo', test: (e) => e.type === 'eight' },
   { id: 'wrongnumber', name: 'Wrong Number', desc: 'Let your phone drunk-text someone. It has opinions.', kind: 'chip', tier: 'bronze', on: 'drunkdial' },
   { id: 'ragrets', name: 'No Ragrets', desc: "Wake up with a tattoo you don't remember getting", kind: 'star', tier: 'silver', on: 'tattoo' },
@@ -192,7 +193,7 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
     }
     handle('spin', e);
   });
-  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame', 'rival', 'rodeo', 'house', 'drunkdial', 'tattoo']) on(name, (e) => handle(name, e));
+  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame', 'rival', 'rodeo', 'house', 'drunkdial', 'tattoo', 'dream']) on(name, (e) => handle(name, e));
 
   // ---------- perks ----------
   const unlocked = (p) => levels.level() >= p.level;

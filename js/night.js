@@ -7,7 +7,7 @@ const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 
 export function createNight({ store }) {
-  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null, texts: {} });
+  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {}, crash: 0, ath: 0, duel: null, thrown: 0, house: null, texts: {}, dream: null });
   let log = { ...fresh(), ...store.get('fr.night', {}) };
   const save = () => store.set('fr.night', log);
   const bump = (fn) => (fn(log), save());
@@ -42,6 +42,8 @@ export function createNight({ store }) {
     if (e.type === 'owner') bump((l) => (l.house = l.house || 'owner'));
     if (e.type === 'fired' && e.who === 'waiter') bump((l) => (l.house = 'fired'));
   });
+  // 🌀 passed out at the table: { pocket, prize }
+  on('dream', (e) => bump((l) => (l.dream = { pocket: e.pocket, prize: e.prize })));
 
   /** Headlines, the biggest story first. */
   function headlines() {
@@ -62,6 +64,7 @@ export function createNight({ store }) {
     if (t.mom) h.push(`LOCAL GAMBLER TEXTS MOTHER ${t.mom > 1 ? `${t.mom} TIMES` : 'AT 3 AM'} ABOUT 'RED'`);
     if (t.boss) h.push('EMPLOYEE QUITS, UNQUITS, SAYS "I LOVE YOU" TO BOSS IN SINGLE TEXT');
     if (t.grandma && !t.mom) h.push('GRANDMA RECEIVES 3 AM TEXT, REPLIES "WHO IS THIS"');
+    if (log.dream) h.push(log.dream.prize ? 'GAMBLER FALLS ASLEEP ON ROULETTE TABLE, WINS IN DREAM' : 'GAMBLER FALLS ASLEEP ON ROULETTE TABLE, DREAMS OF ROULETTE TABLE');
     if (log.ufo) h.push(`UFO BEAMS UP ${money(log.ufo)} IN CHIPS. CASINO: "IT'S IN THE T&Cs"`);
     if (log.counted) h.push('CARD COUNTER ESCORTED FROM BLACKJACK TABLE BY PIT BOSS');
     if (log.happen.fire === 'stay') h.push('FIRE DRILL: ONE GAMBLER REFUSES TO LEAVE ROULETTE TABLE');
