@@ -31,6 +31,18 @@ const MAYBES = [
   ['🥚', 'Easter eggs we will absolutely forget where we hid', 'already lost'],
 ];
 
+// 🆕 the latest update, newest first. Replace it (don't append) when the next one ships.
+const WHATS_NEW = [
+  ['🐂', "Ol' Payout: a mechanical bull welded out of a slot machine. On the 🗺️ Map. Lean, or else."],
+  ['📢', 'Happenings: fire drills, DJ Mild Sauce, blackouts, happy hour, a pigeon. Ding-dong.'],
+  ['🎩', 'Preston Goldworth III: old money, new hair. Bets against you on purpose.'],
+  ['🔁', 'The Martingale button, plus dumber systems in the store. Grandma will unplug it.'],
+  ['🐔', 'Chicken Mode: the ball is a rubber chicken. Pays the same. Sounds worse.'],
+  ['📉', '$YOU on the Fake Stock Exchange, the circuit breaker, and the Leaderboard of Shame.'],
+  ['🕹️', 'Arcade: whack-a-Dave and Stack the House, on your phone.'],
+  ['🔧', "Fixed: your phone's screen stays on your phone now."],
+];
+
 export function createRoadmap({ store, sound }) {
   const hype = store.get('fr.hype', {});
   const hypeBtn = (id) =>
@@ -42,6 +54,10 @@ export function createRoadmap({ store, sound }) {
     emoji: '🔮',
     html: (header) => `${header('Coming Soon™', 'subject to change, vibes, and whether we can be bothered')}
       <div class="ph-scroll rm-phone">
+        <h3 class="rm-h3">🆕 What's new</h3>
+        <ul class="rm-list">${WHATS_NEW.map(
+          ([icon, text]) => `<li><span class="rm-li-icon">${icon}</span><span class="rm-li-text">${text}</span><span class="rm-tag live">NEW</span></li>`
+        ).join('')}</ul>
         <div class="rm-headliners">${HEADLINERS.map(
           (h) => `<div class="rm-card">
             <div class="rm-icon">${h.icon}</div>
