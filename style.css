@@ -3659,3 +3659,48 @@ body.reduce-motion .hype { animation: none; }
 .gf-warn { display: block; margin: -4px 0 10px; color: #ffb347; font-size: 12px; font-weight: 700; }
 .gf-act.breakup { flex: 0 0 auto; padding: 7px 10px; border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); }
 .gf-act.breakup.sure { flex: 1 1 100%; background: #8a1024; border-color: #ff6b81; color: #fff; }
+
+/* ===== 📢 Happenings ===== */
+/* the PA announcement, and the choice card under it */
+.hp-banner { position: absolute; left: 50%; top: 52px; z-index: 8; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); padding: 8px 16px 10px; border-radius: 14px; background: rgba(12, 10, 24, 0.92); border: 1px solid rgba(255, 210, 63, 0.6); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); color: #fff4d6; font-size: 14px; text-align: center; pointer-events: none; animation: hpBanner 5s ease-out forwards; }
+.hp-banner small { display: block; font-family: Cinzel, serif; font-weight: 900; letter-spacing: 0.06em; color: #ffd23f; }
+@keyframes hpBanner { 0% { opacity: 0; translate: -50% -12px; } 8%, 85% { opacity: 1; translate: -50% 0; } 100% { opacity: 0; } }
+.hp-card { position: absolute; left: 50%; bottom: 14px; z-index: 8; translate: -50% 0; width: min(360px, calc(100% - 24px)); padding: 12px 14px; border-radius: 16px; background: rgba(14, 10, 26, 0.95); border: 1px solid rgba(255, 210, 63, 0.55); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55); animation: pop 0.25s ease-out; }
+.hp-who { font-family: Cinzel, serif; font-weight: 900; color: #ffd23f; letter-spacing: 0.05em; }
+.hp-card p { margin: 6px 0 10px; color: #fff4d6; font-size: 14px; }
+.hp-choices { display: flex; flex-direction: column; gap: 6px; }
+.hp-choices .btn { text-align: left; padding: 9px 12px; font-size: 13.5px; white-space: normal; }
+.hp-choices small { margin-left: 4px; opacity: 0.7; }
+
+/* 🔥 alarm lighting (a slow pulse, steady red with reduce motion) */
+.hp-alarm { position: absolute; inset: 0; z-index: 5; pointer-events: none; background: radial-gradient(circle at 50% 0%, rgba(255, 30, 30, 0.55), rgba(150, 0, 0, 0.3) 70%); animation: hpAlarm 1s ease-in-out infinite alternate; }
+@keyframes hpAlarm { from { opacity: 0.25; } to { opacity: 0.9; } }
+
+/* 💡 the lights go out, and chips on the floor glow */
+.hp-dim { position: absolute; inset: 0; z-index: 6; pointer-events: none; background: rgba(0, 0, 20, 0.45); -webkit-backdrop-filter: brightness(0.3) saturate(0.4); backdrop-filter: brightness(0.3) saturate(0.4); animation: hpFade 0.4s ease-out; }
+@keyframes hpFade { from { opacity: 0; } }
+.hp-chip.fly-chip { position: absolute; z-index: 7; width: 40px; height: 40px; margin: -20px 0 0 -20px; padding: 0; pointer-events: auto; cursor: pointer; touch-action: manipulation; box-shadow: 0 0 14px 4px rgba(255, 220, 90, 0.7); animation: hpGlow 0.9s ease-in-out infinite alternate; }
+@keyframes hpGlow { to { box-shadow: 0 0 22px 8px rgba(255, 220, 90, 0.95); } }
+
+/* ⭐🤵🕴️🐦 the cast */
+.hp-sprite { position: absolute; z-index: 6; display: grid; justify-items: center; font-size: 46px; line-height: 1; pointer-events: none; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.5)); animation: hpPop 0.4s ease-out; }
+.hp-sprite small { margin-top: 2px; padding: 2px 8px; border-radius: 99px; background: rgba(0, 0, 0, 0.7); color: #ffd23f; font: 800 11px/1.4 system-ui, sans-serif; white-space: nowrap; }
+@keyframes hpPop { from { opacity: 0; scale: 0.4; } }
+.hp-dj { right: 10%; top: 26%; animation: hpPop 0.4s ease-out, hpBob 0.5s ease-in-out 0.4s infinite alternate; }
+@keyframes hpBob { to { translate: 0 -6px; } }
+.hp-roller { left: 4%; top: 32%; }
+.hp-guard { right: 6%; top: 32%; }
+.hp-dj-mark { position: absolute; top: 1px; left: 3px; z-index: 7; font-size: 13px; pointer-events: none; filter: drop-shadow(0 0 4px #ffd23f); }
+.hp-pigeon { left: 50%; top: 46%; translate: -50% -50%; padding: 4px; border: 0; background: none; font-size: 40px; pointer-events: auto; cursor: pointer; animation: hpLand 0.9s ease-out; }
+@keyframes hpLand { from { opacity: 0; transform: translate(-160px, -140px) rotate(-20deg); } }
+.hp-pigeon.riding { animation: hpRide 1.6s linear infinite; }
+@keyframes hpRide { from { transform: rotate(0deg) translateX(70px) rotate(0deg); } to { transform: rotate(-360deg) translateX(70px) rotate(360deg); } }
+.hp-pigeon.away { animation: none; opacity: 0; transform: translate(220px, -200px) rotate(15deg); transition: transform 0.9s ease-in, opacity 0.9s; }
+
+/* 🍹 the happy hour countdown (tap it for the menu) */
+.hp-happy { position: absolute; right: 12px; bottom: 12px; z-index: 7; padding: 7px 14px; border-radius: 99px; border: 1px solid #ffdf7a; background: linear-gradient(90deg, #ff5fa2, #ff9a3d); color: #fff; font-weight: 800; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); cursor: pointer; }
+.hp-happy b { margin-left: 6px; font-variant-numeric: tabular-nums; }
+
+body.reduce-motion :is(.hp-banner, .hp-card, .hp-chip, .hp-sprite, .hp-dim) { animation: none; }
+body.reduce-motion .hp-alarm { animation: none; opacity: 0.55; }
+body.reduce-motion .hp-pigeon.away { transform: none; transition: opacity 0.6s; }

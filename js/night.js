@@ -7,7 +7,7 @@ const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 
 export function createNight({ store }) {
-  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [] });
+  const fresh = () => ({ spins: 0, bigWin: 0, bigLoss: 0, drinks: 0, bottles: 0, ufo: 0, counted: false, grandma: 0, naturals: 0, love: [], happen: {} });
   let log = { ...fresh(), ...store.get('fr.night', {}) };
   const save = () => store.set('fr.night', log);
   const bump = (fn) => (fn(log), save());
@@ -26,6 +26,8 @@ export function createNight({ store }) {
   }));
   // love life: { type: 'yes' | 'married' | 'dumped' | 'breakup' | 'slapped', name }
   on('girlfriend', (e) => bump((l) => (l.love = [...l.love, { type: e.type, name: e.name }].slice(-6))));
+  // 📢 happenings: { type: 'fire' | 'dj' | 'stack' | …, choice }, the last choice per type
+  on('happening', (e) => bump((l) => (l.happen = { ...l.happen, [e.type]: e.choice })));
 
   /** Headlines, the biggest story first. */
   function headlines() {
@@ -41,6 +43,10 @@ export function createNight({ store }) {
     if (slap) h.push(`SLAP HEARD ACROSS CASINO FLOOR; ${(slap.name || 'PARTNER').toUpperCase()} "SAW EVERYTHING"`);
     if (log.ufo) h.push(`UFO BEAMS UP ${money(log.ufo)} IN CHIPS. CASINO: "IT'S IN THE T&Cs"`);
     if (log.counted) h.push('CARD COUNTER ESCORTED FROM BLACKJACK TABLE BY PIT BOSS');
+    if (log.happen.fire === 'stay') h.push('FIRE DRILL: ONE GAMBLER REFUSES TO LEAVE ROULETTE TABLE');
+    if (log.happen.fire === 'pocket') h.push('CHIPS VANISH DURING FIRE DRILL; GRANDMA "SAW THAT"');
+    if (log.happen.stack === 'caught') h.push('SECURITY CHARGES GAMBLER $25 "HANDLING FEE" FOR PICKING UP STRANGER\'S CHIPS');
+    if (log.happen.dj && log.happen.dj !== 'ignored') h.push('DJ MILD SAUCE SPOTTED AT ROULETTE TABLE. WITNESSES: "HE WAS FINE"');
     if (log.bigLoss >= 500) h.push(`LOCAL GAMBLER LOSES ${money(log.bigLoss)} ON A SINGLE BET`);
     if (log.bigWin >= 500) h.push(`LOCAL GAMBLER WINS ${money(log.bigWin)}, SPENDS IT ON NOTHING SENSIBLE`);
     if (log.grandma) h.push(`GRANDMA CONFISCATES ${money(log.grandma)} "FOR SAFEKEEPING"`);

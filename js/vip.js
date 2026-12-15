@@ -257,11 +257,11 @@ function dudeSvg() {
  */
 /**
  * @param onBuy(price, bottle)  you ordered something (XP)
- * @param discount()            0..1 off bottle service (the VIP booth perk)
+ * @param discount(bottle)      0..1 off (the VIP booth perk on bottles, happy hour on everything)
  */
 export function createVip({ button, sound, music, musicOn, toast, booze, getBalance, spend, onBroke, tab, onDave, onBuy, discount }) {
   const BOTTLES = new Set(MENU.find((m) => m.title.includes('Bottle')).items.map((i) => i.id));
-  const priceOf = (it) => (BOTTLES.has(it.id) ? Math.round(it.price * (1 - (discount?.() || 0))) : it.price);
+  const priceOf = (it) => Math.round(it.price * (1 - (discount?.(BOTTLES.has(it.id)) || 0)));
   const priced = (it) => ({ ...it, price: priceOf(it) });
   // A paper menu: slides up closed, the leather cover swings open onto two parchment pages.
   // The cover's inside face *is* the left page (the bar), the right page is bottle service.
