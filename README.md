@@ -188,6 +188,11 @@ A ticker under the top bar tracks **$YOU**, Dave's debt (▲, always), and blue 
 
 The **🏆 Leaderboard of Shame** keeps your 10 worst spins: the bets, how drunk you were, and whether Dave saw. Beat your own #1 to become the **Biggest Idiot**.
 
+### 🕹️ ARCADE
+Two skill games on your phone (📱 → 🕹️ Arcade), playable from any room:
+- **👊 Spot Me, Bro**: $20, 30 seconds, nine tiny slot machines, and Daves popping out of them asking to borrow money. Bonk them first (*"Pay you back Tuesd— BONK"*). Don't bonk Grandma. Don't bonk your date. Every Dave you miss goes on his tab. A golden Dave pays back $1. Frame it.
+- **🗼 Stack the House**: drop chips on a wobbly tower, +0.2× a chip, up to ×10. Push it to the cage before it falls. Drunk? It sways. Topple it and Dave helps himself to two chips.
+
 ### 💋 DATING
 Win a couple of roulette spins in a row and someone walks over to the table. Pick a line: smooth, cheesy, or one Dave taught you. Whether it lands depends on the line, your winning streak, how drunk you are and whether you dressed up (cheesy works when you're on a roll; Dave's line only works if you're both a bit tipsy).
 
@@ -389,6 +394,7 @@ js/happenings.js      the PA ding-dong: fire drills, DJ Mild Sauce, blackouts, h
 js/rival.js           Preston Goldworth III in 3D, his side bets, his texts (rival-feud.js: the feud maths)
 js/strategy.js        the Martingale button, the strategy shelf's systems and the heat-death meter
 js/stonks.js          the $YOU ticker, the Stonks app, the circuit breaker (stonks-math.js: the maths)
+js/arcade.js          the Arcade app: Spot Me, Bro and Stack the House (arcade-math.js: the payouts)
 js/girlfriend.js      dating: meeting someone, texts, the ❤️ meter, dates, gifts, the wedding
 js/night.js           what happened tonight, for the morning newspaper
 js/avatar.js          your 3D character, the store catalogue, the turntable
