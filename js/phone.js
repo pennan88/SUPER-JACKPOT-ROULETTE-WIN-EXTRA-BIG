@@ -406,6 +406,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
       ${threadTabs()}
       <div class="msg-list">${bubbles}${seen}${typing ? '<div class="msg them typing"><i></i><i></i><i></i></div>' : ''}</div>
       <div class="msg-chips">
+        ${dave.storyChips().map((c) => `<button type="button" class="msg-chip story" data-story="${esc(c.id)}" data-m="${esc(c.m)}">${esc(c.m)}</button>`).join('')}
         ${wantsSorry ? `<button type="button" class="msg-chip sorry" data-reply="sorry" data-m="${esc(REPLIES.sorry[0])}">${esc(REPLIES.sorry[0])}</button>` : ''}
         ${chips.map((c) => `<button type="button" class="msg-chip ${c.kind}" data-reply="${c.kind}" data-m="${esc(c.m)}">${esc(c.m)}</button>`).join('')}
       </div>`;
@@ -605,6 +606,11 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
       if (gfTyping) return;
       gf.reply(t.dataset.greply, t.dataset.m);
       gfChips = null;
+      sound.blip(1500, 0.03, 'sine', 0.06);
+      return render();
+    }
+    if (t.dataset.story) {
+      dave.storyPick(t.dataset.story, t.dataset.m);
       sound.blip(1500, 0.03, 'sine', 0.06);
       return render();
     }

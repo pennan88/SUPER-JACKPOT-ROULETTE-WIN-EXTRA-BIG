@@ -31,6 +31,8 @@ export function createNight({ store }) {
   // 📱 drunk texts: { to }, counted per person
   on('drunkdial', (e) => bump((l) => (l.texts = { ...l.texts, [e.to]: (l.texts[e.to] || 0) + 1 })));
   on('pong', (e) => e.type === 'win' && bump((l) => (l.pongWin = true)));
+  // 🦹 Dave's big score: { type: 'success' | 'caught', grandma }
+  on('heist', (e) => bump((l) => (l.heist = e)));
   // love life: { type: 'yes' | 'married' | 'dumped' | 'breakup' | 'slapped', name }
   on('girlfriend', (e) => bump((l) => (l.love = [...l.love, { type: e.type, name: e.name }].slice(-6))));
   // 📢 happenings: { type: 'fire' | 'dj' | 'stack' | …, choice }, the last choice per type
@@ -59,6 +61,8 @@ export function createNight({ store }) {
     if (dumped) h.push(`${(dumped.name || 'DATE').toUpperCase()} DUMPS LOCAL GAMBLER BY TEXT`);
     if (broke) h.push(`GAMBLER BREAKS ${(broke.name || 'SOMEONE').toUpperCase()}'S HEART AT ROULETTE TABLE`);
     if (slap) h.push(`SLAP HEARD ACROSS CASINO FLOOR; ${(slap.name || 'PARTNER').toUpperCase()} "SAW EVERYTHING"`);
+    if (log.heist?.type === 'success') h.push(log.heist.grandma ? 'CASINO VAULT ROBBED; GETAWAY VEHICLE A MOBILITY SCOOTER. POLICE: "WE COULDN\'T KEEP UP"' : 'CASINO VAULT ROBBED BY "SOME GUY CALLED DAVE" AND ACCOMPLICE');
+    if (log.heist?.type === 'caught') h.push('GAMBLER IN BALACLAVA ESCORTED FROM CASINO; ACCOMPLICE "DAVE" STILL AT LARGE');
     if (log.duel === 'duel-won') h.push('HEIR LOSES SIGNET RING TO NOBODY');
     if (log.duel === 'duel-lost') h.push('OLD MONEY BEATS NO MONEY; GOLDWORTH III SEEN IN LOCAL GAMBLER\'S HAT');
     const t = log.texts;

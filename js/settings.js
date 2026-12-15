@@ -302,6 +302,14 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
       setLook({ [byId(id).slot]: id });
       redraw();
     },
+    /** an item earned, not bought (🦹 the heist's balaclava): true if it's new */
+    grant(id) {
+      if (owned.has(id)) return false;
+      owned.add(id);
+      save();
+      redraw();
+      return true;
+    },
     /** wallet or level changed: redraw, keeping your scroll */
     refresh() {
       redraw();

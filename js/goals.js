@@ -67,6 +67,7 @@ export const ACHIEVEMENTS = [
   { id: 'wrongnumber', name: 'Wrong Number', desc: 'Let your phone drunk-text someone. It has opinions.', kind: 'chip', tier: 'bronze', on: 'drunkdial' },
   { id: 'ragrets', name: 'No Ragrets', desc: "Wake up with a tattoo you don't remember getting", kind: 'star', tier: 'silver', on: 'tattoo' },
   { id: 'fratlegend', name: 'Frat Legend', desc: 'Beat Dave at beer pong, missing no more than 3 throws', kind: 'cup', tier: 'gold', on: 'pong', test: (e) => e.type === 'win' && e.misses <= 3 },
+  { id: 'heist', name: "Ocean's Eleventy", desc: "Pull off Dave's big score and get away clean", kind: 'crown', tier: 'gold', on: 'heist', test: (e) => e.type === 'success' },
 ];
 const ACH_XP = 150;
 const KIND_EMOJI = { cup: '🏆', star: '⭐', chip: '🪙', bottle: '🍾', crown: '👑' };
@@ -194,7 +195,7 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
     }
     handle('spin', e);
   });
-  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame', 'rival', 'rodeo', 'house', 'drunkdial', 'tattoo', 'dream', 'pong']) on(name, (e) => handle(name, e));
+  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame', 'rival', 'rodeo', 'house', 'drunkdial', 'tattoo', 'dream', 'pong', 'heist']) on(name, (e) => handle(name, e));
 
   // ---------- perks ----------
   const unlocked = (p) => levels.level() >= p.level;
