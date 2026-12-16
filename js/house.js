@@ -308,7 +308,7 @@ export function createHouse({ store, sound, toast, stage, getBalance, take, give
     label: 'The House',
     emoji: '🏛️',
     html: (header) => `${header('🏛️ The House', owner() ? `You own ${state.name || 'Club Jackpot'}` : 'Club Jackpot, Inc. · for sale, 1% at a time')}
-      <div class="ph-scroll stk hs">${shopHtml()}${owner() ? ownerHtml() : ''}</div>`,
+      <div class="ph-scroll stk">${shopHtml()}${owner() ? ownerHtml() : ''}</div>`,
     click,
   };
 
