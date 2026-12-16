@@ -1013,14 +1013,17 @@ function setMusic(on) {
   store.set('fr.music', on);
   on ? music.start() : music.stop();
 }
-// Browsers only allow audio after a user gesture, so start on the first one.
+// Browsers only allow audio after a user gesture, so start on the first one. The loading screen
+// swallows its own key presses, so it sends `sjr:enter` from inside the gesture instead.
 const kickoff = () => {
   if (musicOn) music.start();
   removeEventListener('pointerdown', kickoff);
   removeEventListener('keydown', kickoff);
+  removeEventListener('sjr:enter', kickoff);
 };
 addEventListener('pointerdown', kickoff);
 addEventListener('keydown', kickoff);
+addEventListener('sjr:enter', kickoff);
 
 // ---------- 💳 fake funds (paid for in the 🏦 Bank app on your phone) ----------
 function deposit(amount) {
@@ -1791,3 +1794,5 @@ $('adBtn').addEventListener('click', () => {
 });
 
 render();
+// 🎰 Tell the loading screen (js/loader.js) the table is built, once the first frame is on screen.
+requestAnimationFrame(() => dispatchEvent(new Event('sjr:ready')));

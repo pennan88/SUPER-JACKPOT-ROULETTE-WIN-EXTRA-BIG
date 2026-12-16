@@ -7,7 +7,169 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Cinzel:wght@400;600;800;900&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="preload" as="image" href="assets/banner.jpg">
   <link rel="stylesheet" href="style.css">
+  <style>
+    /* 🎰 Loading screen. Inline so it paints before anything else arrives; js/loader.js drives it. */
+    html.ld-on, html.ld-on body { overflow: hidden; }
+    .ld {
+      --p: 0;
+      position: fixed; inset: 0; z-index: 2147483000;
+      display: grid; place-items: center; overflow: hidden;
+      background: #050b08; color: #fff4d6;
+      font-family: Inter, system-ui, sans-serif;
+      transition: background-color 0.6s ease 0.2s;
+    }
+    .ld-bg {
+      position: absolute; inset: -80px;
+      background: url(assets/banner.jpg) center / cover;
+      filter: blur(40px) saturate(1.5) brightness(0.36);
+    }
+    .ld::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: radial-gradient(ellipse at 50% 45%, transparent 35%, rgba(0, 0, 0, 0.88) 100%);
+    }
+    .ld-rays {
+      position: absolute; left: 50%; top: 42%; width: 240vmax; height: 240vmax;
+      translate: -50% -50%;
+      background: repeating-conic-gradient(rgba(255, 210, 63, 0.16) 0 5deg, transparent 5deg 15deg);
+      -webkit-mask: radial-gradient(circle, #000 0, transparent 38%);
+      mask: radial-gradient(circle, #000 0, transparent 38%);
+      mix-blend-mode: screen;
+      animation: ld-spin 50s linear infinite;
+    }
+    .ld-stage {
+      position: relative; z-index: 1;
+      width: min(1120px, 94vw, calc((100dvh - 230px) * 2.5 + 24px));
+      display: flex; flex-direction: column; align-items: center;
+      gap: clamp(14px, 3.2vh, 30px);
+    }
+    /* the banner in a marquee frame of chasing bulbs */
+    .ld-frame {
+      position: relative; width: 100%; padding: 12px; border-radius: 28px; cursor: pointer;
+      background-color: #2a1a03;
+      background-image:
+        radial-gradient(circle, #fff3b0 0 2.6px, rgba(255, 210, 63, 0.55) 3.6px, transparent 5.5px),
+        radial-gradient(circle, rgba(184, 134, 47, 0.7) 0 2.2px, transparent 3.2px);
+      background-size: 20px 20px, 20px 20px;
+      background-position: 0 0, 10px 10px;
+      box-shadow: 0 0 0 2px #e0b45c, 0 0 0 5px #5a0428, 0 0 0 7px #b8862f,
+        0 0 70px rgba(255, 210, 63, 0.4), 0 34px 90px rgba(0, 0, 0, 0.75);
+      animation: ld-in 0.9s cubic-bezier(0.2, 1.5, 0.4, 1) both,
+        ld-breathe 3.4s ease-in-out 0.9s infinite,
+        ld-chase 0.9s steps(1) infinite;
+    }
+    .ld-banner {
+      position: relative; aspect-ratio: 5 / 2; border-radius: 16px; overflow: hidden;
+      box-shadow: 0 0 0 2px #ffd23f, inset 0 0 30px rgba(0, 0, 0, 0.5);
+    }
+    .ld-banner img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .ld-shine {
+      position: absolute; inset: 0; pointer-events: none;
+      background: linear-gradient(105deg, transparent 38%, rgba(255, 244, 214, 0.42) 50%, transparent 62%);
+      mix-blend-mode: screen; translate: -130% 0;
+      animation: ld-shine 3.8s ease-in-out 1.1s infinite;
+    }
+    .ld-bottom {
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      width: min(580px, 88vw); min-height: 74px;
+    }
+    .ld-bar {
+      position: relative; width: 100%; height: 16px; border-radius: 99px;
+      background: rgba(0, 0, 0, 0.6);
+      box-shadow: inset 0 0 0 1.5px rgba(224, 180, 92, 0.75), 0 0 20px rgba(255, 210, 63, 0.22);
+    }
+    .ld-fill {
+      position: absolute; top: 3px; bottom: 3px; left: 3px; border-radius: 99px;
+      width: calc((100% - 6px) * var(--p));
+      background:
+        repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.28) 0 8px, transparent 8px 16px),
+        linear-gradient(90deg, #b8862f, #ffd23f 60%, #fff3b0);
+      background-size: 22.63px 22.63px, 100% 100%;
+      box-shadow: 0 0 16px rgba(255, 210, 63, 0.75);
+      animation: ld-stripes 0.6s linear infinite;
+    }
+    .ld-chip {
+      position: absolute; top: 50%; left: calc(3px + (100% - 6px) * var(--p));
+      width: 30px; height: 30px; translate: -50% -50%; border-radius: 50%;
+      background:
+        radial-gradient(circle, #c0182a 0 40%, #fff4d6 41% 46%, transparent 47%),
+        repeating-conic-gradient(#c0182a 0 30deg, #fff4d6 30deg 45deg);
+      box-shadow: 0 0 0 2px #7a0a2a, 0 3px 10px rgba(0, 0, 0, 0.6), 0 0 14px rgba(255, 210, 63, 0.6);
+      animation: ld-spin 1.4s linear infinite;
+    }
+    .ld-row {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 16px; width: 100%;
+      font-size: 12px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase;
+    }
+    .ld-msg { color: #ffe9a8; text-shadow: 0 0 12px rgba(255, 210, 63, 0.45); }
+    .ld-pct { font-family: Cinzel, serif; font-weight: 900; font-size: 16px; color: #ffd23f; }
+    .ld-play {
+      font: 900 clamp(17px, 2.4vw, 26px) / 1 Cinzel, serif; letter-spacing: 0.08em;
+      padding: 18px 44px; border: 0; border-radius: 99px; cursor: pointer; color: #2a1a03;
+      background: linear-gradient(180deg, #fff3b0, #ffd23f 45%, #b8862f);
+      text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+      box-shadow: 0 0 0 3px #5a0428, 0 0 0 5px #e0b45c, 0 12px 30px rgba(0, 0, 0, 0.6),
+        0 0 46px rgba(255, 210, 63, 0.65);
+      animation: ld-pop 0.55s cubic-bezier(0.2, 1.8, 0.4, 1) both, ld-pulse 1.3s ease-in-out 0.55s infinite;
+    }
+    .ld-play:hover, .ld-play:focus-visible { filter: brightness(1.12); outline: none; }
+    .ld-hint { margin: 0; font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: #b9c4bb; }
+    .ld-hint, .ld-ready .ld-bar { display: none; }
+    .ld-ready .ld-hint { display: block; animation: ld-fadein 0.6s ease 0.4s both; }
+    .ld-ready .ld-pct { display: none; }
+    .ld-ready .ld-row { justify-content: center; }
+    .ld-foot { margin: 0; font-size: 12px; letter-spacing: 0.12em; color: rgba(244, 239, 228, 0.55); }
+    /* walking in: everything blows up toward the player and the table shows through */
+    .ld-out { pointer-events: none; background-color: transparent; }
+    .ld-out > :not(.ld-coin) { animation: ld-gone 0.7s ease-in forwards; }
+    .ld-out > .ld-stage { animation: ld-zoom 0.75s cubic-bezier(0.5, 0, 0.9, 0.6) forwards; }
+    .ld-out::before {
+      content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+      background: radial-gradient(circle at 50% 45%, #fff4d6, rgba(255, 210, 63, 0.7) 30%, transparent 70%);
+      animation: ld-flash 0.6s ease-out forwards;
+    }
+    .ld-coin {
+      position: absolute; left: 50%; top: 45%; z-index: 3; width: var(--s); height: var(--s);
+      border-radius: 50%; translate: -50% -50%;
+      animation: ld-fly var(--d) cubic-bezier(0.12, 0.75, 0.3, 1) forwards;
+    }
+    .ld-gold {
+      background: radial-gradient(circle at 35% 30%, #fff3b0, #ffd23f 40%, #b8862f 78%);
+      box-shadow: inset 0 0 0 2px rgba(122, 80, 10, 0.6), 0 2px 6px rgba(0, 0, 0, 0.5);
+    }
+    .ld-red, .ld-black, .ld-purple {
+      background:
+        radial-gradient(circle, var(--c) 0 42%, #fff4d6 43% 47%, transparent 48%),
+        repeating-conic-gradient(var(--c) 0 30deg, #fff4d6 30deg 45deg);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+    }
+    .ld-red { --c: #c0182a; }
+    .ld-black { --c: #171717; }
+    .ld-purple { --c: #6b2bb8; }
+    @keyframes ld-spin { to { rotate: 360deg; } }
+    /* no opacity here: the game's modules can stall the main thread mid-entrance, and a stalled fade
+       would leave the banner see-through for the whole load */
+    @keyframes ld-in { from { scale: 0.9; rotate: -2deg; } }
+    @keyframes ld-breathe { 50% { scale: 1.018; } }
+    @keyframes ld-chase { 50% { background-position: 10px 10px, 0 0; } }
+    @keyframes ld-shine { 55%, 100% { translate: 130% 0; } }
+    @keyframes ld-stripes { to { background-position: 22.63px 0, 0 0; } }
+    @keyframes ld-pop { from { opacity: 0; scale: 0.4; } }
+    @keyframes ld-pulse { 50% { scale: 1.06; box-shadow: 0 0 0 3px #5a0428, 0 0 0 5px #fff3b0, 0 12px 30px rgba(0, 0, 0, 0.6), 0 0 80px rgba(255, 210, 63, 0.95); } }
+    @keyframes ld-fadein { from { opacity: 0; } }
+    @keyframes ld-gone { to { opacity: 0; } }
+    @keyframes ld-zoom { to { scale: 1.8; opacity: 0; filter: blur(8px); } }
+    @keyframes ld-flash { from { opacity: 0.95; } to { opacity: 0; } }
+    @keyframes ld-fly {
+      from { transform: translate(0, 0) rotate(0) scale(0.3); opacity: 1; }
+      75% { opacity: 1; }
+      to { transform: translate(var(--x), var(--y)) rotate(var(--r)) scale(1.1); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ld, .ld * { animation: none !important; transition: none !important; }
+    }
+  </style>
   <script type="importmap">
     {
       "imports": {
@@ -18,6 +180,27 @@
   </script>
 </head>
 <body>
+  <div id="loader" class="ld" role="dialog" aria-modal="true" aria-label="Loading Super Jackpot Roulette Win Extra Big">
+    <div class="ld-bg"></div>
+    <div class="ld-rays"></div>
+    <div class="ld-stage">
+      <div class="ld-frame">
+        <div class="ld-banner">
+          <img src="assets/banner.jpg" alt="Super Jackpot Roulette Win Extra Big" width="2000" height="800">
+          <i class="ld-shine"></i>
+        </div>
+      </div>
+      <div class="ld-bottom">
+        <div class="ld-bar"><div class="ld-fill"></div><span class="ld-chip"></span></div>
+        <div class="ld-row" aria-live="polite"><span class="ld-msg" id="ldMsg"></span><span class="ld-pct" id="ldPct">0%</span></div>
+        <button type="button" class="ld-play" id="ldPlay" hidden>▶ Take my money</button>
+        <p class="ld-hint">Click or press Enter</p>
+      </div>
+      <p class="ld-foot">100% fake money · 0% real consequences · ∞% vibes</p>
+    </div>
+  </div>
+  <script src="js/loader.js"></script>
+
   <header class="topbar">
     <div class="brand"><span class="brand-name">Super Jackpot Roulette <em>Win Extra Big</em></span> <span class="tag">play money only</span></div>
     <div class="wallet">
