@@ -166,6 +166,33 @@ And the room can be upgraded in the store (🏨 Hotel room, paid from your walle
 - **🔥 You're on fire**: win three spins in a row and an announcer yells **YOU'RE ON FIRE!**, the wheel's rim bursts into flames, and every spin earns **×1.5 XP** until you lose one.
 - **🛸 Alien abduction**: once in a blue moon a UFO swoops over the table and beams up a stack of your chips. It's in the terms and conditions. There's a trophy for it: **Close Encounter**.
 
+### 📢 HAPPENINGS
+Every few minutes the PA goes *ding-dong* and the casino gets weird:
+- **🔥 Fire drill**: evacuate, keep spinning for **×2 XP** (the sprinklers might get you), or pocket the abandoned chips. Grandma saw that.
+- **⭐ DJ Mild Sauce** drops a bet on the table. Copy it for ×2 XP if it hits, or ask for a selfie.
+- **💡 Blackout**: the lights go out and chips glow on the floor. Grab them.
+- **🍹 Happy hour**: drinks half price for 60 seconds.
+- **💰 A high roller's tower topples** and chips roll everywhere. Grab more than five and security charges you a $25 "handling fee".
+- **🐦 A pigeon** lands on the wheel. Shoo it, or it rides your next spin, cooing.
+
+### 🎩 PRESTON GOLDWORTH III
+Old money, new hair. About ten spins in, he strolls up to your table and bets against you on purpose: *"My black against your red, old sport. $200?"* Zero is his (house rules). Say no and he texts you about it. Send Dave over and Dave "borrows" from him, and you get a cut. Keep it up and he flirts with your date, then challenges you to **THE DUEL**: his signet ring against a big chunk of your chips. Win it and he's clearing your glasses. Lose it and he's wearing your hat. His texts, your record and a block button live in the 🎩 Preston app.
+
+### 🔁 THE MARTINGALE BUTTON
+Tap 🔁 and it doubles your bet after every loss, until the heat death of the universe (or the $50,000 table max; the pit boss says *"Nice try, Martingale."*). Hit **AUTO** and watch the heat-death meter count the steps to broke. Grandma will unplug it.
+
+Buy dumber systems in the store: **Dave's System** (red, always red), **Reverse Martingale**, **Grandma's Birthday** (6, 19, 33) and **The Fibonacci Thing Your Uncle Swears By**. Or buy **🐔 Chicken Mode**: the ball is a tiny rubber chicken. Pays the same. Sounds worse.
+
+### 📉 $YOU ON THE FAKE STOCK EXCHANGE
+A ticker under the top bar tracks **$YOU**, Dave's debt (▲, always), and blue chips like GRANDMA HOLDINGS, CONE and DAVECOIN. Tap it for the **📉 Stonks** app: a chart of every spin, and an all-time high that rings the opening bell. Lose half your money inside 10 spins and the **CIRCUIT BREAKER** trips: whistle, boom, **TRADING HALTED**. On you. Personally.
+
+The **🏆 Leaderboard of Shame** keeps your 10 worst spins: the bets, how drunk you were, and whether Dave saw. Beat your own #1 to become the **Biggest Idiot**.
+
+### 🕹️ ARCADE
+Two skill games on your phone (📱 → 🕹️ Arcade), playable from any room:
+- **👊 Spot Me, Bro**: $20, 30 seconds, nine tiny slot machines, and Daves popping out of them asking to borrow money. Bonk them first (*"Pay you back Tuesd— BONK"*). Don't bonk Grandma. Don't bonk your date. Every Dave you miss goes on his tab. A golden Dave pays back $1. Frame it.
+- **🗼 Stack the House**: drop chips on a wobbly tower, +0.2× a chip, up to ×10. Push it to the cage before it falls. Drunk? It sways. Topple it and Dave helps himself to two chips.
+
 ### 💋 DATING
 Win a couple of roulette spins in a row and someone walks over to the table. Pick a line: smooth, cheesy, or one Dave taught you. Whether it lands depends on the line, your winning streak, how drunk you are and whether you dressed up (cheesy works when you're on a roll; Dave's line only works if you're both a bit tipsy).
 
@@ -200,7 +227,7 @@ Drink the $5 water to feel fine, or put your sunglasses on and go back to the ca
 ### 📱 YOUR PHONE
 Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into your hand, tilting as you move. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap.
 
-- **🗺️ Map**: the whole casino floor as a little **3D diorama**: the roulette table with its wheel spinning, the Dragon Rush cabinets flashing, Dave hanging around, and **you**, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail, then the phone goes away and you're in. The 🃏 blackjack table is on the floor too.
+- **🗺️ Map**: the whole casino floor as a little **3D diorama**: the roulette table with its wheel spinning, the Dragon Rush cabinets flashing, Dave hanging around, and **you**, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail, then the phone goes away and you're in. The 🃏 blackjack table and 🐂 Ol' Payout are on the floor too.
 - **🏦 Bank**: your casino chips and your wallet, cashing out, and adding fake funds (below).
 
 - **💬 Messages**: your whole conversation with Dave, and a proper phone **text tone** every time he writes. Reply with one tap and watch his **mood** (🥰 → 😐 → 😤): be nice and he sends you a drink (or, once in a blue moon, some of your money back). Ask "who is this?" and he floods you with *ITS DAVE*. Be mean enough and he texts **"omw 😤"**, closes your phone, storms onto your table **red-faced with steam coming out of his ears**, takes your chips "as interest" or pours his beer over the table (it's sticky now), and refuses to leave until you text him **"sorry dave 🥺"**. Leave him on read and he notices.
@@ -231,6 +258,29 @@ Pick your chips, press **DEAL**, then **Hit**, **Stand**, **Double**, **Split** 
 
 You're not alone: up to four other players sit around the table, and they **come and go** between hands. Crypto Kevin (buying the dip), Grandma Edna (always hits on 16), Big Tony, Tourist Tim, Chad (only doubles), Sweaty Steve (that was the rent), Dave's cousin Rob and friends each bet, get dealt in turn, play their own hand in their own (questionable) style, and have something to say about it. The dealer has opinions about every move, dabs when he gets blackjack and facepalms when you do. Hands earn XP like spins, and there are blackjack challenges and four new trophies: **Natural**, **Five Card Charlie**, **Perfect Pair** and **Counted Out**.
 
+### 🐂 OL' PAYOUT
+Walk to **🐂 Ol' Payout** on the map: a mechanical bull welded out of a retired slot cabinet, reels down its sides, the lever for a tail, two chrome horns. Bet, climb on, and watch the multiplier climb while it bucks. The gauge warns you which way the next buck is going: lean against it (drag, ←/→ or A/D). **JUMP OFF** (or Space) whenever you like. Fall off and the hay keeps your stake. Your hat goes somewhere else entirely.
+
+Every 4 seconds it gets wilder: **BUCK MODE → SPIN CYCLE → DISCO**. At ×50 the warranty expires. Drunk? You lean late. Wasted? Left is a social construct. Stay on for 8 seconds for a trophy: **Eight Seconds**.
+
+### 🦹 DAVE'S BIG SCORE
+Play long enough and Dave texts: **"bro. i have a plan 🦹"**. Recruit a crew over text: **Grandma** drives (extra life), **Marco** puts the lasers on eco mode, your date keeps lookout (say no and ❤️ drops). Then the night: dodge a **laser corridor**, crack the **vault dial** (the code is your last 3 roulette numbers, on a napkin, under a beer stain), and weave **Grandma's mobility scooter** past security and one very committed wet-floor sign. Get away clean for up to $5,000 and a balaclava. Get caught and you're walked out. Dave always gets away.
+
+### 🏛️ BECOME THE HOUSE
+The **🏛️ The House** app sells you Club Jackpot 1% at a time, each share pricier than the last. Shareholders get a cut of what the other gamblers lose, every minute, never much. At **51%** it's yours: put your name on the sign, fire the waiter (he leaves with a box), ban Dave (he comes back in a moustache), pick the felt. Then Preston starts buying you out through seventeen shell companies. Bribe the board. Grandma likes cookies.
+
+### 🌀 THE BLACKOUT DREAM
+Already Wasted and you take one more? You pass out face-down on the felt and wake up as the ball, on a roulette wheel the size of a planet. Roll into a pocket of your choice before the dream ends: dream money is real money (once a day). Dave floats by as a balloon. The waiter walks upside down across the sky and, for the first time ever, stops at your table.
+
+### 🎡 WHEEL OF MISFORTUNE
+Every so often the lights drop, a spotlight finds you and the **ON AIR** sign comes on. Congratulations: you're on live TV. Buy in (or chicken out in front of a cardboard audience), then yank the giant wheel and pray it doesn't say **BANKRUPT**. Win a goat? Trade it in **DEAL OR DAVE**: three Daves, three briefcases, one IOU. Your host, Chip Chipperson, has never been sorry about anything.
+
+### 🍺 BEER PONG VS DAVE
+Open 🍾 Drinks → **🍺 Bar games** and Dave is waiting in the back room, six red cups at each end. Drag back and let go to lob. A bounce shot counts as two cups (house rules), and you get one re-rack at three cups. Lose a cup and you drink. The drunker you get, the more your aim sways in a figure-8. Dave drinks too: a few beers make him better (*"I'm in the zone…"*), a few more don't (*"…what zone"*). Win pays 2×.
+
+### 📱 DRUNK DIALING
+Get Drunk 🥴 and your phone starts texting people by itself. Mom. Grandma. Your boss. *"I love Yoghurt."* Wasted 🤪 and it calls them, with a hang-up button the size of a crumb. Everyone at the table gets weirdly attractive (*"Grandma looking kinda 🔥 tonight"*). The next morning you see everything you sent, and Unsend fails a new way every time. Big nights end in a tattoo. **No Ragrets.**
+
 ### 👛 THE WALLET & ⭐ LEVELS
 Fake cards buy chips, not crowns. The store only takes money from your **👛 wallet** (top bar; tap it to open the 🏦 Bank), and you fill it by **cashing out** casino chips in the Bank at **$10 in chips = $1 in the wallet**, up to a **daily limit** of wallet money ($300 at level 1, +$100 per level, resets at midnight). Watch the bills fly into a 3D leather wallet.
 
@@ -240,7 +290,7 @@ Every bet you make (one spin, on roulette or the slots) earns **XP**. Bigger bet
 Your phone has a **🏆 Goals** app:
 
 - **Daily challenges**: three a day (the same three for everyone), like *hit a straight-up number*, *win 2 spins in a row*, *order bottle service* or *lose 5 spins (we believe in you)*. Each pays XP and wallet money; finish all three for a bonus.
-- **Achievements**: twenty-three of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
+- **Achievements**: thirty-six of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
 - **🎟️ Loyalty card**: one stamp for every $100 you lose. Fill all ten and redeem it: a rubber stamp slams down **REDEEMED**, the card flips over, and your prize is… **nothing**. Thank you for your loyalty.
 - **Level perks**: **🛋️ VIP booth** at level 5 (bottle service 20% off), **🎩 High-roller table** at level 10 (red velvet felt and velvet ropes around the wheel, minimum $100 a spin, ×1.5 XP), **🥂 High-limit blackjack** at level 12 (burgundy felt, a new dealer, $500 minimum, ×1.5 XP) and **🐋 Whale mode** at level 15 (enormous chips and an inflatable whale bobbing behind the wheel, minimum $1,000 a spin, ×2 XP). Switch the last three on and off whenever you like.
 
@@ -272,8 +322,8 @@ On narrow screens the table flips vertical: 0 on top, numbers running down the s
 ### 🧪 Also maybe, possibly, who knows
 
 - ~~🃏 **Blackjack table** in the corner, dealt by a suspiciously smug dealer~~ ✅ **SHIPPED**
-- 🏆 **Leaderboard of Shame**, ranked by the biggest fake money lost in a single spin
-- 🐔 **Chicken mode**, where the ball is replaced with a tiny rubber chicken. Pays the same. Sounds worse.
+- ~~🏆 **Leaderboard of Shame**, ranked by the biggest fake money lost in a single spin~~ ✅ **SHIPPED** (in 📉 Stonks)
+- ~~🐔 **Chicken mode**, where the ball is replaced with a tiny rubber chicken. Pays the same. Sounds worse.~~ ✅ **SHIPPED** (in the store)
 - ~~🍸 **Free drinks**, a waiter who walks past every 30 seconds and never stops at your table~~ ✅ **SHIPPED**
 - ~~🍾 **VIP bottle service**, with bottle girls, sparklers and your own song from YouTube~~ ✅ **SHIPPED**
 - ~~🧽 **A bar tab** you can pay off by washing dishes~~ ✅ **SHIPPED**
@@ -285,9 +335,9 @@ On narrow screens the table flips vertical: 0 on top, numbers running down the s
 - 🎲 **Craps**, purely so we can put the word "craps" in a README
 - ~~🧓 **Your grandma**, who shows up and tells you to stop after 3 losses in a row~~ ✅ **SHIPPED**
 - ~~🎟️ **Loyalty card**, earn points for every fake dollar lost and redeem them for absolutely nothing~~ ✅ **SHIPPED**
-- 📉 **Fake stock ticker** of your net worth, with dramatic crash sound effects
+- ~~📉 **Fake stock ticker** of your net worth, with dramatic crash sound effects~~ ✅ **SHIPPED**
 - 🌙 **Night mode**, even though casinos famously have no clocks or windows
-- 🔁 **Martingale button**, which doubles your bet after every loss until the heat death of the universe
+- ~~🔁 **Martingale button**, which doubles your bet after every loss until the heat death of the universe~~ ✅ **SHIPPED**
 - ~~🎤 **Hype announcer** who screams "HE'S ON FIRE" after two wins in a row~~ ✅ **SHIPPED** (three wins, and the wheel catches fire)
 - ~~🐋 **Whale mode**: the chips are 10× bigger and the table gets a velvet rope~~ ✅ **SHIPPED** (level 15)
 - ~~🛸 **Alien abduction**: a UFO beams your chips away. It's in the terms and conditions.~~ ✅ **SHIPPED**
@@ -363,6 +413,13 @@ js/phone.js           the phone: home screen, Messages, CabCab, GrubGrab, Camera
 js/phone3d.js         the 3D handset (CSS3D screen) and the selfie camera scene
 js/courier.js         Marco the food courier, walking across your table in 3D
 js/tablelife.js       Grandma, being on fire, and the UFO: life around the roulette table
+js/happenings.js      the PA ding-dong: fire drills, DJ Mild Sauce, blackouts, happy hour, the pigeon
+js/rival.js           Preston Goldworth III in 3D, his side bets, his texts (rival-feud.js: the feud maths)
+js/strategy.js        the Martingale button, the strategy shelf's systems and the heat-death meter
+js/stonks.js          the $YOU ticker, the Stonks app, the circuit breaker (stonks-math.js: the maths)
+js/arcade.js          the Arcade app: Spot Me, Bro and Stack the House (arcade-math.js: the payouts)
+js/rodeo.js           OL' PAYOUT: the ride, the bets, the bucks (rodeo-math.js: the maths)
+js/rodeo3d.js         the 3D ring: hay, the slot-cabinet bull, you, your hat
 js/girlfriend.js      dating: meeting someone, texts, the ❤️ meter, dates, gifts, the wedding
 js/night.js           what happened tonight, for the morning newspaper
 js/avatar.js          your 3D character, the store catalogue, the turntable
@@ -385,8 +442,15 @@ js/slots.js           DRAGON RUSH WIN BIG: tumbles, markers, free spins, buy bon
 js/rush-math.js       the slot maths: clusters, wilds, tumbles, ×1024 spots, the 10 markers
 js/slots3d.js         the 3D slot: gems, markers, pagoda gate, sky, the serpent dragon
 js/music.js           the procedural Vegas big-band loop
+js/heist.js           DAVE'S BIG SCORE: the group chat, the crew, the three stages (+ heist3d.js, heist-math.js)
+js/house.js           the 🏛️ The House app: shares, dividends, owner powers, takeovers (+ house-math.js)
+js/dream.js           the blackout dream: you are the ball (+ dream3d.js, dream-math.js)
+js/gameshow.js        WHEEL OF MISFORTUNE and DEAL OR DAVE (+ gameshow3d.js, gameshow-math.js)
+js/pong.js            beer pong vs Dave in the back room (+ pong3d.js, pong-math.js)
+js/drunkdial.js       drunk texts and calls, beer goggles, the regrets, tattoos (+ drunkdial-math.js)
 scripts/dev-server.js tiny zero-dependency local server (not deployed)
 scripts/simulate-slots.mjs  plays Dragon Rush a few hundred thousand times to check the return
+scripts/check-*.mjs   quick self-checks for the newer features' maths (run each with node)
 ```
 
 - **Fair-ish odds:** results come from `crypto.getRandomValues`, with no bias toward any number. The ball is then physically simulated (frets, diamonds, walls) until a run lands in that pocket, so what you see is what you get. The house edge is the good old single zero, same as a real European wheel.

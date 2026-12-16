@@ -173,12 +173,24 @@ export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, g
     el.classList.add('hurry');
   });
 
+  // 🏛️ the new owner can fire him: one last lap carrying a cardboard box, then no more laps
+  let fired = false;
+  let boxLap = false;
+  function staff(onDuty, box = false) {
+    fired = !onDuty;
+    boxLap = fired && box;
+    const tryBox = () => boxLap && (anim || document.hidden || !canWalk() ? setTimeout(tryBox, 2000) : walk());
+    tryBox();
+  }
+
   function walk() {
-    if (anim || document.hidden || !canWalk()) return;
+    if (anim || document.hidden || !canWalk() || (fired && !boxLap)) return;
+    const leaving = boxLap;
+    boxLap = false;
     passes++;
-    tray = 3;
-    trayGlasses.forEach((g) => g.classList.remove('gone'));
-    const mode = pickMode();
+    tray = leaving ? 0 : 3;
+    trayGlasses.forEach((g) => g.classList.toggle('gone', leaving));
+    const mode = leaving ? { dur: 12000, cls: 'fired', line: () => pick(['I quit! (I was fired.)', 'Thirty seconds, every day. For YEARS.', 'Get your own drinks. 📦']) } : pickMode();
     const w = stage.clientWidth;
     const size = el.offsetWidth || 200;
     const ltr = Math.random() < 0.5;
@@ -189,7 +201,7 @@ export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, g
     el.hidden = false;
     el.className = `waiter ${mode.cls}`;
     el.style.setProperty('--face', facingRight ? 1 : -1);
-    say(passes % 5 === 0 ? `Lap ${passes}! Drinks served: ${served} (mostly stolen)` : mode.line());
+    say(!leaving && passes % 5 === 0 ? `Lap ${passes}! Drinks served: ${served} (mostly stolen)` : mode.line());
 
     let frames;
     if (mode.stop) {
@@ -210,7 +222,7 @@ export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, g
       frames = [{ transform: `translateX(${start}px)` }, { transform: `translateX(${end}px)` }];
       // sometimes he just lobs one at you on the way past
       if (Math.random() < 0.35) later(mode.dur * 0.45, () => anim && hand() && say(pick(['Catch! 🍹', 'Heads up! 🍸', 'Think fast! 🥃'])));
-      else if (mode.dur > 6000) later(mode.dur * 0.5, () => anim && say(pick(LINES)));
+      else if (mode.dur > 6000) later(mode.dur * 0.5, () => anim && say(leaving ? mode.line() : pick(LINES)));
     }
 
     anim = el.animate(frames, { duration: mode.dur, easing: 'linear' });
@@ -227,7 +239,7 @@ export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, g
 
   setTimeout(walk, 8000);
   setInterval(walk, 30000);
-  return { walk };
+  return { walk, staff };
 }
 
 /** An emoji drink flying end-over-end in an arc. */

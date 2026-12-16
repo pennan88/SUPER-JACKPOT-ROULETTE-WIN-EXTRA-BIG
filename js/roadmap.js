@@ -8,8 +8,8 @@ const HEADLINERS = [
 ];
 const MAYBES = [
   ['🃏', 'Blackjack table in the corner, dealt by a suspiciously smug dealer', 'LIVE ✅'],
-  ['🏆', 'Leaderboard of Shame, ranked by the biggest fake loss in one spin', 'someday'],
-  ['🐔', 'Chicken mode: the ball is a tiny rubber chicken. Pays the same. Sounds worse.', 'please'],
+  ['🏆', 'Leaderboard of Shame, ranked by the biggest fake loss in one spin', 'LIVE ✅'],
+  ['🐔', 'Chicken mode: the ball is a tiny rubber chicken. Pays the same. Sounds worse.', 'LIVE ✅'],
   ['🍸', 'Free drinks: a waiter walks past every 30 seconds and never stops at your table', 'LIVE ✅'],
   ['🍾', 'VIP bottle service: bottle girls, sparklers, and your song from YouTube', 'LIVE ✅'],
   ['🧽', "Bar tab: can't pay? Wash dishes in the kitchen until the chef lets you go", 'LIVE ✅'],
@@ -21,9 +21,9 @@ const MAYBES = [
   ['🎲', 'Craps, purely so we can say "craps" in the game', 'lol'],
   ['🧓', 'Your grandma, who tells you to stop after 3 losses in a row', 'LIVE ✅'],
   ['🎟️', 'Loyalty card: earn points for every fake dollar lost, redeem for nothing', 'LIVE ✅'],
-  ['📉', 'Fake stock ticker of your net worth, with dramatic crash sounds', 'maybe'],
+  ['📉', 'Fake stock ticker of your net worth, with dramatic crash sounds', 'LIVE ✅'],
   ['🌙', 'Night mode, even though casinos famously have no clocks or windows', 'ironic'],
-  ['🔁', 'Martingale button: doubles your bet after every loss until the heat death of the universe', 'dangerous'],
+  ['🔁', 'Martingale button: doubles your bet after every loss until the heat death of the universe', 'LIVE ✅'],
   ['🎤', 'Hype announcer who screams "HE\'S ON FIRE" after two wins in a row', 'LIVE ✅'],
   ['🐋', 'Whale mode: 10× bigger chips and a velvet rope around the table', 'LIVE ✅'],
   ['🛸', 'Alien abduction: a UFO beams your chips away (it\'s in the T&Cs)', 'LIVE ✅'],
@@ -31,8 +31,71 @@ const MAYBES = [
   ['🥚', 'Easter eggs we will absolutely forget where we hid', 'already lost'],
 ];
 
+// 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
+const UPDATES = [
+  { v: '2.1', name: 'Bad Decisions', date: 'Dec 15, 2026', items: [
+    ['🦹', "Dave's Big Score: Dave has a plan. Recruit Grandma and Marco by text, then dodge lasers, crack the vault and flee on a mobility scooter."],
+    ['🏛️', 'The House: buy the casino 1% at a time. At 51% rename it, fire the waiter, pick the felt, and fight off Preston.'],
+    ['🌀', 'The Blackout Dream: one drink past Wasted and you wake up as the ball, on a wheel the size of a planet.'],
+    ['🎡', 'Wheel of Misfortune: a live game show grabs you from the table. Spin the wheel, win a goat, play Deal or Dave.'],
+    ['🍺', 'Beer Pong vs Dave: 🍾 Drinks → Bar games. Every cup you lose, you drink. So does your aim.'],
+    ['📱', 'Drunk dialing: your phone texts Mom by itself. Beer goggles. Unsend never works. You may wake up with a tattoo.'],
+    ['🏆', 'Eight new trophies, including "Ocean\'s Eleventy" and "No Ragrets".'],
+  ] },
+  { v: '2.0', name: 'The Big Night Out', date: 'Dec 15, 2026', items: [
+    ['🐂', "Ol' Payout: a mechanical bull welded out of a slot machine. On the 🗺️ Map. Lean, or else."],
+    ['📢', 'Happenings: fire drills, DJ Mild Sauce, blackouts, happy hour, a pigeon. Ding-dong.'],
+    ['🎩', 'Preston Goldworth III: old money, new hair. Bets against you on purpose.'],
+    ['🔁', 'The Martingale button, plus dumber systems in the store. Grandma will unplug it.'],
+    ['🐔', 'Chicken Mode: the ball is a rubber chicken. Pays the same. Sounds worse.'],
+    ['📉', '$YOU on the Fake Stock Exchange, the circuit breaker, and the Leaderboard of Shame.'],
+    ['🕹️', 'Arcade: whack-a-Dave and Stack the House, on your phone.'],
+    ['🔧', "Fixed: your phone's screen stays on your phone now."],
+  ] },
+  { v: '1.9', name: 'Dating Life', date: 'Sep 25, 2026', items: [
+    ['💋', 'Someone walks over when you win: Scarlett, Mia or Victoria. Pick a line.'],
+    ['💍', 'Dates, gifts, a Vegas wedding, break-ups by text, and flirting while taken (💥 SLAP).'],
+    ['🏨', 'Hotel room upgrades, the morning paper, and a spouse waiting at the end of the bed.'],
+    ['🎡', 'Real ball physics: the ball bounces off frets and diamonds for real now.'],
+  ] },
+  { v: '1.8', name: 'Life Around the Table', date: 'Sep 25, 2026', items: [
+    ['🧓', 'Grandma minds your chips after three losses in a row.'],
+    ['🔥', "Three wins in a row and you're ON FIRE: ×1.5 XP."],
+    ['🛸', "A UFO beams up your chips. It's in the T&Cs."],
+  ] },
+  { v: '1.7', name: 'Blackjack', date: 'Sep 25, 2026', items: [
+    ['🃏', 'A blackjack room with a smug dealer, regulars with opinions, side bets and tipping.'],
+    ['🥂', 'High-limit table, hot and cold tables, and a pit boss who hates counters.'],
+  ] },
+  { v: '1.6', name: 'The Phone', date: 'Sep 25, 2026', items: [
+    ['📱', 'Store, goals, bank and settings all moved onto your phone.'],
+    ['🗺️', 'A 3D map of the casino: tap a room, walk there.'],
+    ['🐉', 'A big Dragon Rush update: markers, buy bonus, super free spins.'],
+  ] },
+  { v: '1.5', name: 'Goals', date: 'Sep 25, 2026', items: [
+    ['🏆', 'Daily challenges, achievements with 3D trophies, the loyalty card and level perks.'],
+  ] },
+  { v: '1.4', name: 'Wallet & Levels', date: 'Sep 24, 2026', items: [
+    ['👛', 'A wallet with a daily cash-out limit, XP and levels.'],
+  ] },
+  { v: '1.3', name: 'Flair', date: 'Sep 24, 2026', items: [
+    ['🎩', 'Your own 3D character and a store: hats, outfits, phone skins, ringtones, win styles, selfie emotes.'],
+  ] },
+  { v: '1.2', name: 'The Night Out', date: 'Sep 24, 2026', items: [
+    ['🍾', 'VIP bottle service with bottle girls and your song.'],
+    ['🧽', 'The bar tab, and washing dishes when you can\'t pay it.'],
+    ['🍺', "Dave's revenge, and waking up hungover in a hotel room with a traffic cone."],
+  ] },
+  { v: '1.0', name: 'Grand Opening', date: 'Sep 24, 2026', items: [
+    ['🎡', 'A 3D roulette wheel, every bet in the book, a chip rack and the ALL IN button.'],
+    ['🐉', 'DRAGON RUSH WIN BIG: 7×7 tumbling slots.'],
+  ] },
+];
+
 export function createRoadmap({ store, sound }) {
   const hype = store.get('fr.hype', {});
+  let tab = 'new';
+  const tabBtn = (id, label) => `<button type="button" class="msg-tab${tab === id ? ' on' : ''}" data-rm-tab="${id}">${label}</button>`;
   const hypeBtn = (id) =>
     `<button type="button" class="rm-hype" data-hype="${id}" title="Hype it (changes nothing, feels great)">🔥 <b>${hype[id] || 0}</b></button>`;
 
@@ -41,7 +104,16 @@ export function createRoadmap({ store, sound }) {
     label: 'Soon™',
     emoji: '🔮',
     html: (header) => `${header('Coming Soon™', 'subject to change, vibes, and whether we can be bothered')}
-      <div class="ph-scroll rm-phone">
+      <div class="msg-tabs">${tabBtn('new', '🆕 What\'s new')}${tabBtn('soon', '🔮 Coming soon')}</div>
+      <div class="ph-scroll rm-phone rm-new"${tab === 'new' ? '' : ' hidden'}>
+        ${UPDATES.map(
+          (u, i) => `<div class="rm-ver${i ? '' : ' open'}">
+            <button type="button" class="rm-ver-head" data-ver><b>v${u.v}</b><span>${u.name}<small>${u.date}</small></span>${i ? '' : '<i class="rm-tag live">NEW</i>'}<em>▾</em></button>
+            <ul class="rm-list">${u.items.map(([icon, text]) => `<li><span class="rm-li-icon">${icon}</span><span class="rm-li-text">${text}</span></li>`).join('')}</ul>
+          </div>`
+        ).join('')}
+      </div>
+      <div class="ph-scroll rm-phone rm-soon"${tab === 'soon' ? '' : ' hidden'}>
         <div class="rm-headliners">${HEADLINERS.map(
           (h) => `<div class="rm-card">
             <div class="rm-icon">${h.icon}</div>
@@ -59,6 +131,21 @@ export function createRoadmap({ store, sound }) {
         <p class="rm-foot">None of these are promises. Some of these are threats.</p>
       </div>`,
     click(b) {
+      // tabs and versions toggle in place (this app has no handle on the phone to redraw itself)
+      if (b.dataset.rmTab) {
+        tab = b.dataset.rmTab;
+        const view = b.closest('.ph-view');
+        view.querySelectorAll('[data-rm-tab]').forEach((t) => t.classList.toggle('on', t === b));
+        view.querySelector('.rm-new').hidden = tab !== 'new';
+        view.querySelector('.rm-soon').hidden = tab !== 'soon';
+        sound.blip(1200, 0.03, 'sine', 0.05);
+        return true;
+      }
+      if (b.dataset.ver !== undefined) {
+        b.parentElement.classList.toggle('open');
+        sound.blip(900, 0.03, 'sine', 0.05);
+        return true;
+      }
       if (!b.classList.contains('rm-hype')) return false;
       const id = b.dataset.hype;
       hype[id] = (hype[id] || 0) + 1;

@@ -16,8 +16,9 @@ const pick = (arr) => arr[(Math.random() * arr.length) | 0];
  * @param dave      Dave remembers everything; his texts end up on the phone
  * @param setLoud   (on) => void, make every sound too loud
  * @param morning   () => { paper: [headlines], hotel: tier, spouse: { look, name, title } | null }
+ * @param regrets   (card) => void, adds last night's 📤 sent texts (and any tattoo) to the morning card
  */
-export function createHangover({ store, sound, toast, booze, dave, getBalance, spend, pause3d, resume3d, setLoud, morning }) {
+export function createHangover({ store, sound, toast, booze, dave, getBalance, spend, pause3d, resume3d, setLoud, morning, regrets }) {
   // remember how drunk you were when you walked away
   const noteExit = () => store.set('fr.leftDrunk', { bac: booze.bac(), drinks: booze.count(), t: Date.now() });
   addEventListener('pagehide', noteExit);
@@ -107,6 +108,7 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
         el.querySelector('.h-shades').disabled = true;
         setTimeout(() => close(true), 900);
       });
+      regrets?.(el.querySelector('.h-card'));
     }, 3200);
   }
 

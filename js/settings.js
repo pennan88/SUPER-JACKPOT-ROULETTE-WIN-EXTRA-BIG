@@ -61,6 +61,8 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
     if (item.slot === 'winFx') demo.win?.(item.id);
     if (item.slot === 'emote') stage?.playEmote(item.id);
     if (item.slot === 'hotel') toast(`🏨 ${item.name}: you'll see it the next time you wake up in the hotel. ${item.note}`);
+    if (item.slot === 'strategy') toast(`📚 ${item.name}: equip it and the roulette table's 🔁 button plays it. ${item.note}`);
+    if (item.slot === 'ball') toast(`🐔 ${item.name}: ${item.note}`);
   }
 
   function setLook(patch) {
@@ -134,7 +136,7 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
               <span class="st-emoji">${c.emoji}</span>
               <b>${c.name}</b>
               ${c.note ? `<small>${c.note}</small>` : ''}
-              <em>${onTry ? '👀 Trying on' : { ringtone: '🔊 Tap to listen', winFx: '🎉 Tap to preview', emote: '🤳 Tap to see it', hotel: '🏨 Tap for details' }[c.slot] || (has ? 'Owned' : 'Tap to try on')}</em>
+              <em>${onTry ? '👀 Trying on' : { ringtone: '🔊 Tap to listen', winFx: '🎉 Tap to preview', emote: '🤳 Tap to see it', hotel: '🏨 Tap for details', strategy: '📚 Tap for details', ball: '🐔 Tap for details' }[c.slot] || (has ? 'Owned' : 'Tap to try on')}</em>
             </button>
             ${btn}
           </div>`;
@@ -243,7 +245,7 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
       redraw();
     } else if (t.dataset.try) {
       const item = byId(t.dataset.try);
-      if (['ringtone', 'winFx', 'emote', 'hotel'].includes(item.slot)) {
+      if (['ringtone', 'winFx', 'emote', 'hotel', 'strategy', 'ball'].includes(item.slot)) {
         demoItem(item);
         return true;
       }
@@ -294,6 +296,20 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
     app: (id) => apps.find((a) => a.id === id),
     look: () => look,
     owns: (id) => owned.has(id),
+    /** free, and put on (the mystery tattoo you wake up with) */
+    give(id) {
+      owned.add(id);
+      setLook({ [byId(id).slot]: id });
+      redraw();
+    },
+    /** an item earned, not bought (🦹 the heist's balaclava): true if it's new */
+    grant(id) {
+      if (owned.has(id)) return false;
+      owned.add(id);
+      save();
+      redraw();
+      return true;
+    },
     /** wallet or level changed: redraw, keeping your scroll */
     refresh() {
       redraw();

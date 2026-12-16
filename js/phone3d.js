@@ -28,6 +28,9 @@ export class PhoneOverlay {
     const css = (this.css = new CSS3DRenderer());
     css.domElement.className = 'ph-css';
     container.appendChild(css.domElement);
+    // overflow:hidden still scrolls when a focused button inside wants into view: that slides the
+    // whole screen off the handset, so keep the layer pinned
+    css.domElement.addEventListener('scroll', () => css.domElement.scrollTo(0, 0));
 
     this.scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(gl);

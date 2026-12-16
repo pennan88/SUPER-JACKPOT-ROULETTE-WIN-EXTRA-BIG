@@ -56,6 +56,19 @@ export const ACHIEVEMENTS = [
   { id: 'dumped', name: 'Dumped by Text', desc: 'Get dumped. By text. 💔', kind: 'cup', tier: 'bronze', on: 'girlfriend', test: (e) => e.type === 'dumped' },
   { id: 'ufo', name: 'Close Encounter', desc: 'Have your chips abducted by a UFO', kind: 'star', tier: 'silver', on: 'ufo' },
   { id: 'counted', name: 'Counted Out', desc: 'Get walked out of blackjack by the pit boss', kind: 'cup', tier: 'bronze', on: 'blackjack', test: (e) => e.type === 'counted' },
+  { id: 'sticky', name: 'Sticky Fingers', desc: "Get caught pocketing a high roller's chips", kind: 'chip', tier: 'bronze', on: 'happening', test: (e) => e.type === 'stack' && e.choice === 'caught' },
+  { id: 'idiot', name: 'Biggest Idiot', desc: 'Beat your own #1 on the Leaderboard of Shame (📉 Stonks)', kind: 'crown', tier: 'bronze', on: 'shame' },
+  { id: 'oldsport', name: 'Old Sport', desc: 'Win a side bet against Preston Goldworth III', kind: 'chip', tier: 'silver', on: 'rival', test: (e) => e.type === 'win' },
+  { id: 'signet', name: 'Signet Ring', desc: "Win the duel and Preston's family ring. He'll be fine. He has staff.", kind: 'crown', tier: 'gold', on: 'rival', test: (e) => e.type === 'duel-won' },
+  { id: 'shareholder', name: 'Shareholder', desc: 'Buy 1% of Club Jackpot (🏛️ The House)', kind: 'chip', tier: 'bronze', on: 'house', test: (e) => e.type === 'share' },
+  { id: 'thehouse', name: 'The House Always Wins', desc: 'Own 51% of the casino. The keys are in the drawer.', kind: 'crown', tier: 'gold', on: 'house', test: (e) => e.type === 'owner' },
+  { id: 'lucid', name: 'Lucid', desc: 'Pass out, and pick your own pocket in the dream (you are the ball)', kind: 'star', tier: 'silver', on: 'dream', test: (e) => e.settled },
+  { id: 'eight', name: 'Eight Seconds', desc: "Stay on Ol' Payout, the mechanical bull, for 8 seconds", kind: 'star', tier: 'silver', on: 'rodeo', test: (e) => e.type === 'eight' },
+  { id: 'wrongnumber', name: 'Wrong Number', desc: 'Let your phone drunk-text someone. It has opinions.', kind: 'chip', tier: 'bronze', on: 'drunkdial' },
+  { id: 'ragrets', name: 'No Ragrets', desc: "Wake up with a tattoo you don't remember getting", kind: 'star', tier: 'silver', on: 'tattoo' },
+  { id: 'fratlegend', name: 'Frat Legend', desc: 'Beat Dave at beer pong, missing no more than 3 throws', kind: 'cup', tier: 'gold', on: 'pong', test: (e) => e.type === 'win' && e.misses <= 3 },
+  { id: 'heist', name: "Ocean's Eleventy", desc: "Pull off Dave's big score and get away clean", kind: 'crown', tier: 'gold', on: 'heist', test: (e) => e.type === 'success' },
+  { id: 'primetime', name: 'Prime Time', desc: 'Walk off Wheel of Misfortune richer than you walked on', kind: 'star', tier: 'gold', on: 'show', test: (e) => e.type === 'win' },
 ];
 const ACH_XP = 150;
 const KIND_EMOJI = { cup: '🏆', star: '⭐', chip: '🪙', bottle: '🍾', crown: '👑' };
@@ -183,7 +196,7 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
     }
     handle('spin', e);
   });
-  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend']) on(name, (e) => handle(name, e));
+  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame', 'rival', 'rodeo', 'house', 'drunkdial', 'tattoo', 'dream', 'pong', 'heist', 'show']) on(name, (e) => handle(name, e));
 
   // ---------- perks ----------
   const unlocked = (p) => levels.level() >= p.level;
