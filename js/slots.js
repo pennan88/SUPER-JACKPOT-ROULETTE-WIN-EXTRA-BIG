@@ -6,6 +6,7 @@
 import { celebrate, confetti } from './fx.js';
 import { emit } from './events.js';
 import { DragonRush3D, SYMBOL_INFO } from './slots3d.js';
+import { immerse } from './room3d.js';
 import { BUYS, COOKIE_SPINS, MULT_MAX, PAYS, SYMS, TAX_SPINS, freeSpinsFor, isRegular, newGrid, newSpots, playSpin } from './rush-math.js';
 
 const BETS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
@@ -146,6 +147,21 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
 
   const machine = new DragonRush3D($$('.dr-canvas'), { slotEl: $$('.dr-slot'), onLeverDown: () => leverDown(), onLeverUp: () => leverUp() });
   machine.setGrid(newGrid().map((col) => col.map((s) => (isRegular(s) ? s : 'jade'))));
+  // 🎥 you stand in front of the cabinet; its buttons and screens are part of it, in 3D (room3d.js)
+  view.classList.add('fp3d');
+  machine.free = true; // a camera you walk with, not one framed round the 2D layout
+  const view3d = immerse(machine, view, {
+    // 🚶 walk up to the cabinet (or round it); spins don't hold you still
+    walk: { floor: -4.6, eye: 5.35, speed: 9, run: 19, back: 6, bounds: { rect: [-24, -12, 24, 64] }, colliders: [{ rect: [-7.2, -4, 8.2, 3] }] },
+    onExit: () => hide(),
+    panels: [
+      // the hall's lens is long (30°), so these sit about 12 m out, between you and the cabinet
+      { sel: '.dr-bar', at: [0.25, -2.55, 12], width: 8.6, px: 1180, tilt: 0.55, glow: 0xffc83d },
+      { sel: '.dr-left', at: [-4.55, 0.45, 12.5], width: 1.85, px: 230, tilt: 0, turn: 0.3, stand: false, glow: 0xff5aa0 },
+      { sel: '.dr-right', at: [4.75, 0.55, 12.5], width: 2.05, px: 260, tilt: 0, turn: -0.3, stand: false, glow: 0xff5aa0 },
+    ],
+  });
+  addEventListener('resize', () => view3d.reanchor());
 
   let betIdx = 1;
   let busy = false;
@@ -996,6 +1012,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     if (open || moving) return false;
     open = true;
     fitHeight();
+    view3d.reset(); // in through the door again
     machine.start();
     renderDisplay();
     view.classList.add('open');
@@ -1007,6 +1024,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     onOpen?.();
     walk(() => {
       machine.resize();
+      view3d.reanchor();
       gong();
       dingding(8);
       toast('🐉 Welcome to DRAGON RUSH WIN BIG! Spin it!');

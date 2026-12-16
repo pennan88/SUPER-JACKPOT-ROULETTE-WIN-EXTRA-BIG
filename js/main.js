@@ -38,6 +38,8 @@ import { createHouse } from './house.js';
 import { createDrunkDial } from './drunkdial.js';
 import { createDream } from './dream.js';
 import { createGameShow } from './gameshow.js';
+import { createTable3d } from './table3d.js';
+import { createDoors } from './doors3d.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -468,8 +470,10 @@ for (let n = 1; n <= 34; n += 3) {
 const betTarget = (e) => e.target.closest('[data-key]');
 board.addEventListener('click', (e) => {
   const t = betTarget(e);
-  if (!t) return;
-  let key = t.dataset.key;
+  if (t) betClick(t.dataset.key);
+});
+// A click on a bet: on the (hidden) board, or on the felt in 3D
+function betClick(key) {
   // a drunk hand doesn't always land where it aimed
   if (!spinning && Math.random() < booze.missChance()) {
     const missed = drunkMiss(key);
@@ -488,7 +492,7 @@ board.addEventListener('click', (e) => {
     }
   }
   placeBet(key, amount);
-});
+}
 // Where a wobbly chip ends up: a neighbouring number, or some other even-money bet
 function drunkMiss(key) {
   const b = BETS[key];
@@ -552,16 +556,22 @@ CHIPS.forEach((v) => {
   b.className = 'rack-col';
   b.dataset.value = v;
   b.innerHTML = `<span class="rack-stack"></span><span class="rack-count"></span>`;
-  b.addEventListener('click', () => {
-    chipValue = v;
-    renderRack();
-  });
+  b.addEventListener('click', () => selectChip(v));
   $('rackCols').appendChild(b);
   rackCols[v] = b;
 });
 
+function selectChip(v) {
+  if (chipValue === v) return;
+  chipValue = v;
+  renderRack();
+  sound.chip();
+}
+let table = null; // 🪙 the table in 3D (table3d.js), made with the wheel further down
+
 function renderRack() {
   const counts = countsOf(shown.bank);
+  table?.setRack(counts, chipValue, balance);
   CHIPS.forEach((v) => {
     const col = rackCols[v];
     const vis = Math.min(counts[v], RACK_VISIBLE);
@@ -579,6 +589,7 @@ function renderRack() {
 
 function renderSpot(key) {
   const amt = shown.spots.get(key) || 0;
+  table?.setSpot(key, amt);
   const stack = cells[key].querySelector('.stack');
   if (amt <= 0) {
     stack.innerHTML = '';
@@ -598,56 +609,39 @@ function addBank(v) {
   renderRack();
 }
 
-const centerOf = (el) => {
-  const r = el.getBoundingClientRect();
-  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-};
-const rackPoint = (v) => () => {
-  const r = rackCols[v].querySelector('.rack-stack').getBoundingClientRect();
-  const n = Math.min(countsOf(shown.bank)[v], RACK_VISIBLE);
-  return { x: r.left + r.width / 2, y: r.bottom - 12 - n * 5 };
-};
-const dealerPoint = () => {
-  const r = $('wheel').getBoundingClientRect();
-  return { x: r.left + r.width / 2, y: r.top + r.height * 0.5 };
-};
-const resolvePoint = (p) => (p instanceof Element ? centerOf(p) : typeof p === 'function' ? p() : p);
+// Where things are, in the room: a bet's spot on the felt, your rack, the wheel, or anything
+// else on screen (Dave's bubble, the phone button…), found on the felt under that screen point.
+const rackPoint = (v) => () => table.rackTop(v);
+const dealerPoint = () => table.dealer();
+function resolvePoint(p) {
+  if (typeof p === 'function') return resolvePoint(p());
+  if (p?.isVector3) return p;
+  if (p instanceof Element) {
+    const key = p.dataset?.key;
+    if (key && cells[key] === p) return table.spotPos(key);
+    const r = p.getBoundingClientRect();
+    // something off-screen or hidden: it comes from (or goes to) just over your shoulder
+    if (!r.width && !r.height) return wheel.overShoulder();
+    return wheel.screenToTable(r.left + r.width / 2, r.top + r.height / 2);
+  }
+  if (p && typeof p.x === 'number') return wheel.screenToTable(p.x, p.y);
+  return wheel.overShoulder();
+}
 
-/** Throw one chip along an arc from `from` to `to` (elements, points or point getters). */
+/** Throw one chip through the air from `from` to `to` (spots, elements, points or getters). */
 function fly(from, to, denom, { delay = 0, onStart, onLand, fade = false } = {}) {
   inflight++;
   setTimeout(() => {
     onStart?.();
-    const a = resolvePoint(from);
-    const b = resolvePoint(to);
-    const el = document.createElement('i');
-    el.className = `fly-chip c${denom}`;
-    document.body.appendChild(el);
-    const dist = Math.hypot(b.x - a.x, b.y - a.y);
-    const mid = { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) - Math.min(170, 50 + dist * 0.25) };
-    const spin = (Math.random() < 0.5 ? -1 : 1) * 360;
-    const frames = [];
-    for (let k = 0; k <= 10; k++) {
-      const t = k / 10;
-      const x = (1 - t) ** 2 * a.x + 2 * (1 - t) * t * mid.x + t * t * b.x;
-      const y = (1 - t) ** 2 * a.y + 2 * (1 - t) * t * mid.y + t * t * b.y;
-      const s = 1 + 0.35 * Math.sin(Math.PI * t);
-      frames.push({
-        transform: `translate(${x - 17}px, ${y - 17}px) scale(${s}) rotate(${spin * t}deg)`,
-        opacity: fade && t > 0.6 ? 1 - (t - 0.6) / 0.4 : 1,
-      });
-    }
-    const dur = 380 + Math.min(260, dist * 0.25);
     let done = false;
     const finish = () => {
       if (done) return;
       done = true;
-      el.remove();
       onLand?.();
       if (--inflight === 0) render();
     };
-    el.animate(frames, { duration: dur, easing: 'cubic-bezier(0.4, 0, 0.3, 1)' }).onfinish = finish;
-    setTimeout(finish, dur + 400); // in case animations are throttled (background tab)
+    table.fly(resolvePoint(from), resolvePoint(to), denom, { fade }).then(finish);
+    setTimeout(finish, 1600); // in case the room isn't drawing (you're on your phone, in another room)
   }, delay);
 }
 
@@ -745,6 +739,7 @@ function setAllIn(on) {
   b.classList.toggle('armed', on);
   b.setAttribute('aria-pressed', String(on));
   board.classList.toggle('allin-armed', on);
+  table?.setMarks({ armed: on });
   b.disabled = !on && (spinning || balance < 1);
 }
 $('allInBtn').addEventListener('click', () => {
@@ -790,6 +785,162 @@ const wheel = new RouletteWheel($('wheel'), {
 // Frames stop while the tab is hidden, so don't leave the roll droning
 document.addEventListener('visibilitychange', () => document.hidden && sound.rollUpdate(0, 0));
 
+// ---------- 🚶 first person: the table in 3D, and doors to the other rooms ----------
+// The DOM board, rack and buttons still exist (hidden): they hold the rules and the state.
+// What you see and click is the felt, the rack and the buttons on the table in front of you.
+const TABLE_BUTTONS = [
+  { id: 'allInBtn', label: 'ALL IN', x: -2.0, w: 1.1, round: true, color: '#c0182a', tip: '☢️ ALL IN: your next spot gets everything (G)' },
+  { id: 'undoBtn', label: 'UNDO', x: 2.05, w: 1.1, color: '#3a3f4a', tip: 'Undo the last chip (Z)' },
+  { id: 'clearBtn', label: 'CLEAR', x: 3.3, w: 1.1, color: '#3a3f4a', tip: 'Take every chip back (C)' },
+  { id: 'rebetBtn', label: 'REBET', x: 4.55, w: 1.1, color: '#2d5f9a', tip: 'Same again (R)' },
+  { id: 'doubleBtn', label: '×2', x: 5.8, w: 1.1, color: '#2d5f9a', tip: 'Double everything on the table (X)' },
+  { id: 'mgBtn', label: '🔁 MARTINGALE', x: 7.1, w: 1.25, color: '#6b2fb3', tip: '🔁 The Martingale button' },
+  { id: 'mgAutoBtn', label: 'AUTO', x: 8.35, w: 0.9, color: '#6b2fb3', tip: 'Let the system spin by itself' },
+  { id: 'spinBtn', label: 'SPIN', x: 0, w: 2.2, color: '#13894a', tip: 'SPIN (Space)' },
+];
+table = createTable3d({ wheel, has: (k) => k in BETS, buttons: TABLE_BUTTONS });
+const doors = createDoors(wheel, { onEnter: (id) => enterDoor(id) });
+wheel.fp.colliders.push(...doors.colliders);
+window.casino ??= {};
+window.casino.you = wheel.fp; // you, on the floor (handy from the console)
+window.casino.go = (id) => enterDoor(id); // and through a door, without the walk
+
+// the buttons on the table copy the hidden DOM ones (other modules change those too)
+let btnPoll = 0;
+wheel.onFrame((dt) => {
+  if ((btnPoll -= dt) > 0) return;
+  btnPoll = 0.12;
+  for (const b of TABLE_BUTTONS) {
+    const el = $(b.id);
+    const text = el.textContent.trim().replace(/\s+/g, ' ');
+    table.setButton(b.id, {
+      disabled: el.disabled,
+      hidden: el.hidden,
+      pressed: el.getAttribute('aria-pressed') === 'true',
+      label: b.id === 'allInBtn' ? 'ALL IN' : b.id === 'spinBtn' ? (spinning ? 'NO MORE BETS' : 'SPIN') : text.toUpperCase() || b.label,
+    });
+  }
+});
+
+// something else has the screen: no walking, and the mouse is let go
+const FP_BLOCKERS = ['phone-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack', 'in-rodeo', 'in-pong', 'in-heist', 'in-show', 'in-slots', 'dreaming'];
+wheel.fp.blocked = () =>
+  document.documentElement.classList.contains('ld-on') ||
+  !!document.querySelector('dialog[open]') ||
+  !!slots?.isOpen() ||
+  FP_BLOCKERS.some((c) => document.body.classList.contains(c));
+
+/** What a ray hits: a bet, a chip stack, a table button, a doorway or a slot machine. */
+function pickWorld(ray) {
+  const t = table.pick(ray);
+  if (t && t.distance < 30) return t;
+  const d = doors.pick(ray);
+  if (d && d.distance < 22) return d;
+  const far = ray.far;
+  ray.far = 16;
+  const s = ray.intersectObjects(wheel.scenery.slotMachines, true)[0];
+  ray.far = far;
+  return s ? { slots: true, distance: s.distance } : null;
+}
+function aimLabel(hit) {
+  if (!hit) return '';
+  if (hit.bet) {
+    const b = BETS[hit.bet];
+    const on = bets.get(hit.bet);
+    if (allIn) return `☢️ ALL IN on <b>${b.label}</b> · pays ${b.pays}:1`;
+    return `<b>${b.label}</b> · pays ${b.pays}:1${on ? ` · <em>${money(on)} on it</em>` : ` · click: ${money(chipValue)}`}`;
+  }
+  if (hit.chip) return `Bet with <b>${money(hit.chip)}</b> chips`;
+  if (hit.button) {
+    const b = TABLE_BUTTONS.find((x) => x.id === hit.button);
+    return $(hit.button).disabled ? `<s>${b.tip}</s>` : b.tip;
+  }
+  if (hit.door) {
+    const d = doors.byId(hit.door);
+    return `${d.emoji} <b>${d.name}</b> · walk in`;
+  }
+  if (hit.slots) return '🐉 <b>Dragon Rush</b> · click to play';
+  return '';
+}
+wheel.fp.onAim = (ray) => {
+  const hit = ray && pickWorld(ray);
+  table.setAim(hit && (hit.bet || hit.chip || hit.button) ? hit : null, hit?.bet ? BETS[hit.bet].covers : []);
+  wheel.fp.setLabel(aimLabel(hit));
+};
+wheel.fp.onPick = (ray, button) => {
+  sound.ensure();
+  const hit = pickWorld(ray);
+  if (!hit) return;
+  if (hit.bet) return button === 2 ? removeBet(hit.bet) : button === 0 && betClick(hit.bet);
+  if (button !== 0) return;
+  if (hit.chip) return selectChip(hit.chip);
+  if (hit.button) {
+    table.pressButton(hit.button);
+    return $(hit.button).click();
+  }
+  if (hit.door) return enterDoor(hit.door);
+  if (hit.slots) return enterDoor('slots');
+};
+// scroll to change chip
+wheel.renderer.domElement.addEventListener(
+  'wheel',
+  (e) => {
+    if (wheel.fp.blocked()) return;
+    e.preventDefault();
+    const i = CHIPS.indexOf(chipValue) + (e.deltaY > 0 ? -1 : 1);
+    if (CHIPS[i]) selectChip(CHIPS[i]);
+  },
+  { passive: false }
+);
+
+/** Walk through a doorway (or click a slot machine): into that room, if nothing's in the way. */
+function enterDoor(id) {
+  const why = travelBlocked(id);
+  if (why) {
+    toast(why);
+    return false;
+  }
+  if (id === 'pong') {
+    openPong();
+    if (!pong.isOpen()) return false;
+  } else travelTo(id);
+  wheel.fp.returning = id; // you come back out through the same door
+  return true;
+}
+wheel.onFrame(() => {
+  if (wheel.fp.blocked()) return;
+  const id = doors.check(wheel.fp.pos);
+  if (id && !enterDoor(id)) {
+    // turned away at the door: step back out toward the table
+    const p = wheel.fp.pos;
+    const k = 7 / Math.max(1, Math.hypot(p.x, p.z - 4));
+    p.set(p.x - p.x * k, 0, p.z - (p.z - 4) * k);
+  }
+});
+const resumeWheel = wheel.resume.bind(wheel);
+wheel.resume = () => {
+  const id = wheel.fp.returning;
+  if (id) {
+    wheel.fp.returning = false;
+    const d = doors.byId(id);
+    if (d) {
+      // a few steps out of the doorway you came in by, facing back into the casino
+      const you = wheel.fp;
+      const g = d.group.position;
+      const dx = 0 - g.x;
+      const dz = 4 - g.z;
+      const k = 7 / Math.hypot(dx, dz);
+      you.pos.set(g.x + dx * k, 0, g.z + dz * k);
+      you.yaw = Math.atan2(-dx, -dz);
+      you.pitch = -0.2;
+      you.vel.set(0, 0, 0);
+      d.cooldown = 2;
+      you.place();
+    } else wheel.fp.goHome();
+  }
+  resumeWheel();
+};
+
 function randomNumber() {
   // unbiased 0..36 using the crypto RNG
   const buf = new Uint32Array(1);
@@ -819,10 +970,23 @@ document.addEventListener('keydown', (e) => {
     } else if (e.code === 'Escape') slots.hide();
     return;
   }
-  if (e.code === 'Space' && document.activeElement.tagName !== 'INPUT') {
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+  if (e.code === 'Space') {
     e.preventDefault();
+    table.pressButton('spinBtn');
     spin();
+    return;
   }
+  // the table's buttons and your rack, from the keyboard (you're probably walking with WASD)
+  if (wheel.fp.blocked() || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const btn = { KeyZ: 'undoBtn', KeyC: 'clearBtn', KeyR: 'rebetBtn', KeyX: 'doubleBtn', KeyG: 'allInBtn' }[e.code];
+  if (btn) {
+    table.pressButton(btn);
+    $(btn).click();
+    return;
+  }
+  const d = /^Digit([1-6])$/.exec(e.code);
+  if (d) selectChip(CHIPS[d[1] - 1]);
 });
 
 async function spin() {
@@ -838,10 +1002,6 @@ async function spin() {
   lastBets = new Map(bets);
   hideResult();
   render();
-  // On phones the table sits below the wheel, so bring the wheel into view for the spin
-  if (matchMedia('(max-width: 700px)').matches) {
-    document.querySelector('.stage').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
 
   const result = await wheel.spin(randomNumber());
   settle(result);
@@ -901,8 +1061,7 @@ function settle(n) {
   dave.onSpin(net);
   if (net > 0) {
     const level = winLevel(net, staked);
-    const r = cells['n' + n].getBoundingClientRect();
-    celebrate({ net, level, origin: { x: innerWidth / 2, y: Math.min(r.top, innerHeight * 0.4) } });
+    celebrate({ net, level, origin: { x: innerWidth / 2, y: innerHeight * 0.4 } });
     wheel.flash(level);
     sound.win(level);
     music.duck(0.35, 2 + level);
@@ -961,6 +1120,10 @@ function render() {
       ? `${BETS[key].label}: ${money(amt)} (pays ${BETS[key].pays}:1)`
       : `${BETS[key].label} — pays ${BETS[key].pays}:1`;
   }
+
+  // winners, losers and the number that came up, on the felt
+  const marked = (cls) => new Set(Object.keys(cells).filter((k) => cells[k].classList.contains(cls)));
+  table?.setMarks({ winner: [...marked('winner')][0] || null, won: marked('won'), lost: marked('lost'), armed: allIn });
 
   $('history').innerHTML = history
     .map((n, i) => `<span class="h ${colorOf(n)}${i === 0 ? ' latest' : ''}">${n}</span>`)
@@ -1670,6 +1833,19 @@ show = createGameShow({
 });
 
 // ---------- 🗺️ getting around: the Map on your phone ----------
+// Why you can't go to a room right now ('' if you can): for the Map, and the doors on the floor
+function travelBlocked(id) {
+  return (
+    blackjack.busy() ? '🃏 Finish your hand first!' :
+    rodeo.busy() ? '🐂 Hang on. Literally.' :
+    pong.busy() ? '🍺 Finish the game. Dave is watching your cups.' :
+    show.isOpen() ? "📺 You're on live TV! Stay where the cameras can see you." :
+    slots.busy() ? '🐉 Let the reels finish first!' :
+    ['blackjack', 'rodeo', 'pong'].includes(id) && spinning ? 'Hold on, the ball is still rolling! 🎡' :
+    ['blackjack', 'rodeo', 'pong'].includes(id) && bets.size ? 'Take your chips off the roulette table first. 🃏' :
+    ''
+  );
+}
 // You walk there on the map, so the room itself just whooshes past while the phone drops away.
 function travelTo(id) {
   phone.close();
@@ -1742,15 +1918,7 @@ const stonks = createStonks({
     toast,
     here: () => (blackjack.isOpen() ? 'blackjack' : rodeo.isOpen() ? 'rodeo' : slots.isOpen() ? 'slots' : 'roulette'),
     go: travelTo,
-    blocked: (id) =>
-      blackjack.busy() ? '🃏 Finish your hand first!' :
-      rodeo.busy() ? '🐂 Hang on. Literally.' :
-      pong.busy() ? '🍺 Finish the game. Dave is watching your cups.' :
-      show.isOpen() ? "📺 You're on live TV! Stay where the cameras can see you." :
-      slots.busy() ? '🐉 Let the reels finish first!' :
-      ['blackjack', 'rodeo'].includes(id) && spinning ? 'Hold on, the ball is still rolling! 🎡' :
-      ['blackjack', 'rodeo'].includes(id) && bets.size ? 'Take your chips off the roulette table first. 🃏' :
-      '',
+    blocked: travelBlocked,
     look: () => settings.look(),
     daveMet: () => dave.met(),
   }),

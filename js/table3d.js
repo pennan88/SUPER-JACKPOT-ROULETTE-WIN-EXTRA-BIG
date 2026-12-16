@@ -1,0 +1,498 @@
+// 🪙 The roulette table up close, in first person: the bets you look at light up, your chips
+// stack on the felt, your rack sits in front of you, the table has real buttons, and every
+// chip flies through the air in 3D. main.js keeps the rules; this file is what you see and aim at.
+
+import * as THREE from 'three';
+import { TABLE_Y, LX, LZ, LW, LD, CW, rectOf, spotOf, betAt, cellOf } from './layout.js';
+
+const CHIP_R = 0.3;
+const CHIP_H = 0.07;
+const COLORS = {
+  1: ['#e9e9e9', '#222'],
+  5: ['#c9182b', '#fff'],
+  25: ['#13894a', '#fff'],
+  100: ['#1b1b1b', '#fff'],
+  500: ['#6b2fb3', '#fff'],
+  1000: ['#e0b45c', '#2a1c05'],
+};
+const RACK_Z = 13.35;
+const RACK_X0 = -8.65;
+const RACK_DX = 1.05;
+const RACK_MAX = 20;
+
+const short = (n) => (n >= 1000 ? (n / 1000).toFixed(n % 1000 ? 1 : 0).replace('.0', '') + 'k' : String(n));
+
+function canvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext('2d')];
+}
+function chipTop(v) {
+  const [c, g] = canvas(128, 128);
+  const [col, ink] = COLORS[v];
+  g.fillStyle = col;
+  g.beginPath();
+  g.arc(64, 64, 64, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = v === 1 ? '#1d5fd1' : '#fff';
+  for (let i = 0; i < 8; i++) {
+    g.save();
+    g.translate(64, 64);
+    g.rotate((i / 8) * Math.PI * 2);
+    g.fillRect(-8, -64, 16, 17);
+    g.restore();
+  }
+  g.strokeStyle = 'rgba(255,255,255,0.75)';
+  g.lineWidth = 3;
+  g.setLineDash([6, 5]);
+  g.beginPath();
+  g.arc(64, 64, 38, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = ink;
+  g.font = `900 ${v >= 1000 ? 30 : 36}px Inter, system-ui, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(short(v), 64, 66);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function chipSide(v) {
+  const [c, g] = canvas(256, 32);
+  g.fillStyle = COLORS[v][0];
+  g.fillRect(0, 0, 256, 32);
+  g.fillStyle = v === 1 ? '#1d5fd1' : '#fff';
+  for (let i = 0; i < 8; i++) g.fillRect(i * 32 + 8, 4, 14, 24);
+  g.fillStyle = 'rgba(0,0,0,0.4)';
+  g.fillRect(0, 0, 256, 2);
+  g.fillRect(0, 30, 256, 2);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+function labelSprite(text, { color = '#fff4d6', bg = 'rgba(10, 6, 4, 0.78)', h = 0.42 } = {}) {
+  const [c, g] = canvas(256, 96);
+  g.font = '900 54px Inter, system-ui, sans-serif';
+  const w = Math.min(248, g.measureText(text).width + 40);
+  g.fillStyle = bg;
+  g.beginPath();
+  g.roundRect(128 - w / 2, 12, w, 72, 36);
+  g.fill();
+  g.fillStyle = color;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, 128, 50);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  s.scale.set(h * (256 / 96), h, 1);
+  s.renderOrder = 5;
+  return s;
+}
+const dispose = (o) =>
+  o.traverse((m) => {
+    if (m.isSprite) {
+      m.material.map?.dispose();
+      m.material.dispose();
+    }
+  });
+
+// What chips an amount is shown as (biggest first)
+const DENOMS = [1000, 500, 100, 25, 5, 1];
+function breakdown(amount, max) {
+  const out = [];
+  let a = Math.floor(amount);
+  for (const c of DENOMS) while (a >= c && out.length < max) { out.push(c); a -= c; }
+  return out;
+}
+
+/**
+ * @param wheel   the RouletteWheel (its scene, camera and per-frame hook)
+ * @param has     (key) => is this a bet
+ * @param buttons [{ id, label, w, round, color }] the table's buttons, mirrored from the (hidden) DOM ones
+ */
+export function createTable3d({ wheel, has, buttons }) {
+  const scene = wheel.scene;
+  const root = new THREE.Group();
+  scene.add(root);
+
+  // ---------- chip looks ----------
+  const chipGeo = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 36);
+  const mats = {};
+  for (const v of DENOMS) {
+    const top = new THREE.MeshStandardMaterial({ map: chipTop(v), roughness: 0.42 });
+    const sideTex = chipSide(v);
+    sideTex.repeat.set(3, 1);
+    mats[v] = { top, sideTex, list: [new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.42 }), top, top] };
+  }
+  const chip = (v) => {
+    const m = new THREE.Mesh(chipGeo, mats[v].list);
+    m.castShadow = true;
+    return m;
+  };
+
+  // ---------- the marks overlay: what you aim at, winners, losers ----------
+  const PXU = 64; // overlay pixels per world unit
+  const [oc, og] = canvas(Math.round(LW * PXU), Math.round(LD * PXU));
+  const overlayTex = new THREE.CanvasTexture(oc);
+  overlayTex.colorSpace = THREE.SRGBColorSpace;
+  const overlay = new THREE.Mesh(
+    new THREE.PlaneGeometry(LW, LD),
+    new THREE.MeshBasicMaterial({ map: overlayTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })
+  );
+  overlay.rotation.x = -Math.PI / 2;
+  overlay.position.set(LX + LW / 2, TABLE_Y + 0.006, LZ + LD / 2);
+  overlay.renderOrder = 1;
+  root.add(overlay);
+  // the invisible felt you aim at
+  const aimPlane = new THREE.Mesh(new THREE.PlaneGeometry(LW + 0.4, LD + 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+  aimPlane.rotation.x = -Math.PI / 2;
+  aimPlane.position.copy(overlay.position);
+  root.add(aimPlane);
+
+  let marks = { aim: null, covers: [], winner: null, won: new Set(), lost: new Set(), armed: false };
+  let marksSig = '';
+  function drawMarks() {
+    og.clearRect(0, 0, oc.width, oc.height);
+    const box = (key, fill, stroke, lw = 5) => {
+      const rc = rectOf(key);
+      if (!rc) return;
+      const x = (rc.x - LX) * PXU;
+      const y = (rc.z - LZ) * PXU;
+      og.beginPath();
+      og.roundRect(x + 3, y + 3, rc.w * PXU - 6, rc.d * PXU - 6, 10);
+      if (fill) {
+        og.fillStyle = fill;
+        og.fill();
+      }
+      if (stroke) {
+        og.lineWidth = lw;
+        og.strokeStyle = stroke;
+        og.stroke();
+      }
+    };
+    for (const k of marks.lost) box(k, 'rgba(0, 0, 0, 0.42)');
+    for (const k of marks.won) box(k, 'rgba(62, 240, 138, 0.28)', 'rgba(62, 240, 138, 0.95)');
+    if (marks.winner) box(marks.winner, 'rgba(255, 210, 63, 0.35)', '#ffd23f', 9);
+    const aimCol = marks.armed ? 'rgba(255, 60, 60, ' : 'rgba(255, 255, 255, ';
+    for (const n of marks.covers) box('n' + n, aimCol + '0.22)', aimCol + '0.95)', 4);
+    if (marks.aim && rectOf(marks.aim)) box(marks.aim, aimCol + '0.2)', aimCol + '1)', 6);
+    overlayTex.needsUpdate = true;
+  }
+  function setMarks(next) {
+    marks = { ...marks, ...next };
+    const sig = [marks.aim, marks.covers.join(), marks.winner, [...marks.won].join(), [...marks.lost].join(), marks.armed].join('|');
+    if (sig === marksSig) return;
+    marksSig = sig;
+    drawMarks();
+  }
+
+  // a glowing ring on the exact spot a chip would land (lines and corners included)
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.36, 0.46, 40),
+    new THREE.MeshBasicMaterial({ color: 0xfff4d6, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.visible = false;
+  ring.renderOrder = 2;
+  root.add(ring);
+
+  // ---------- chips on the spots ----------
+  const spots = new Map(); // key -> { group, amount }
+  function setSpot(key, amount) {
+    const cur = spots.get(key);
+    if ((cur?.amount || 0) === amount) return;
+    if (cur) {
+      root.remove(cur.group);
+      dispose(cur.group);
+      spots.delete(key);
+    }
+    if (amount <= 0) return;
+    const at = spotOf(key);
+    if (!at) return;
+    const g = new THREE.Group();
+    const list = breakdown(amount, 8).reverse(); // biggest on top
+    list.forEach((v, i) => {
+      const m = chip(v);
+      m.position.set((Math.random() - 0.5) * 0.04, CHIP_H * (i + 0.5), (Math.random() - 0.5) * 0.04);
+      m.rotation.y = Math.random() * 6;
+      g.add(m);
+    });
+    const label = labelSprite('$' + short(amount), { h: 0.34 });
+    label.position.y = CHIP_H * list.length + 0.32;
+    g.add(label);
+    g.position.set(at[0], TABLE_Y, at[1]);
+    root.add(g);
+    spots.set(key, { group: g, amount });
+  }
+  const spotPos = (key) => {
+    const at = spotOf(key);
+    if (!at) return null;
+    const n = spots.get(key)?.group.children.length || 1;
+    return new THREE.Vector3(at[0], TABLE_Y + CHIP_H * n, at[1]);
+  };
+
+  // ---------- your rack: a stack per chip value, click one to bet with it ----------
+  const rack = {};
+  const tray = new THREE.Mesh(
+    new THREE.BoxGeometry(DENOMS.length * RACK_DX + 0.4, 0.12, 1.0),
+    new THREE.MeshStandardMaterial({ color: 0x2b1409, roughness: 0.35, metalness: 0.1 })
+  );
+  tray.position.set(RACK_X0 + ((DENOMS.length - 1) * RACK_DX) / 2, TABLE_Y + 0.06, RACK_Z);
+  tray.receiveShadow = tray.castShadow = true;
+  root.add(tray);
+  const selRing = new THREE.Mesh(
+    new THREE.TorusGeometry(CHIP_R + 0.1, 0.035, 10, 40),
+    new THREE.MeshBasicMaterial({ color: 0xffd23f })
+  );
+  selRing.rotation.x = -Math.PI / 2;
+  root.add(selRing);
+  [...DENOMS].reverse().forEach((v, i) => {
+    const x = RACK_X0 + i * RACK_DX;
+    const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 1.0, 12), new THREE.MeshBasicMaterial({ visible: false }));
+    hit.position.set(x, TABLE_Y + 0.5, RACK_Z);
+    hit.userData.chip = v;
+    root.add(hit);
+    rack[v] = { x, mesh: null, n: -1, label: null, hit, lift: 0 };
+  });
+  let selected = 25;
+  function setRack(counts, sel, balance) {
+    selected = sel;
+    for (const v of DENOMS) {
+      const r = rack[v];
+      const n = Math.min(counts[v] || 0, RACK_MAX);
+      if (n !== r.n) {
+        r.n = n;
+        if (r.mesh) {
+          root.remove(r.mesh);
+          r.mesh.geometry.dispose();
+          r.mesh.material[0].dispose();
+        }
+        r.mesh = null;
+        if (n > 0) {
+          const side = mats[v].sideTex.clone();
+          side.repeat.set(3, n);
+          side.needsUpdate = true;
+          r.mesh = new THREE.Mesh(new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H * n, 36), [
+            new THREE.MeshStandardMaterial({ map: side, roughness: 0.42 }),
+            mats[v].top,
+            mats[v].top,
+          ]);
+          r.mesh.castShadow = true;
+          r.mesh.userData.chip = v;
+          root.add(r.mesh);
+        }
+      }
+      // the label: how many you have, in gold for the one you bet with
+      const text = `${short(v)} ×${counts[v] || 0}`;
+      const sig = text + (v === sel ? '*' : '');
+      if (r.label?.userData.sig !== sig) {
+        if (r.label) {
+          root.remove(r.label);
+          dispose(r.label);
+        }
+        r.label = labelSprite(text, { h: 0.26, color: v === sel ? '#ffd23f' : '#fff4d6' });
+        r.label.userData.sig = sig;
+        root.add(r.label);
+      }
+      r.empty = v > balance;
+    }
+  }
+  const rackTop = (v) => {
+    const r = rack[v] || rack[1];
+    return new THREE.Vector3(r.x, TABLE_Y + 0.12 + CHIP_H * Math.max(1, r.n), RACK_Z);
+  };
+
+  // ---------- the buttons on the table ----------
+  const BTN_Z = RACK_Z;
+  const btns = {};
+  function btnTexture(label, color, w) {
+    const [c, g] = canvas(Math.round(256 * w), 192);
+    g.fillStyle = color;
+    g.fillRect(0, 0, c.width, c.height);
+    const shine = g.createLinearGradient(0, 0, 0, c.height);
+    shine.addColorStop(0, 'rgba(255,255,255,0.35)');
+    shine.addColorStop(0.5, 'rgba(255,255,255,0)');
+    shine.addColorStop(1, 'rgba(0,0,0,0.3)');
+    g.fillStyle = shine;
+    g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = '#fff';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    let size = 64;
+    g.font = `900 ${size}px Inter, system-ui, sans-serif`;
+    while (g.measureText(label).width > c.width - 30 && size > 24) {
+      size -= 4;
+      g.font = `900 ${size}px Inter, system-ui, sans-serif`;
+    }
+    g.lineWidth = 8;
+    g.strokeStyle = 'rgba(0,0,0,0.45)';
+    g.strokeText(label, c.width / 2, c.height / 2 + 4);
+    g.fillText(label, c.width / 2, c.height / 2 + 4);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
+  for (const b of buttons) {
+    const w = b.w || 1.2;
+    const d = 0.9;
+    const geo = b.round ? new THREE.CylinderGeometry(w / 2, w / 2 + 0.05, 0.3, 40) : new THREE.BoxGeometry(w, 0.3, d);
+    const sideMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(b.color).multiplyScalar(0.55), roughness: 0.4, metalness: 0.2 });
+    const topMat = new THREE.MeshStandardMaterial({ map: btnTexture(b.label, b.color, w), roughness: 0.35, emissive: 0xffffff, emissiveIntensity: 0.0 });
+    topMat.emissiveMap = topMat.map;
+    const mesh = new THREE.Mesh(geo, b.round ? [sideMat, topMat, sideMat] : [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
+    mesh.position.set(b.x, TABLE_Y + 0.15, BTN_Z);
+    if (b.round) mesh.rotation.y = Math.PI / 2; // the cap's texture faces you
+    mesh.castShadow = true;
+    mesh.userData.button = b.id;
+    // hazard stripes round the big red one
+    if (b.round) {
+      const [sc, sg] = canvas(256, 32);
+      for (let i = 0; i < 16; i++) {
+        sg.fillStyle = i % 2 ? '#111' : '#ffd23f';
+        sg.beginPath();
+        sg.moveTo(i * 16, 0);
+        sg.lineTo(i * 16 + 16, 0);
+        sg.lineTo(i * 16 + 4, 32);
+        sg.lineTo(i * 16 - 12, 32);
+        sg.fill();
+      }
+      const st = new THREE.CanvasTexture(sc);
+      st.wrapS = THREE.RepeatWrapping;
+      st.repeat.set(4, 1);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(w / 2 + 0.18, w / 2 + 0.2, 0.12, 40, 1, true), new THREE.MeshBasicMaterial({ map: st, side: THREE.DoubleSide }));
+      collar.position.set(b.x, TABLE_Y + 0.06, BTN_Z);
+      root.add(collar);
+    }
+    root.add(mesh);
+    btns[b.id] = { ...b, mesh, topMat, sideMat, label: b.label, press: 0, state: { disabled: false, hidden: false, pressed: false } };
+  }
+  function setButton(id, { disabled, hidden, pressed, label }) {
+    const b = btns[id];
+    if (!b) return;
+    if (label && label !== b.label) {
+      b.label = label;
+      b.topMat.map.dispose();
+      b.topMat.map = b.topMat.emissiveMap = btnTexture(label, b.color, b.w || 1.2);
+      b.topMat.needsUpdate = true;
+    }
+    b.state = { disabled, hidden, pressed };
+    b.mesh.visible = !hidden;
+    b.topMat.color.setScalar(disabled ? 0.35 : 1);
+    b.sideMat.color.set(b.color).multiplyScalar(disabled ? 0.22 : 0.55);
+  }
+  const pressButton = (id) => btns[id] && (btns[id].press = 1);
+
+  // ---------- flying chips ----------
+  const flights = [];
+  function fly(a, b, denom, { fade = false } = {}) {
+    return new Promise((resolve) => {
+      const m = chip(DENOMS.includes(denom) ? denom : 1);
+      m.position.copy(a);
+      root.add(m);
+      const dist = a.distanceTo(b);
+      flights.push({
+        m, a: a.clone(), b: b.clone(), fade, resolve,
+        start: performance.now(),
+        dur: 380 + Math.min(320, dist * 22),
+        h: 0.8 + Math.min(3, dist * 0.18),
+        spin: (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 6),
+      });
+    });
+  }
+
+  // ---------- aiming ----------
+  const v3 = new THREE.Vector3();
+  const targets = [aimPlane, ...Object.values(rack).map((r) => r.hit), ...Object.values(btns).map((b) => b.mesh)];
+  /** What the ray points at on the table: { bet } | { chip } | { button } | null */
+  function pick(ray) {
+    const hits = ray.intersectObjects(targets, false);
+    for (const h of hits) {
+      const o = h.object;
+      if (o.userData.button) {
+        const b = btns[o.userData.button];
+        if (b.state.hidden) continue;
+        return { button: b.id, point: h.point, distance: h.distance };
+      }
+      if (o.userData.chip) return { chip: o.userData.chip, point: h.point, distance: h.distance };
+      if (o === aimPlane) {
+        const key = betAt(h.point.x, h.point.z, has);
+        if (key) return { bet: key, point: h.point, distance: h.distance };
+      }
+    }
+    return null;
+  }
+  let aim = null;
+  function setAim(hit, covers = []) {
+    aim = hit;
+    setMarks({ aim: hit?.bet || null, covers: hit?.bet && covers.length > 1 ? covers : [] });
+    if (hit?.bet) {
+      const at = spotOf(hit.bet);
+      ring.position.set(at[0], TABLE_Y + 0.012, at[1]);
+      ring.visible = true;
+    } else ring.visible = false;
+  }
+
+  // ---------- every frame ----------
+  wheel.onFrame((dt, t) => {
+    const now = performance.now();
+    for (let i = flights.length - 1; i >= 0; i--) {
+      const f = flights[i];
+      const k = Math.min(1, (now - f.start) / f.dur);
+      const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      f.m.position.lerpVectors(f.a, f.b, e);
+      f.m.position.y += Math.sin(Math.PI * e) * f.h;
+      f.m.rotation.x = f.spin * e;
+      f.m.rotation.z = f.spin * 0.4 * e;
+      if (f.fade) f.m.scale.setScalar(k < 0.6 ? 1 : Math.max(0.01, 1 - (k - 0.6) / 0.4));
+      if (k >= 1) {
+        root.remove(f.m);
+        flights.splice(i, 1);
+        f.resolve();
+      }
+    }
+    // rack: lift the chip you're betting with, wobble the one you aim at
+    for (const v of DENOMS) {
+      const r = rack[v];
+      const want = (v === selected ? 0.18 : 0) + (aim?.chip === v ? 0.08 : 0);
+      r.lift += (want - r.lift) * Math.min(1, dt * 12);
+      if (r.mesh) {
+        r.mesh.position.set(r.x, TABLE_Y + 0.12 + (CHIP_H * r.n) / 2 + r.lift, RACK_Z);
+        r.mesh.material[0].color.setScalar(r.empty ? 0.45 : 1);
+      }
+      if (r.label) r.label.position.set(r.x, TABLE_Y + 0.5 + CHIP_H * Math.max(r.n, 1) + r.lift, RACK_Z + 0.05);
+    }
+    const sr = rack[selected];
+    selRing.visible = !!sr;
+    if (sr) selRing.position.set(sr.x, TABLE_Y + 0.14, RACK_Z);
+    selRing.scale.setScalar(1 + Math.sin(t * 5) * 0.06);
+    // buttons: aimed ones glow, pressed ones sink, armed ones pulse
+    for (const b of Object.values(btns)) {
+      b.press = Math.max(0, b.press - dt * 5);
+      const hover = aim?.button === b.id && !b.state.disabled;
+      const glow = (hover ? 0.22 : 0) + (b.state.pressed ? 0.25 + 0.25 * Math.sin(t * 9) : 0);
+      b.topMat.emissiveIntensity += (glow - b.topMat.emissiveIntensity) * Math.min(1, dt * 14);
+      b.mesh.position.y = TABLE_Y + 0.15 - b.press * 0.12 + (hover ? 0.03 : 0);
+    }
+    ring.material.opacity = 0.65 + 0.3 * Math.sin(t * 6);
+    ring.material.color.set(marks.armed ? 0xff4040 : 0xfff4d6);
+  });
+
+  return {
+    pick,
+    setAim,
+    setMarks,
+    setSpot,
+    spotPos,
+    setRack,
+    rackTop,
+    setButton,
+    pressButton,
+    fly,
+    /** where the dealer pays from and sweeps to: the near rim of the wheel */
+    dealer: () => new THREE.Vector3(0, 0.75, 4.9),
+    cellOf,
+  };
+}

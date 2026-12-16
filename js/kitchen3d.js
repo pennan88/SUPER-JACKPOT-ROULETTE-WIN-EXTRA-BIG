@@ -49,6 +49,8 @@ export class Stage3D {
         else a.done?.();
       }
       this.update(dt, t);
+      // room3d.js: your head turns on top of wherever the room put the camera
+      for (const f of this.afterUpdate || []) f(dt, t);
       if (this.shake > 0) {
         this.shake = Math.max(0, this.shake - dt);
         const s = this.shake * 0.35;
@@ -56,6 +58,8 @@ export class Stage3D {
         this.camera.position.y += rand(-s, s);
       }
       r.render(this.scene, this.camera);
+      // room3d.js: the room's panels, pinned into the 3D room with this frame's camera
+      for (const f of this.afterRender || []) f();
     });
   }
 

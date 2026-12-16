@@ -1725,7 +1725,8 @@ export class DragonRush3D {
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     this.dist = Math.max((FIT.h * h) / (2 * tan * rh), (FIT.w * h) / (2 * tan * rw));
     this.camera.aspect = w / h;
-    this.camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
+    if (this.free) this.camera.clearViewOffset(); // room3d.js: you walk about, the view isn't framed round a layout
+    else this.camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
     this.camera.updateProjectionMatrix();
   }
   // watch the frame rate in half-second windows: slow → render fewer pixels, calm for a while → back up
@@ -1834,6 +1835,8 @@ export class DragonRush3D {
     this.updateLever(dt, t);
     this.pulseSpots(t);
 
+    for (const f of this.afterUpdate || []) f(dt, t); // room3d.js: your head
     this.renderer.render(this.scene, this.camera);
+    for (const f of this.afterRender || []) f(); // room3d.js: the panels, pinned into the hall
   }
 }

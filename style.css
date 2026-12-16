@@ -4181,3 +4181,76 @@ html:has(> body.in-show) { overflow: hidden; }
 }
 body.reduce-motion .gs-bubble.on { animation: none; }
 body.reduce-motion :is(.gs-onair, .gs-banner) { transition: none; }
+
+/* ---------- 🚶 first person: the room is the whole screen, the table is in it ---------- */
+/* (the board, rack and buttons below the wheel are still in the page, hidden: js/table3d.js
+   draws them on the felt instead) */
+body { height: 100dvh; min-height: 0; }
+main { min-height: 0; }
+.stage { flex: 1; height: auto !important; min-height: 0 !important; }
+.table-area { display: none !important; }
+#wheel canvas, #wheel canvas:active { cursor: crosshair; }
+body.fp-locked #wheel canvas { cursor: none; }
+
+.fp-cross {
+  position: absolute; left: 50%; top: 50%; z-index: 2; display: none;
+  width: 18px; height: 18px; translate: -50% -50%; pointer-events: none;
+  border-radius: 50%; border: 2px solid rgba(255, 244, 214, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+.fp-cross::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; translate: -50% -50%;
+  border-radius: 50%; background: #ffd23f; box-shadow: 0 0 6px #ffd23f;
+}
+body.fp-locked .fp-cross { display: block; }
+body.fp-blocked .fp-cross { display: none; }
+
+.fp-aim {
+  position: absolute; left: 50%; top: calc(50% + 26px); z-index: 2; translate: -50% 0;
+  padding: 6px 14px; border-radius: 99px; pointer-events: none; white-space: nowrap;
+  font-size: 13px; color: #fff4d6; background: rgba(8, 4, 10, 0.72);
+  box-shadow: 0 0 0 1px rgba(224, 180, 92, 0.45), 0 6px 18px rgba(0, 0, 0, 0.5);
+  opacity: 0; transition: opacity 0.15s;
+}
+.fp-aim.on { opacity: 1; }
+.fp-aim b { color: #ffd23f; }
+.fp-aim em { font-style: normal; color: #3ef08a; }
+.fp-aim s { opacity: 0.55; }
+body:not(.fp-locked) .fp-aim { left: var(--mx, 50%); top: var(--my, 50%); translate: -50% 22px; }
+body.fp-blocked .fp-aim { opacity: 0; }
+
+.fp-hint {
+  position: absolute; left: 50%; top: 58px; z-index: 2; translate: -50% 0;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: min(760px, 92vw); padding: 10px 18px; border-radius: 16px; pointer-events: none;
+  text-align: center; color: #fff4d6; background: rgba(8, 4, 10, 0.7);
+  box-shadow: 0 0 0 1px rgba(224, 180, 92, 0.5), 0 0 30px rgba(255, 210, 63, 0.18);
+  animation: fpHint 1.8s ease-in-out infinite;
+}
+.fp-hint b { font: 900 16px Cinzel, serif; letter-spacing: 0.06em; color: #ffd23f; }
+.fp-hint span { font-size: 11.5px; line-height: 1.5; color: #d8cfbd; }
+body.fp-locked .fp-hint, body.fp-blocked .fp-hint, .fp-hint.gone { display: none; }
+@keyframes fpHint { 50% { box-shadow: 0 0 0 1px rgba(255, 210, 63, 0.9), 0 0 40px rgba(255, 210, 63, 0.35); } }
+
+.fp-stick {
+  position: absolute; left: 22px; bottom: 22px; z-index: 3; width: 120px; height: 120px;
+  border-radius: 50%; touch-action: none;
+  background: radial-gradient(circle, rgba(255, 244, 214, 0.08), rgba(255, 244, 214, 0.16));
+  box-shadow: inset 0 0 0 2px rgba(224, 180, 92, 0.55);
+}
+.fp-stick i {
+  position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px 0 0 -25px;
+  border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff3b0, #ffd23f 45%, #b8862f);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+body.fp-blocked .fp-stick { display: none; }
+body.reduce-motion .fp-hint { animation: none; }
+
+/* 🎥 Dragon Rush in first person: the bar, buy panel and logo hang in the hall (room3d.js), so the
+   grid keeps their room empty and the cabinet stays framed where it was */
+.slots-view.fp3d .dr-layout { grid-template-rows: 1fr 118px; }
+.in-3d { box-shadow: none !important; }
+/* 🚶 how to get about in a room (room3d.js), shown for a while when you come in */
+.r3-hint { position: absolute; top: 14px; left: 50%; translate: -50% 0; z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 16px; border-radius: 14px; background: rgba(12, 6, 12, 0.8); border: 1px solid rgba(255, 211, 107, 0.45); color: #fff1c2; font-size: 13px; text-align: center; pointer-events: none; transition: opacity 0.8s; }
+.r3-hint span { font-size: 11.5px; color: rgba(255, 241, 194, 0.75); }
+.r3-hint.gone { opacity: 0; }

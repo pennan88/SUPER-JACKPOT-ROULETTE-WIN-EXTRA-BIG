@@ -374,11 +374,18 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 
 | Do this | To do that |
 |---|---|
-| **Click / tap** a spot or line | Place the selected chip |
+| **Click** the table | Grab the mouse: you're in first person now |
+| `W` `A` `S` `D` (`Shift` to run) | Walk round the casino floor |
+| **Mouse**, or **drag**, or `←` `→` / `Q` `E` | Look around |
+| **Click** a spot or line on the felt | Place the selected chip (the crosshair shows what it is and what it pays) |
 | **Right-click** a spot | Take those chips back |
-| **Click a chip stack** in the rack | Choose your chip value |
-| **Undo / Clear / Rebet / ×2** | Exactly what they say |
-| **☢️ ALL IN**, then tap a spot | Bet everything. EVERYTHING. |
+| **Click a chip stack** in your rack, `1`–`6` or **scroll** | Choose your chip value |
+| The buttons on the table, or `Z` `C` `R` `X` | Undo / Clear / Rebet / ×2 |
+| **☢️ ALL IN** (or `G`), then a spot | Bet everything. EVERYTHING. |
+| Walk through a **neon doorway**, or click a slot machine | Blackjack, Ol' Payout, Beer Pong, Dragon Rush |
+| In a room: `W` `A` `S` `D` (`Shift` to run), **drag** or `Q` `E` to look | Walk round it. Every room is 3D, its controls are consoles in the room |
+| Start a game in a room (DEAL, CLIMB ON, RACK EM UP) | You glide into the game's view, and back onto your feet when it's done |
+| Walk out through the **🎰 CASINO FLOOR** door behind you | Back on the floor, outside the door you came in by |
 | `Space` | SPIN (or skip a win/death screen) |
 | `Esc` | Disarm ALL IN / skip a screen |
 | **Click the waiter** | Snatch a free drink 🍸 |
@@ -389,7 +396,8 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 | **📱 Phone** | Map, bank, your style, the store, goals, settings |
 | **👛 Wallet** / **level ring** | Open the bank / your goals |
 | **💧 Water $5** | Sober up a little (overpriced, as is tradition) |
-| **Drag / scroll** on the wheel | Orbit / zoom the camera |
+| `Esc` | Let go of the mouse |
+| **Touch** | Drag to look, the stick bottom-left to walk, tap to bet |
 
 ---
 
@@ -399,7 +407,12 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 index.html            the page
 style.css             the drip
 js/main.js            the game: bets, chips, rack, ALL IN, sounds; wires up the phone apps
-js/wheel.js           the 3D wheel and camera, and plays the ball back
+js/wheel.js           the 3D wheel and the room's camera, and plays the ball back
+js/fpcontrols.js      first person: grabbing the mouse, walking, looking, what the crosshair is on
+js/layout.js          the betting layout on the felt: where every bet is, and which one you're aiming at
+js/table3d.js         the table up close: chips on the felt, your rack, the table's buttons, flying chips
+js/doors3d.js         the neon doorways to the other rooms
+js/room3d.js          every room in first person: walking about, the way out, the room's panels pinned into it in 3D
 js/ballphysics.js     the ball: simulated up front with real collisions, then played back
 js/scenery.js         the casino: table, carpet, slot machines, lights, haze
 js/fx.js              WIN / MEGA WIN / JACKPOT! celebrations and YOU DIED

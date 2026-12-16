@@ -9,6 +9,7 @@
 import { PongRoom } from './pong3d.js';
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
+import { immerse } from './room3d.js';
 import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel } from './pong-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -44,6 +45,7 @@ const SAY = {
 export function createPong({ sound, toast, store, getBalance, adjust, onOpen, onClose, onGame, booze }) {
   let el = null;
   let room = null;
+  let view3d = null; // 🎥 first person, with the controls on a console at your end of the table (room3d.js)
   let phase = 'bet'; // bet | you | flying | dave | offer | done
   let bet = 0;
   let lastBet = 25;
@@ -414,6 +416,17 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     onOpen?.();
     room = new PongRoom($('.pg-stage'));
     room.onTick = tick;
+    view3d = immerse(room, el, {
+      // 🚶 walk round the back room between games (say hi to Dave); a game puts you at your end of the table
+      walk: { floor: 0, eye: 1.6, speed: 1.5, run: 3.2, back: 1.3, bounds: { rect: [-1.7, -2.4, 1.7, 5] }, colliders: [{ rect: [-0.36, -1.27, 0.36, 1.27] }, { circle: [0, -1.64, 0.3] }] },
+      canWalk: () => phase === 'bet',
+      onExit: () => close(),
+      panels: [
+        { sel: '.pg-bottom', at: [-0.66, -0.36, 1.1], width: 0.62, px: 640, tilt: 0.5, turn: 0.55, glow: 0x3fe0ff },
+        { sel: '.pg-title', at: [0.95, 0.42, 2.4], width: 0.75, px: 320, tilt: -0.05, turn: -0.3, stand: false, glow: 0xff3fa8 },
+        { sel: '.pg-score', at: [-0.95, 0.42, 2.4], width: 0.5, px: 200, tilt: -0.05, turn: 0.3, stand: false, glow: 0x3fe0ff },
+      ],
+    });
     const st = $('.pg-stage');
     st.addEventListener('pointerdown', onDown);
     st.addEventListener('pointermove', onMove);
@@ -441,6 +454,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     const r = room;
     el = null;
     room = null;
+    view3d?.dispose();
+    view3d = null;
     phase = 'bet';
     drag = kb = null;
     timers.forEach(clearTimeout);

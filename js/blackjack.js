@@ -8,6 +8,7 @@ import { BlackjackTable, SPOTS, SEAT_ANGLES, MAX_HANDS } from './blackjack3d.js'
 import { DEFAULT_LOOK, BASE } from './avatar.js';
 import { celebrate, winLevel } from './fx.js';
 import { emit } from './events.js';
+import { immerse } from './room3d.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -161,6 +162,7 @@ const PIT_BOSS_LOOK = { top: 'leather', neck: 'necktie', hair: 'bald', facial: '
 export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onClose, onRound, booze, highLimit }) {
   let el = null;
   let table = null;
+  let view3d = null; // 🎥 first person, and the controls as a console on the table (room3d.js)
   let T = TABLES.classic;
   let shoe = newShoe();
   let count = 0; // the running Hi-Lo count
@@ -1151,6 +1153,16 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     onOpen?.();
     table = new BlackjackTable($('.bj-stage'), { highLimit: T === TABLES.highlimit });
     table.onFrame = () => placeLabels();
+    view3d = immerse(table, el, {
+      // 🚶 walk round the pit between hands; DEAL sits you down at your seat till the hand's done
+      walk: { floor: -1.34, eye: 4.3, speed: 5, run: 10.5, back: 3, bounds: { circle: [0, 0, 10.8] }, colliders: [{ circle: [0, -0.4, 4.3] }] },
+      canWalk: () => phase === 'bet',
+      onExit: () => close(),
+      panels: [
+        { sel: '.bj-bar', at: [0, -0.62, 2.55], width: 2.15, px: 860, tilt: 0.55, glow: 0xe8c35a },
+        { sel: '.bj-title', at: [1.75, 1.3, 4.4], width: 1.5, px: 300, tilt: -0.05, turn: -0.25, stand: false, glow: 0xe8c35a },
+      ],
+    });
     el.addEventListener('click', onClick);
     requestAnimationFrame(() => el?.classList.add('on'));
     phase = 'bet';
@@ -1180,6 +1192,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     const t = table;
     el = null;
     table = null;
+    view3d?.dispose();
+    view3d = null;
     phase = 'bet';
     clearInterval(churnTimer);
     clearTimeout(waiterTimer);

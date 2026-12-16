@@ -9,6 +9,7 @@
 import { RodeoRing } from './rodeo3d.js';
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
+import { immerse } from './room3d.js';
 import { newRide, step, warning, multiplier, stageAt, bucking, inputLag, flipped, STAGES, CAP, EIGHT, WARMUP } from './rodeo-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -37,6 +38,7 @@ const SAY = {
 export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose, onRide, booze, look }) {
   let el = null;
   let ring = null;
+  let view3d = null; // 🎥 first person, with the controls on a rail-side console (room3d.js)
   let phase = 'bet'; // bet | ride | done
   let bet = 0;
   let lastBet = 25;
@@ -276,6 +278,21 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     onOpen?.();
     ring = new RodeoRing($('.rd-stage'), look());
     ring.onTick = tick;
+    // the hay wall round the back of the ring, the bull, and the soft piles you land in
+    const hay = Array.from({ length: 13 }, (_, i) => {
+      const a = ((i / 12) * 2 - 1) * 1.95;
+      return { circle: [Math.sin(a) * 4.6, -Math.cos(a) * 4.6, 0.7] };
+    });
+    view3d = immerse(ring, el, {
+      // 🚶 walk round the ring between rides; climbing on puts you on the bull's camera
+      walk: { floor: 0, eye: 2.4, speed: 3, run: 6.5, back: 1.8, bounds: { circle: [0, 0, 10.5] }, colliders: [{ circle: [0, 0, 1.3] }, { circle: [-3.3, 0.6, 1] }, { circle: [3.3, 0.6, 1] }, ...hay] },
+      canWalk: () => phase === 'bet',
+      onExit: () => close(),
+      panels: [
+        { sel: '.rd-bottom', at: [0, -0.72, 2.7], width: 1.75, px: 640, tilt: 0.5, glow: 0xffa040 },
+        { sel: '.rd-title', at: [2.1, 1.25, 4.6], width: 1.6, px: 330, tilt: -0.05, turn: -0.3, stand: false, glow: 0xffa040 },
+      ],
+    });
     const st = $('.rd-stage');
     st.addEventListener('pointerdown', onDown);
     st.addEventListener('pointermove', onMove);
@@ -298,6 +315,8 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     const r = ring;
     el = null;
     ring = null;
+    view3d?.dispose();
+    view3d = null;
     phase = 'bet';
     ride = null;
     clearTimeout(doneTimer);
