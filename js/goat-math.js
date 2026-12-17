@@ -138,7 +138,7 @@ export const goatLevel = (xp) => 1 + Math.floor(Math.sqrt(Math.max(0, xp) / 40))
 // ---------- 🏁 THE GOAT DERBY ----------
 export const TRACK = 100; // metres
 export const DT = 0.1; // the race always ticks at this, so the odds and the race agree
-export const EDGE = 0.15;
+export const EDGE = 0.08; // racing should feel bettable; still worse than roulette
 export const ENTRY = 50;
 export const PURSE = [200, 60]; // 1st, 2nd, for your own goat
 export const MAX_ODDS = 50;
