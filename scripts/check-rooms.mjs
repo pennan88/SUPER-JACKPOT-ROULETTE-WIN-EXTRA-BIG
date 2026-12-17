@@ -1,11 +1,11 @@
 // 👯 Self-check for the room server, over real http: node scripts/check-rooms.mjs
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createRooms } from '../server/rooms.mjs';
+import { createRooms, REGULARS, returns } from '../server/rooms.mjs';
 
 const server = http.createServer(createRooms({ betMs: 400, spinMs: 300, graceMs: 100, derbyMs: 400, raceMs: 300 }));
 await new Promise((ok) => server.listen(0, ok));
-const base = `http://localhost:${server.address().port}/rooms/`;
+let base = `http://localhost:${server.address().port}/rooms/`;
 
 async function join(code, t) {
   const ctl = new AbortController();
@@ -185,4 +185,34 @@ locked.close();
 a.leave();
 server.closeAllConnections();
 server.close();
+
+// 🤖 the regulars: every bet they make is a fair one minus the zero, and they play on with nobody watching
+for (const [code, people] of Object.entries(REGULARS))
+  for (const [name, , likes = []] of people)
+    for (const key of likes) assert.equal([...Array(37).keys()].reduce((sum, n) => sum + returns(key, n), 0), 36, `${code}: ${name} bets on ${key}`);
+assert.deepEqual([returns('n0', 0), returns('even', 0), returns('low', 0), returns('col3', 0)], [36, 0, 0, 0]);
+assert.deepEqual([returns('black', 17), returns('col2', 17), returns('dozen2', 17), returns('high', 17)], [2, 3, 3, 0]);
+
+const casino = http.createServer(createRooms({ betMs: 800, spinMs: 250, graceMs: 100, regulars: REGULARS, botMs: 40 }));
+await new Promise((ok) => casino.listen(0, ok));
+base = `http://localhost:${casino.address().port}/rooms/`;
+const { rooms: open } = await (await fetch(`${base}list`, { method: 'POST', body: JSON.stringify({ t: A }) })).json();
+assert.deepEqual(open.map((r) => r.code).sort(), Object.keys(REGULARS).sort());
+const c = await join('VEGAS', A);
+const bot = (r, name) => r.players.find((p) => p.name === name);
+for (const [name, , likes] of REGULARS.VEGAS) {
+  await until(`${name} to win or lose something`, () => c.seen.some((r) => bot(r, name)?.won), 15000);
+  if (likes) await until(`${name} to bet`, () => c.seen.some((r) => bot(r, name)?.bets.length), 15000);
+  // nobody's money comes out of nowhere: chips + what's on the table - what they won only moves by a trip to the ATM
+  const worth = (r) => { const p = bot(r, name); return p.chips + p.bets.reduce((s, [, x]) => s + x, 0) - p.won; };
+  for (const r of c.seen) assert.equal((worth(r) - worth(c.seen[0])) % 1000, 0, name);
+}
+// somebody real at the table, still thinking: the regulars wait for the whole countdown
+assert.equal(await c.post('state', { name: 'Al', ...seat }), 204);
+await until('a fresh round', () => c.room.phase === 'idle' && bot(c.room, 'Al'), 5000);
+await until('a countdown', () => c.room.phase === 'bets');
+const started = Date.now();
+await until('the spin', () => c.room.phase === 'spin');
+assert.ok(Date.now() - started > 600, "didn't wait for the person at the table");
 console.log('rooms ok');
+process.exit(); // the regulars would go on forever

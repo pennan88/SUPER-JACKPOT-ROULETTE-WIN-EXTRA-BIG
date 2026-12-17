@@ -38,6 +38,7 @@ const UPDATES = [
     ['🏁', 'Goat Derby: 📱 → 🐐 Goat → Goat Derby. Bet on six goats, or enter yours and scream at it.'],
     ['🏁', "Race your friends: in a 👯 room the derby is the room's. Queue your goat, your friends' goats line up beside it, and everyone watches the same race."],
     ['👋', 'See who is who: name tags over every friend\'s goat, and a heads-up when someone walks into your room.'],
+    ['🤖', 'The regulars: Grandma, Dave and friends gamble around the clock in two open rooms. Nobody has to lose money alone.'],
     ['🏆', 'Two new trophies: Goat Parent and G.O.A.T.'],
   ] },
   { v: '2.2', name: 'Losing Together', date: 'Dec 17, 2026', items: [
