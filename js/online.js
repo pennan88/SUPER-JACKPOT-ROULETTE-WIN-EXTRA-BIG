@@ -1,0 +1,336 @@
+// 👯 FRIENDS, an app on your phone: play in a room with other people. See how everyone's doing and how
+// much money they have, live, and (if you want) share one roulette wheel: same countdown, same number.
+// The other half is server/rooms.mjs. Nothing is sent anywhere until you join a room.
+
+import { on } from './events.js';
+
+// Where the room server lives. Your own machine: the dev server runs one. Otherwise: index.html says.
+const BASE = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? '' : document.querySelector('meta[name="sjr-rooms"]')?.content.replace(/\/$/, '') || '';
+const TICK = 500; // ms between looks at what changed (and so, at most, between updates sent)
+const LANDS = 12500; // ms: by now the ball has stopped in everybody's browser
+const COLORS = ['#ff5a8c', '#4cc9f0', '#ffd23f', '#9b5de5', '#5ee08f', '#ff924c', '#c0f36b', '#f4a3ff'];
+const PLACES = { roulette: '🎡 Roulette', slots: '🐉 Dragon Rush', blackjack: '🃏 Blackjack', rodeo: "🐂 Ol' Payout", pong: '🍺 Beer pong', heist: '🦹 "Out"', show: '📺 On live TV' };
+const GAMES = { roulette: 'the wheel', slots: 'Dragon Rush', blackjack: 'blackjack', rodeo: "Ol' Payout", pong: 'beer pong', arcade: 'the arcade', show: 'live TV' };
+
+const money = (n) => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US');
+const signed = (n) => (n > 0 ? '+' : '') + money(n);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); // other people's names
+const color = (id) => COLORS[id % COLORS.length];
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), (b) => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[b % 31]).join('');
+const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * @param bar      the strip over the betting table (hidden until you're in a room)
+ * @param phone    () => the phone
+ * @param state    () => { chips, wallet, place, here (at the roulette table, looking at it), bets: [[key, amount]] }
+ * @param onRound  (n) => the shared wheel is spinning, and it lands on n
+ * @param onTick   () => repaint the SPIN button
+ * @param cellOf   (key) => the betting spot's element, if there is one
+ */
+export function createOnline({ bar, store, sound, toast, phone, state, onRound, onTick, cellOf }) {
+  const me = { name: '', secret: '', token: newToken(), room: null, won: 0, shared: true, ...store.get('fr.online', {}) };
+  const save = () => store.set('fr.online', me);
+  const invited = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  let view = null;
+  let es = null; // the open connection
+  let retry = null;
+  let attempt = 0; // the latest try at connecting
+  let id = 0; // which player in the room is you
+  let room = null; // the latest snapshot
+  let endsAt = 0; // when this phase ends, on our own clock
+  let seen = 0; // the last round we spun (or knew about)
+  let sent = ''; // what the server last heard from us
+  let posting = false;
+  let news = []; // results to tell the room about
+  let holdUntil = 0; // keep a shared result to ourselves until everybody's ball has landed
+  let error = '';
+
+  const inRoom = () => !!(me.room && room);
+  const shared = () => inRoom() && me.shared;
+  const mine = () => room?.players.find((p) => p.id === id);
+  const left = () => Math.max(0, Math.ceil((endsAt - performance.now()) / 1000));
+
+  // ---------- the connection ----------
+  function giveUp(why) {
+    leave();
+    error = why;
+    phone()?.refresh('online');
+  }
+
+  async function connect(first = false) {
+    clearTimeout(retry);
+    es?.close();
+    es = null;
+    const my = ++attempt;
+    // the secret code gets us a pass; the pass opens the door
+    let pass;
+    try {
+      const r = await fetch(`${BASE}/rooms/${me.room}/enter`, { method: 'POST', body: JSON.stringify({ t: me.token, secret: me.secret }) });
+      if (my !== attempt) return; // left, or tried again, in the meantime
+      if (r.status === 401) return giveUp(me.secret ? "That's not the secret code." : 'You need the secret code to play online.');
+      if (!r.ok) throw Error(r.status);
+      ({ pass } = await r.json());
+    } catch {
+      if (my !== attempt) return;
+      if (first) return giveUp("The casino's online desk isn't answering. Try again in a bit.");
+      retry = setTimeout(connect, 5000);
+      return;
+    }
+    if (my !== attempt) return;
+    const s = (es = new EventSource(`${BASE}/rooms/${me.room}/events?t=${me.token}&pass=${pass}`));
+    s.addEventListener('hello', (e) => {
+      first = false;
+      id = JSON.parse(e.data).id;
+      sent = ''; // a new connection (or a restarted server) knows nothing about us
+      setTimeout(tick);
+    });
+    s.addEventListener('room', (e) => got(JSON.parse(e.data)));
+    s.onerror = () => {
+      if (s !== es) return;
+      if (first) return giveUp("Can't get into that room right now. It may be full.");
+      room = null;
+      paint();
+      // the browser retries by itself, unless it was turned away
+      if (s.readyState === EventSource.CLOSED) retry = setTimeout(connect, 5000);
+    };
+  }
+
+  function join(code) {
+    if (me.room !== code) me.won = 0; // a new room, a clean slate
+    me.room = code;
+    error = '';
+    save();
+    connect(true);
+  }
+
+  function leave() {
+    attempt++;
+    clearTimeout(retry);
+    es?.close();
+    es = room = me.room = null;
+    news = [];
+    save();
+    paint();
+  }
+
+  async function post(what, body) {
+    try {
+      // a plain string body: no CORS preflight
+      const r = await fetch(`${BASE}/rooms/${me.room}/${what}`, { method: 'POST', body: JSON.stringify({ t: me.token, ...body }) });
+      return r.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  // tell the room what changed, if anything did
+  async function tick() {
+    if (!inRoom()) return;
+    onTick();
+    paintBar();
+    if (posting || performance.now() < holdUntil) return;
+    const s = state();
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets };
+    const now = JSON.stringify(body);
+    if (now === sent && !news.length) return;
+    const telling = news.splice(0, 5);
+    posting = true;
+    if (await post('state', { ...body, news: telling })) sent = now;
+    else news.unshift(...telling);
+    posting = false;
+  }
+  setInterval(tick, TICK);
+  document.addEventListener('visibilitychange', tick); // don't let the table wait for a hidden tab
+
+  function got(r) {
+    room = r;
+    endsAt = performance.now() + r.left;
+    // a round we haven't seen, that only just started (not one we walked in on)
+    if (r.phase === 'spin' && r.round !== seen) {
+      seen = r.round;
+      if (me.shared && r.left > 11000) {
+        holdUntil = performance.now() + LANDS;
+        onRound(r.n);
+      }
+    }
+    paint();
+  }
+
+  // every result, from any game, counts; only the ones worth gossiping about are news
+  on('spin', ({ game, net, n }) => {
+    if (!me.room || !net) return;
+    me.won += net;
+    save();
+    if (game === 'roulette' || Math.abs(net) >= 100) news = [...news, { game, net, n }].slice(-5);
+  });
+
+  // ---------- what it looks like ----------
+  const ranked = () => [...room.players].sort((a, b) => b.won - a.won || a.id - b.id);
+  const dot = (p) => `<i class="on-dot" style="--c:${color(p.id)}">${esc([...p.name][0])}</i>`;
+
+  function listHtml() {
+    if (!room) return '<p class="st-note">📡 Connecting… If nobody has played for a while, the casino needs about 15 seconds to wake up.</p>';
+    return `<ol class="on-list">${ranked()
+      .map(
+        (p, i) => `<li class="${p.id === id ? 'me' : ''}"><b class="on-rank">${['🥇', '🥈', '🥉'][i] || i + 1}</b>${dot(p)}
+          <div class="on-who"><b>${esc(p.name)}${p.id === id ? ' (you)' : ''}</b><small>${PLACES[p.place] || ''}${p.ready ? ' · ✓ ready' : ''}</small></div>
+          <div class="on-cash"><b>${money(p.chips)}</b><small>👛 ${money(p.wallet)}</small></div>
+          <b class="on-won ${p.won > 0 ? 'pos' : p.won < 0 ? 'neg' : ''}">${signed(p.won)}</b></li>`
+      )
+      .join('')}</ol>`;
+  }
+  const newsText = (f) =>
+    f.type === 'joined' ? `${esc(f.name)} walked in` :
+    f.type === 'left' ? `${esc(f.name)} went home` :
+    `${esc(f.name)} ${f.net > 0 ? 'won' : 'lost'} <b class="${f.net > 0 ? 'pos' : 'neg'}">${money(Math.abs(f.net))}</b> ${f.n != null ? `on ${f.n}` : `at ${GAMES[f.game]}`}`;
+
+  const html = (header) =>
+    me.room
+      ? `${header('Friends', `room ${me.room}`)}
+        <div class="ph-scroll bk">
+          <div class="on-code"><div><small>Room code</small><b>${me.room}</b></div><button type="button" class="btn gold" data-on="copy">🔗 Copy invite</button></div>
+          <h4>🏆 Who's winning <span>since they walked in</span></h4>
+          <div class="on-players">${listHtml()}</div>
+          <button type="button" class="on-toggle" data-on="shared" role="switch" aria-checked="${me.shared}"><span><b>🎡 Shared wheel</b><small>Everyone bets together and gets the same number</small></span><i></i></button>
+          <h4>📣 What's going on</h4>
+          <ul class="on-feed"></ul>
+          <button type="button" class="linkbtn bk-reset" data-on="leave">Leave the room</button>
+        </div>`
+      : `${header('Friends', 'lose fake money together')}
+        <div class="ph-scroll bk on-join">
+          <label class="field">Your name<input name="who" maxlength="16" placeholder="Lucky Player" autocomplete="off" spellcheck="false" value="${esc(me.name)}"></label>
+          <label class="field">Secret code<input name="secret" maxlength="64" placeholder="Ask whoever invited you" autocomplete="off" spellcheck="false" value="${esc(me.secret)}"></label>
+          <label class="field">Room code<input name="code" maxlength="8" placeholder="e.g. 7KPLM" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(invited)}"></label>
+          <button type="button" class="btn gold wide" data-on="join">Join room</button>
+          <p class="form-error" role="alert">${error}</p>
+          <p class="on-or">or</p>
+          <button type="button" class="btn wide" data-on="create">✨ Open a new room</button>
+          <p class="st-note">People in your room see your name, chips, wallet, bets and results. The invite link has the room in it, never the secret code: tell people that yourself.</p>
+        </div>`;
+
+  // in place, so the buttons stay put under your thumb
+  function paintApp() {
+    if (!view || !me.room) return;
+    view.querySelector('.on-players').innerHTML = listHtml();
+    view.querySelector('.on-feed').innerHTML = (room?.feed || []).map((f) => `<li>${newsText(f)}</li>`).join('');
+    view.querySelector('[data-on=shared]').setAttribute('aria-checked', me.shared);
+  }
+
+  let barDrawn = '';
+  function paintBar() {
+    bar.hidden = !me.room;
+    if (!me.room) return;
+    const waiting = room?.phase === 'bets' && me.shared ? `<b class="on-clock">🎡 ${left()}s</b>` : '';
+    const last = room?.feed[0];
+    const out = room
+      ? `${waiting}<span class="on-top">${ranked().map((p, i) => `<span class="${p.id === id ? 'me' : ''}">${['🥇', '🥈', '🥉'][i] || ''}${dot(p)}${esc(p.name)} <b>${money(p.chips)}</b>${p.ready ? ' ✓' : ''}</span>`).join('')}</span>${last ? `<small>${newsText(last)}</small>` : ''}`
+      : '📡 Connecting…';
+    if (out !== barDrawn) bar.innerHTML = barDrawn = out;
+  }
+
+  // everybody else's chips on the felt, as little coloured markers
+  let ghostsDrawn = '';
+  function paintGhosts() {
+    const spots = new Map();
+    for (const p of shared() ? room.players : []) {
+      if (p.id !== id && p.seat) for (const [key, amount] of p.bets) spots.set(key, [...(spots.get(key) || []), { p, amount }]);
+    }
+    const now = JSON.stringify([...spots]);
+    if (now === ghostsDrawn) return;
+    ghostsDrawn = now;
+    document.querySelectorAll('.on-ghosts').forEach((el) => el.remove());
+    for (const [key, list] of spots) {
+      const el = document.createElement('span');
+      el.className = 'on-ghosts';
+      el.innerHTML = list.slice(0, 4).map(({ p, amount }) => `<i class="on-dot" style="--c:${color(p.id)}" title="${esc(p.name)}: ${money(amount)}">${esc([...p.name][0])}</i>`).join('');
+      cellOf(key)?.appendChild(el);
+    }
+  }
+
+  function paint() {
+    paintApp();
+    paintBar();
+    paintGhosts();
+    onTick();
+  }
+
+  bar.addEventListener('click', () => phone().open('online'));
+
+  function submit(code) {
+    const name = view.querySelector('[name=who]').value.trim();
+    error = !name ? 'Enter a name first' : !/^[A-Z0-9]{4,8}$/.test(code) ? 'A room code is 4 to 8 letters and numbers' : '';
+    if (error) return (view.querySelector('.form-error').textContent = error);
+    me.name = name;
+    me.secret = view.querySelector('[name=secret]').value.trim();
+    join(code);
+    sound.cash();
+    phone().refresh('online');
+  }
+
+  async function copy() {
+    const link = `${location.origin}${location.pathname}?room=${me.room}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      toast('🔗 Invite copied. They need the secret code too, so tell them that yourself.');
+    } catch {
+      toast(`Your invite: ${link}`);
+    }
+  }
+
+  // back in the room you were in, or (from an invite) straight to the door
+  if (me.room && (!invited || invited === me.room)) connect();
+  else if (invited) {
+    me.room = null;
+    addEventListener('sjr:enter', () => setTimeout(() => phone().open('online'), 600), { once: true });
+  }
+
+  return {
+    /** SPIN means "I'm ready": the shared wheel is on */
+    shared,
+    ready() {
+      if (room.phase === 'spin' || mine()?.ready) return;
+      post('spin');
+      sound.blip(880, 0.08, 'triangle', 0.1);
+    },
+    /** what the SPIN button says at the shared table: { text, off } */
+    button() {
+      if (room.phase === 'spin') return { text: 'Next round soon…', off: true };
+      if (mine()?.ready) return { text: room.phase === 'bets' ? `✓ Spins in ${left()}s` : '✓ Ready', off: true };
+      return { text: room.phase === 'bets' ? `SPIN · ${left()}s` : 'SPIN', off: false };
+    },
+    app: {
+      id: 'online',
+      label: 'Friends',
+      emoji: '👯',
+      html,
+      mount(v) {
+        view = v;
+        paintApp();
+        v.querySelector('.on-join')?.addEventListener('keydown', (e) => e.key === 'Enter' && e.target.tagName === 'INPUT' && submit(v.querySelector('[name=code]').value));
+      },
+      unmount() {
+        view = null;
+      },
+      input(el) {
+        if (el.name === 'code') el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      },
+      click(t) {
+        const what = t.dataset.on;
+        if (!what) return false;
+        if (what === 'join') submit(view.querySelector('[name=code]').value);
+        else if (what === 'create') submit(newCode());
+        else if (what === 'copy') copy();
+        else if (what === 'shared') {
+          me.shared = !me.shared;
+          save();
+          paint();
+          tick();
+        } else if (what === 'leave') {
+          leave();
+          phone().refresh('online');
+        }
+        return true;
+      },
+    },
+  };
+}

@@ -237,6 +237,14 @@ Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into y
 - **🛵 GrubGrab**: order a kebab, pizza or a Mystery Wrap to sober up. Marco the courier walks it across your roulette table in 3D. If Dave's on the table, there's a good chance he eats it.
 - **📸 Camera**: selfies of **your character**, in the casino, with Dave photobombing if he's around, and a wobbly double-vision filter when you're drunk.
 
+### 👯 PLAY WITH FRIENDS
+Open **👯 Friends** on your phone, pick a name, open a room and send the invite link, plus the **secret code** you need to play online (the link doesn't contain it). Then everyone sees:
+- **🏆 Who's winning**: ranked by what they've won or lost since they walked in (not by balance, because the fake card exists), with everyone's chips, wallet and where in the casino they are.
+- **📣 What's going on**: who just lost $5,000 on 17.
+- **🎡 The shared wheel**: everyone's chips are on your table as little coloured markers. Press **SPIN** when you're ready: the rest get 15 seconds, or less once everyone's ready, and the same number lands for all of you. Prefer your own wheel? Switch it off and stay on the leaderboard.
+
+Nothing is sent anywhere until you join a room. Everyone's money is still kept in their own browser, so yes, your friends can cheat. They're your friends.
+
 ### 👤 YOUR CHARACTER, THE STORE & SETTINGS
 Your face is the **Style** app on your phone. Style, Store and Goals all open with your 3D character on a spotlit turntable at the top (drag to spin):
 
@@ -317,7 +325,7 @@ On narrow screens the table flips vertical: 0 on top, numbers running down the s
 
 | # | Feature | Likelihood |
 |---|---|---|
-| 1 | 👯 **MULTIPLAYER** — lose fake money *together*, in real time, with your friends | 🎲 *perchance* |
+| 1 | ~~👯 **MULTIPLAYER**~~ — **SHIPPED:** open 👯 Friends on your phone and send the invite. | ✅ *done, together* |
 | 2 | ~~🎰 **SLOTS**~~ — **SHIPPED:** 🐉 DRAGON RUSH WIN BIG is live. Walk there on the 🗺️ Map. | ✅ *done, DING DING* |
 | 3 | 🤡 **OTHER FUNNY STUFF** — you'll know it when you see it | 💯 *guaranteed* |
 
@@ -367,6 +375,12 @@ Then open **http://localhost:5173** and lose responsibly.
 
 ### 🌍 Deploying
 It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder as-is (no framework, no build). Any static host works: Vercel, Netlify, GitHub Pages, a potato with nginx.
+
+**👯 Friends** needs the room server ([server/rooms.mjs](server/rooms.mjs)) running somewhere too. It's one small container, with no database:
+- Build it: `docker build -t sjr-rooms server`
+- Run **exactly one** instance (rooms live in memory), with HTTPS in front and `SECRET_CODE` set: the code people need to play online. It won't start without one. Changing it locks out everyone with the old one.
+- Put its address in the `sjr-rooms` meta tag in [index.html](index.html). On localhost the game uses the dev server's own rooms instead.
+- Ours runs on Azure Container Apps (resource group `sjr-rooms`, at most one replica, scales to zero, so the first visitor waits about 15 seconds).
 
 ---
 
@@ -448,6 +462,8 @@ js/heist.js           DAVE'S BIG SCORE: the group chat, the crew, the three stag
 js/house.js           the 🏛️ The House app: shares, dividends, owner powers, takeovers (+ house-math.js)
 js/dream.js           the blackout dream: you are the ball (+ dream3d.js, dream-math.js)
 js/gameshow.js        WHEEL OF MISFORTUNE and DEAL OR DAVE (+ gameshow3d.js, gameshow-math.js)
+js/online.js          👯 Friends: rooms, the live leaderboard, the shared wheel
+server/rooms.mjs      the room server behind it (zero dependencies, hosted separately: see Deploying)
 js/pong.js            beer pong vs Dave in the back room (+ pong3d.js, pong-math.js)
 js/drunkdial.js       drunk texts and calls, beer goggles, the regrets, tattoos (+ drunkdial-math.js)
 scripts/dev-server.js tiny zero-dependency local server (not deployed)

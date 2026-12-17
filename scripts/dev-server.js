@@ -2,6 +2,9 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+// 👯 the room server too, so playing with friends works locally (two browsers, or a private window).
+// No secret code unless you set one: SECRET_CODE=test node scripts/dev-server.js
+const rooms = import('../server/rooms.mjs').then((m) => m.createRooms({ secret: process.env.SECRET_CODE }));
 
 const root = path.join(__dirname, '..');
 const port = process.env.PORT || 5173;
@@ -18,6 +21,7 @@ const types = {
 
 http
   .createServer((req, res) => {
+    if (req.url.startsWith('/rooms/')) return rooms.then((handle) => handle(req, res));
     let p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
     if (p.endsWith('/')) p += 'index.html';
     const file = path.normalize(path.join(root, p));

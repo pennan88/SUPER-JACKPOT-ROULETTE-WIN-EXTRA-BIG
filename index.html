@@ -170,6 +170,8 @@
       .ld, .ld * { animation: none !important; transition: none !important; }
     }
   </style>
+  <!-- where server/rooms.mjs runs, e.g. https://rooms.example.com (empty: this site itself) -->
+  <meta name="sjr-rooms" content="https://sjr-rooms.graywave-0ef37053.swedencentral.azurecontainerapps.io">
   <script type="importmap">
     {
       "imports": {
@@ -223,6 +225,7 @@
     </section>
 
     <section class="table-area">
+      <button type="button" id="onlineBar" class="on-bar" title="Your room: tap for the leaderboard" hidden></button>
       <div class="table-layout">
         <div class="board-wrap">
           <div class="board" id="board"></div>
