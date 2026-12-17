@@ -64,6 +64,36 @@ const LOOK = ['skin', 'hair', 'hairColor', 'facial', 'face', 'shirt', 'build', '
 const cleanLook = (v) =>
   v && typeof v === 'object' ? Object.fromEntries(LOOK.map((k) => [k, typeof v[k] === 'string' && /^#?[\w-]{1,24}$/.test(v[k]) ? v[k] : null])) : null;
 
+// ---------- 🤖 the regulars: computer gamblers who never go home ----------
+// Room code → who's in it: where they play, what they like to bet on (at the wheel), and their look (js/avatar.js).
+export const REGULARS = {
+  VEGAS: [
+    { name: 'Grandma 🤖', place: 'roulette', likes: ['red', 'n17', 'n7', 'dozen2'], look: { skin: '#ffdbac', hair: 'bun', hairColor: '#d9d9d9', shirt: '#ff9ad0', neck: 'scarf', held: 'martini' } },
+    { name: 'Big Tony 🤖', place: 'roulette', likes: ['black', 'high', 'n22', 'n35'], look: { skin: '#e0ac69', hairColor: '#1c120c', facial: 'stubble', build: 'big', top: 'tracksuit', glasses: 'aviators', neck: 'chain' } },
+    { name: 'Lucky Linda 🤖', place: 'roulette', likes: ['odd', 'col1', 'n13', 'n0'], look: { skin: '#8d5524', hair: 'afro', hairColor: '#1c120c', top: 'sequin', glasses: 'stars', held: 'dice' } },
+    { name: 'Marco 🤖', place: 'blackjack', look: { skin: '#f1c27d', hairColor: '#1c120c', facial: 'goatee', build: 'slim', top: 'tux', neck: 'bowtie' } },
+    { name: 'Slot Susan 🤖', place: 'slots', look: { skin: '#ffdbac', hair: 'long', hairColor: '#c0182a', top: 'bathrobe', glasses: 'hearts' } },
+  ],
+  DAVES: [
+    { name: 'Dave 🤖', place: 'roulette', likes: ['n17', 'n17', 'red', 'col3'], look: { skin: '#ffdbac', hairColor: '#b5651d', facial: 'beard', top: 'hawaiian', hat: 'davetie', held: 'beer' } },
+    { name: 'Cone Guy 🤖', place: 'roulette', likes: ['even', 'low', 'dozen1', 'n8'], look: { skin: '#c68642', top: 'hoodie', hat: 'cone' } },
+    { name: 'Cowboy Carl 🤖', place: 'rodeo', look: { skin: '#e0ac69', facial: 'mustache', top: 'leather', hat: 'cowboy', shoes: '#8a5a2b' } },
+  ],
+};
+const SAYINGS = {
+  won: ['I have a system.', 'DRINKS ARE ON ME (they are free)', 'Nobody tell my accountant.', 'This is basically a job now.', 'I can stop whenever I want. I want to win more first.'],
+  lost: ['The wheel is broken.', 'It is only fake money. It is only fake money.', 'I was due. I AM due.', 'Does anyone have a spare mortgage?', 'That was my lucky number. Was.'],
+  reply: ['Put it all on 17.', "Can't talk, winning it back.", 'Ha! Anyway, red is due.', 'That is what my ex said.', 'Beep boop. I mean: hello, fellow human.', 'Less typing, more betting.', 'Ask Dave. Actually, do not ask Dave.'],
+};
+const RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]); // js/wheel.js
+/** What a chip on `key` comes back as when the ball lands on n (the bets the regulars make; js/main.js has them all). */
+export function returns(key, n) {
+  if (key === `n${n}`) return 36;
+  if (!n) return 0;
+  if (key === `dozen${Math.ceil(n / 12)}` || key === `col${((n - 1) % 3) + 1}`) return 3;
+  return [RED.has(n) ? 'red' : 'black', n % 2 ? 'odd' : 'even', n > 18 ? 'high' : 'low'].includes(key) ? 2 : 0;
+}
+
 const hmac = (key, text) => createHmac('sha256', key).update(text).digest('hex');
 const same = (a, b) => timingSafeEqual(Buffer.from(hmac('same', a)), Buffer.from(hmac('same', b)));
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -76,8 +106,10 @@ const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
  * @param graceMs how long a dropped player keeps their place
  * @param derbyMs how long the derby queue stays open once someone's in it
  * @param raceMs  how long a race is given (most take 15–25s; the browsers finish it either way)
+ * @param regulars rooms with computer gamblers in them, always open (REGULARS)
+ * @param botMs   a second, to the regulars
  */
-export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceMs = 8000, derbyMs = 20000, raceMs = 30000 } = {}) {
+export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceMs = 8000, derbyMs = 20000, raceMs = 30000, regulars = {}, botMs = 1000 } = {}) {
   const rooms = new Map();
   let ids = 0;
   let rounds = Date.now(); // never repeats, even after a restart
@@ -130,8 +162,10 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     r.round = ++rounds;
     for (const p of r.players.values()) p.ready = false;
     phase(r, 'spin', spinMs, () => {
+      const { n } = r;
       r.n = null;
       phase(r, 'idle', 0);
+      for (const p of r.players.values()) if (p.bot?.likes) settle(r, p, n);
     });
   }
   function maybeRoll(r) {
@@ -195,22 +229,87 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       return;
     }
     if (p?.state) news(r, p, { type: 'left' });
+    if ([...r.players.values()].every((q) => q.bot)) r.chat = []; // the regulars never leave, but the chat goes when the people do
     maybeRoll(r);
     maybeRace(r);
     changed(r);
   }
 
+  // ---------- 🤖 the regulars ----------
+  // They go through the same update() and ready() as everybody else, so a round with them in it is a
+  // normal round: they're quick, you get the full countdown. All of it stops when the server sleeps.
+  const soon = (from, to, fn) => setTimeout(fn, randomInt(from * botMs, to * botMs));
+  function stake(b) {
+    if (b.chips < 20) b.chips += 1000; // found the ATM
+    const amount = Math.min(2500, Math.max(5, Math.round((b.chips * randomInt(2, 13)) / 500) * 5));
+    b.chips -= amount;
+    return amount;
+  }
+  function result(r, p, staked, back, n) {
+    const net = back - staked;
+    p.bot.chips += back;
+    p.bot.won += net;
+    update(r, p, { ...p.bot, news: Math.abs(net) >= 100 ? [{ game: p.bot.place, net, n }] : [] }); // small change isn't news
+    if (Math.abs(net) >= 300 && !randomInt(4)) pipeUp(r, p, net > 0 ? SAYINGS.won : SAYINGS.lost);
+  }
+  // one at a time (your phone buzzes), and only if there's somebody to hear it
+  function pipeUp(r, p, lines) {
+    if (r.typing) return;
+    r.typing = true;
+    soon(2, 5, () => {
+      r.typing = false;
+      if ([...r.players.values()].some((q) => q.res)) say(r, p, lines[randomInt(lines.length)]);
+    });
+  }
+  function bet(r, p) {
+    const { likes } = p.bot;
+    const keys = new Set(Array.from({ length: randomInt(1, 4) }, () => likes[randomInt(likes.length)]));
+    p.bot.bets = [...keys].map((key) => [key, stake(p.bot)]);
+    update(r, p, p.bot);
+    ready(r, p);
+  }
+  function settle(r, p, n) {
+    const { bets } = p.bot;
+    p.bot.bets = [];
+    result(r, p, bets.reduce((sum, [, a]) => sum + a, 0), bets.reduce((sum, [key, a]) => sum + a * returns(key, n), 0), n);
+    soon(3, 9, () => bet(r, p));
+  }
+  function play(r, p) {
+    const staked = stake(p.bot);
+    result(r, p, staked, randomInt(10) < 3 ? Math.round((staked * randomInt(15, 46)) / 10) : 0); // any machine, about 9% to the house
+    soon(6, 20, () => play(r, p));
+  }
+  for (const [code, people] of Object.entries(regulars)) {
+    const r = open(code);
+    for (const { name, place, likes, look } of people) {
+      const p = seatFor(r, `🤖 ${name}`); // not a token anybody can send
+      p.bot = { name, place, likes, look, seat: !!likes, chips: randomInt(8, 60) * 50, wallet: randomInt(100) * 25, won: 0, bets: [] };
+      update(r, p, p.bot);
+      soon(1, 5, () => (likes ? bet : play)(r, p));
+    }
+  }
+
   // ---------- http ----------
+  function open(code) {
+    const r = { players: new Map(), feed: [], chat: [], typing: false, phase: 'idle', endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } };
+    rooms.set(code, r);
+    return r;
+  }
+  function seatFor(r, t) {
+    const p = { id: ++ids, state: null, ready: false, entry: null, res: null, gone: null };
+    r.players.set(t, p);
+    return p;
+  }
   function listen(req, res, code, t) {
     let r = rooms.get(code);
     if (!r) {
       if (rooms.size >= MAX_ROOMS) return reply(res, 503);
-      rooms.set(code, (r = { players: new Map(), feed: [], chat: [], phase: 'idle', endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } }));
+      r = open(code);
     }
     let p = r.players.get(t);
     if (!p) {
       if (r.players.size >= MAX_PLAYERS) return reply(res, 409);
-      r.players.set(t, (p = { id: ++ids, state: null, ready: false, entry: null, res: null, gone: null }));
+      p = seatFor(r, t);
     }
     clearTimeout(p.gone);
     p.res?.end(); // the same player in a second tab: the newest one wins
@@ -257,10 +356,15 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     if (!p.state || !text) return 400;
     if (Date.now() - (p.said || 0) < CHAT_GAP) return 429;
     p.said = Date.now();
-    const m = { id: ++ids, from: p.id, name: p.state.name, text, at: p.said };
+    say(r, p, text);
+    const bots = [...r.players.values()].filter((q) => q.bot);
+    if (bots.length) pipeUp(r, bots[randomInt(bots.length)], SAYINGS.reply);
+    return 204;
+  }
+  function say(r, p, text) {
+    const m = { id: ++ids, from: p.id, name: p.state.name, text, at: Date.now() };
     r.chat = [...r.chat, m].slice(-CHAT);
     for (const q of r.players.values()) if (q.res) send(q.res, 'chat', [m]);
-    return 204;
   }
 
   function ready(r, p) {
@@ -293,7 +397,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     const open = [...rooms]
       .map(([code, r]) => ({
         code,
-        names: [...r.players.values()].filter((p) => p.res && p.state).map((p) => p.state.name),
+        names: [...r.players.values()].filter((p) => (p.res || p.bot) && p.state).map((p) => p.state.name),
         full: r.players.size >= MAX_PLAYERS,
       }))
       .filter((r) => r.names.length)
@@ -351,7 +455,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error('Set SECRET_CODE: the code people need to play online.');
     process.exit(1); // never open to the whole internet by accident
   }
-  const rooms = createRooms({ secret });
+  const rooms = createRooms({ secret, regulars: REGULARS });
   const port = process.env.PORT || 8080;
   const server = http.createServer((req, res) => (req.url === '/healthz' ? res.end('ok') : rooms(req, res)));
   server.listen(port, () => console.log(`👯 room server on :${port}`));

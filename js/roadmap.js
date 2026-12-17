@@ -36,6 +36,7 @@ const UPDATES = [
   { v: '2.4', name: 'Say It To My Face', date: 'Dec 17, 2026', items: [
     ['💬', 'Room chat: 💬 Messages has a thread for your 👯 room. Text everyone in it at once. Nothing is saved: when the room empties, the evidence is gone.'],
     ['🧑', 'Faces: the room list shows everyone as their own 3D character, hat and all. Finally, people can see what you spent your winnings on.'],
+    ['🤖', 'The regulars: Grandma, Dave and friends gamble around the clock in two open rooms. Nobody has to lose money alone. They text back, too.'],
   ] },
   { v: '2.3', name: 'G.O.A.T.', date: 'Dec 17, 2026', items: [
     ['🐐', "Raise the Goat: win one on Wheel of Misfortune or adopt one from Earl. Feed it, train it, put a hat on it. It can't die. It can sulk."],

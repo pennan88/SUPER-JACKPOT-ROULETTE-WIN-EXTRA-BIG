@@ -238,7 +238,7 @@ Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into y
 - **📸 Camera**: selfies of **your character**, in the casino, with Dave photobombing if he's around, and a wobbly double-vision filter when you're drunk.
 
 ### 👯 PLAY WITH FRIENDS
-Open **👯 Friends** on your phone, pick a name, open a room and send the invite link, plus the **secret code** you need to play online (the link doesn't contain it). Already have the secret code? **🚪 Open rooms** shows who's playing, and one tap gets you in (so everyone with the code can see your room too). Once you're in, everyone sees:
+Open **👯 Friends** on your phone, pick a name, open a room and send the invite link, plus the **secret code** you need to play online (the link doesn't contain it). Already have the secret code? **🚪 Open rooms** shows who's playing, and one tap gets you in (so everyone with the code can see your room too). Nobody around? The **🤖 regulars** (Grandma, Dave, Big Tony…) gamble around the clock in rooms `VEGAS` and `DAVES`, and text back. Once you're in, everyone sees:
 - **🏆 Who's winning**: ranked by what they've won or lost since they walked in (not by balance, because the fake card exists), with everyone's chips, wallet and where in the casino they are.
 - **📣 What's going on**: who just lost $5,000 on 17.
 - **🧑 Faces**: everyone in the list is their own 3D character, so your crown and your gold suit finally get seen.
