@@ -380,7 +380,7 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 - Build it: `docker build -t sjr-rooms server`
 - Run **exactly one** instance (rooms live in memory), with HTTPS in front and `SECRET_CODE` set: the code people need to play online. It won't start without one. Changing it locks out everyone with the old one.
 - Put its address in the `sjr-rooms` meta tag in [index.html](index.html). On localhost the game uses the dev server's own rooms instead.
-- Ours runs on Azure Container Apps (resource group `sjr-rooms`, at most one replica, scales to zero, so the first visitor waits about 15 seconds).
+- Ours runs on Azure Container Apps (resource group `sjr-rooms`, at most one replica, scales to zero, so the first visitor waits about 15 seconds). Changes to `server/` on `master` deploy themselves ([deploy-rooms.yml](.github/workflows/deploy-rooms.yml)), which may only change the image: Azure refuses anything else.
 
 ---
 
