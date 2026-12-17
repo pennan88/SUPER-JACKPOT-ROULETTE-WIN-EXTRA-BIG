@@ -2,7 +2,7 @@
 
 // Keep in sync with the "COMING SOON™" section of README.md
 const HEADLINERS = [
-  { id: 'multiplayer', icon: '👯', title: 'MULTIPLAYER', desc: 'Lose fake money together, in real time, with your friends.', tag: 'perchance', pct: 35 },
+  { id: 'multiplayer', icon: '👯', title: 'MULTIPLAYER', desc: 'SHIPPED! Open 👯 Friends on your phone, start a room and send the invite. One wheel, one number, everyone loses together.', tag: 'LIVE ✅', pct: 100 },
   { id: 'slots', icon: '🎰', title: 'SLOTS', desc: 'SHIPPED! 🐉 DRAGON RUSH WIN BIG is live: 7×7 tumbles, ×1024 multiplier spots. Open 🗺️ Map on your phone and head over. DING DING DING.', tag: 'LIVE ✅', pct: 100 },
   { id: 'funny', icon: '🤡', title: 'OTHER FUNNY STUFF', desc: "You'll know it when you see it.", tag: 'guaranteed', pct: 100 },
 ];
@@ -33,6 +33,10 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
+  { v: '2.2', name: 'Losing Together', date: 'Dec 17, 2026', items: [
+    ['👯', 'Friends: open a room on your phone and send the invite. See who is winning, how much money they have and what they just lost.'],
+    ['🎡', "The shared wheel: everyone bets on the same table, sees each other's chips and gets the same number."],
+  ] },
   { v: '2.1', name: 'Bad Decisions', date: 'Dec 15, 2026', items: [
     ['🦹', "Dave's Big Score: Dave has a plan. Recruit Grandma and Marco by text, then dodge lasers, crack the vault and flee on a mobility scooter."],
     ['🏛️', 'The House: buy the casino 1% at a time. At 51% rename it, fire the waiter, pick the felt, and fight off Preston.'],

@@ -352,16 +352,17 @@ export class RouletteWheel {
 
   /**
    * Spin and land on `target`. The ball's whole run is simulated up front (see
-   * ballphysics.js) and then played back. Resolves with the pocket it settled in.
+   * ballphysics.js) and then played back. Resolves with the pocket it settled in:
+   * `target`, unless no run that ends there turned up within budgetMs.
    */
-  spin(target) {
+  spin(target, budgetMs) {
     const opts = {
       pocket: WHEEL_ORDER.indexOf(target),
       phi0: this.phi,
       idle: this.idleOmega,
       rel0: ((this.ballRel % TAU) + TAU) % TAU,
     };
-    const plan = planSpin(opts) || planSpin({ ...opts, budgetMs: 2000 });
+    const plan = planSpin({ ...opts, budgetMs }) || planSpin({ ...opts, budgetMs: 2000 });
     if (!plan) return Promise.resolve(target);
     return new Promise((resolve) => {
       this.anim = { plan, start: performance.now(), ev: 0, resolve };

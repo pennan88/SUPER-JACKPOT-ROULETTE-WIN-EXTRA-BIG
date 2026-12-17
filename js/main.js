@@ -40,6 +40,7 @@ import { createDream } from './dream.js';
 import { createGameShow } from './gameshow.js';
 import { createTable3d } from './table3d.js';
 import { createDoors } from './doors3d.js';
+import { createOnline } from './online.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -83,6 +84,8 @@ let blackjack = null;      // the blackjack room, likewise
 let rodeo = null;          // 🐂 the mechanical bull, likewise
 let pong = null;           // 🍺 beer pong in the back room, likewise
 let heist = null;          // 🦹 Dave's big score, likewise
+let online = null;         // 👯 the room you share with friends, likewise
+let watching = false;      // the shared wheel is spinning and you have nothing riding on it
 let show = null;           // 🎡 Wheel of Misfortune, the game show that takes over the casino
 
 // only one 3D room renders at a time: the phone, settings etc. pause whichever room you're in
@@ -989,22 +992,60 @@ document.addEventListener('keydown', (e) => {
   if (d) selectChip(CHIPS[d[1] - 1]);
 });
 
-async function spin() {
-  if (spinning) return;
-  if (stonks.halted()) return toast('📉 TRADING HALTED. The circuit breaker needs 3 seconds. So do you.');
-  if (heist?.banned()) return toast(`🚨 Security has your photo. No roulette for ${heist.banned()}s. (Dave is fine, thanks for asking.)`);
-  if (!bets.size) return toast('Place a bet first');
+// why you can't spin right now (null if you can)
+function cantSpin() {
+  if (stonks.halted()) return '📉 TRADING HALTED. The circuit breaker needs 3 seconds. So do you.';
+  if (heist?.banned()) return `🚨 Security has your photo. No roulette for ${heist.banned()}s. (Dave is fine, thanks for asking.)`;
+  if (!bets.size) return 'Place a bet first';
   const min = perkMin();
-  if (totalBets() < min) return toast(`${goals.perk('whale') ? '🐋 Whale mode' : '🎩 The high-roller table'}: minimum ${money(min)} a spin. You have ${money(totalBets())} down.`);
+  if (totalBets() < min) return `${goals.perk('whale') ? '🐋 Whale mode' : '🎩 The high-roller table'}: minimum ${money(min)} a spin. You have ${money(totalBets())} down.`;
+  return null;
+}
+
+function spin() {
+  if (spinning) return;
+  const why = cantSpin();
+  if (why) return toast(why);
   sound.ensure();
   setAllIn(false);
+  if (online.shared()) return online.ready(); // 👯 the room spins together: sharedRound() is next
+  roll(randomNumber());
+}
+
+// 👯 the shared wheel: the room server picked n, and everybody at the table gets it
+function sharedRound(n) {
+  if (document.hidden || !tableIdle()) {
+    if (bets.size && !spinning) toast('👯 The shared wheel spun without you. Your chips stayed put.');
+    return;
+  }
+  const why = bets.size ? cantSpin() : null;
+  if (why) toast(why);
+  watching = !bets.size || !!why;
+  roll(n, 4000); // a slow phone may need a while to find a run that really ends on n
+}
+
+async function roll(n, budgetMs) {
+  setAllIn(false);
   spinning = true;
-  lastBets = new Map(bets);
+  if (!watching) lastBets = new Map(bets);
   hideResult();
   render();
 
-  const result = await wheel.spin(randomNumber());
-  settle(result);
+  const landed = await wheel.spin(n, budgetMs);
+  const result = budgetMs ? n : landed; // at the shared table the server's number is the number
+  if (!watching) return settle(result);
+  clearHighlights();
+  cells['n' + result].classList.add('winner');
+  remember(result);
+  showResult(result, 0, 0, 'You watched');
+  watching = spinning = false;
+  render();
+}
+
+function remember(n) {
+  history.unshift(n);
+  history = history.slice(0, 18);
+  store.set('fr.history', history);
 }
 
 function settle(n) {
@@ -1052,10 +1093,7 @@ function settle(n) {
   levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, returned / staked, perkMult() * life.xpMult() * happen.xpMult(n));
   emit('spin', { game: 'roulette', net, staked, multiple: returned / staked, straight, n, labels, balance, drunk: booze.level() });
   life.onSpin(net);
-
-  history.unshift(n);
-  history = history.slice(0, 18);
-  store.set('fr.history', history);
+  remember(n);
 
   showResult(n, net, returned);
   dave.onSpin(net);
@@ -1085,13 +1123,13 @@ function settle(n) {
   render();
 }
 
-function showResult(n, net, returned) {
+function showResult(n, net, returned, even = 'Push — you broke even') {
   const el = $('result');
   const c = colorOf(n);
   const text =
     net > 0 ? `<span>You win <b>${money(net)}</b></span>` :
     net < 0 ? (returned ? `<span>Back ${money(returned)} · net <b>${money(net)}</b></span>` : `<span>You lose <b>${money(-net)}</b></span>`) :
-    '<span>Push — you broke even</span>';
+    `<span>${even}</span>`;
   el.className = 'result show ' + (net > 0 ? 'win' : net < 0 ? 'lose' : '');
   el.innerHTML = `<div class="ball-num ${c}">${n}</div>
     <div class="result-text"><small>${c.toUpperCase()}${n ? ' · ' + (n % 2 ? 'ODD' : 'EVEN') : ''}</small>${text}</div>`;
@@ -1129,8 +1167,7 @@ function render() {
     .map((n, i) => `<span class="h ${colorOf(n)}${i === 0 ? ' latest' : ''}">${n}</span>`)
     .join('');
 
-  $('spinBtn').disabled = spinning || !bets.size;
-  $('spinBtn').textContent = spinning ? 'No more bets…' : 'SPIN';
+  renderSpinBtn();
   $('undoBtn').disabled = spinning || !actions.length;
   $('clearBtn').disabled = spinning || !bets.size;
   $('rebetBtn').disabled = spinning || !lastBets;
@@ -1143,7 +1180,12 @@ function render() {
   renderRack();
 
   // Stakes still on the felt count as yours until the wheel is spun
-  store.set('fr.balance', spinning ? balance : balance + totalBets());
+  store.set('fr.balance', spinning && !watching ? balance : balance + totalBets());
+}
+function renderSpinBtn() {
+  const { text, off } = !spinning && online?.shared() ? online.button() : { text: spinning ? 'No more bets…' : 'SPIN', off: false };
+  $('spinBtn').disabled = spinning || off || !bets.size;
+  if ($('spinBtn').textContent !== text) $('spinBtn').textContent = text;
 }
 
 // ---------- toast ----------
@@ -1906,12 +1948,39 @@ const stonks = createStonks({
   canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !heist.isOpen() && !show.isOpen(),
 });
 
+// ---------- 👯 friends: a room with a live leaderboard and a shared wheel ----------
+const place = () =>
+  heist.isOpen() ? 'heist' :
+  show.isOpen() ? 'show' :
+  pong.isOpen() ? 'pong' :
+  blackjack.isOpen() ? 'blackjack' :
+  rodeo.isOpen() ? 'rodeo' :
+  slots.isOpen() ? 'slots' : 'roulette';
+online = createOnline({
+  bar: $('onlineBar'),
+  store,
+  sound,
+  toast,
+  phone: () => phone,
+  state: () => ({
+    chips: balance + totalBets(),
+    wallet: wallet.cash(),
+    place: place(),
+    here: place() === 'roulette' && !document.hidden && !document.body.classList.contains('phone-on'),
+    bets: [...bets],
+  }),
+  onRound: sharedRound,
+  onTick: renderSpinBtn,
+  cellOf: (key) => (Object.hasOwn(cells, key) ? cells[key] : null),
+});
+
 // every app on the phone (the grid, in order; dock apps sit along the bottom)
 [
   settings.app('style'),
   settings.app('store'),
   settings.app('goals'),
   stonks.app,
+  online.app,
   createRoadmap({ store, sound }),
   createMap({
     sound,
