@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { Stage3D, texFrom } from './kitchen3d.js';
 import { buildDave } from './dave.js';
 import { TABLE, CUP, BALL_R } from './pong-math.js';
+import { Kit, materialSet, texture } from './decor3d.js';
 
 const { L, W, H } = TABLE;
 const lerp = THREE.MathUtils.lerp;
@@ -35,6 +36,8 @@ export const STAND_SPOT = [0, 0, STAND_Z + 0.08]; // the floor at your feet
 const LOOK_DOWN = 0.33; // radians: down the table at his cups, with Dave's face still in view
 const BALL_REST = new THREE.Vector3(0.22, H + BALL_R, L / 2 - 0.06); // on the table, by your cups
 const RELEASE = 14; // frames for a throw to leave your fingers and join its arc (pong-math's lob)
+const ROOF = 30 / (14.8 / 1.65); // the ceiling (main.js: the room's 30 of the hall's units tall)
+const HK = 1.65 / 14.8; // one of the hall's units, in metres (for the casino's paintings: decor3d.js)
 
 export class PongRoom extends Stage3D {
   constructor(container) {
@@ -49,16 +52,17 @@ export class PongRoom extends Stage3D {
     s.add(new THREE.HemisphereLight(0xffd6a0, 0x200a20, 0.5));
     // the one lamp over the table (it swings when you're drunk, or is that you)
     this.lamp = new THREE.Group();
-    this.lamp.position.set(0, 2.3, 0);
+    this.lamp.position.set(0, ROOF, 0); // (it swings from the ceiling, on its cord)
+    const drop = ROOF - 2.3;
     const bulb = new THREE.SpotLight(0xffe0a8, 30, 6, 0.9, 0.5, 1.4);
-    bulb.position.set(0, -0.35, 0);
-    bulb.target.position.set(0, -2.3, 0);
+    bulb.position.set(0, -0.35 - drop, 0);
+    bulb.target.position.set(0, -ROOF, 0);
     bulb.castShadow = true;
     bulb.shadow.mapSize.set(1024, 1024);
     const shade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.22, 20, 1, true), std(0x1d5c34, { side: THREE.DoubleSide, metalness: 0.4 }));
-    shade.position.y = -0.3;
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.3), std(0x111111));
-    cord.position.y = -0.08;
+    shade.position.y = -0.3 - drop;
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, drop + 0.2), std(0x111111));
+    cord.position.y = -(drop + 0.2) / 2;
     this.lamp.add(bulb, bulb.target, shade, cord);
     s.add(this.lamp);
 
@@ -83,6 +87,8 @@ export class PongRoom extends Stage3D {
     this.buildHand();
     this.holding = true;
     this.pull = 0; // 0 … 1: how far back you've drawn your arm (the power)
+    this.handX = 0; // -1 … 1: your hand, left … right across your end of the table (pong.js: the mouse)
+    this.handY = 0; // -1 … 1: lowered … raised
     this.flick = 0; // 0 … 1 … 0: the follow-through, as it leaves your fingers
 
     // the aim: a reticle on the table, and (for the first couple of throws) dots along the arc
@@ -153,21 +159,9 @@ export class PongRoom extends Stage3D {
   buildRoom() {
     const s = this.scene;
     // the floor: dark, scuffed, and tacky with a decade of spilled lager
-    const floorTex = texFrom(paint(256, 256, (g) => {
-      g.fillStyle = '#2a1a12';
-      g.fillRect(0, 0, 256, 256);
-      for (let i = 0; i < 26; i++) {
-        g.fillStyle = `rgba(${90 + Math.random() * 60}, ${55 + Math.random() * 30}, 10, ${0.15 + Math.random() * 0.25})`;
-        g.beginPath();
-        g.ellipse(Math.random() * 256, Math.random() * 256, 6 + Math.random() * 26, 4 + Math.random() * 14, Math.random() * 3, 0, 7);
-        g.fill();
-      }
-      g.strokeStyle = 'rgba(0,0,0,0.35)';
-      for (let x = 0; x < 256; x += 32) g.strokeRect(x, 0, 32, 256); // floorboards
-    }), this.renderer);
-    floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
-    floorTex.repeat.set(4, 4);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.9 }));
+    const floorTex = texture('planks', { repeat: [10 / (12 * HK), 10 / (12 * HK)] });
+    floorTex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardMaterial({ map: floorTex, color: 0x9a7a66, roughness: 0.7 }));
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     s.add(floor);
@@ -182,27 +176,31 @@ export class PongRoom extends Stage3D {
     }
 
     // walls: brick-ish, dark (just inside the room's footprint: in the casino nothing past it is drawn)
-    const brick = texFrom(paint(256, 128, (g) => {
-      g.fillStyle = '#1a0e10';
-      g.fillRect(0, 0, 256, 128);
-      for (let y = 0; y < 128; y += 16)
-        for (let x = (y / 16) % 2 ? -16 : 0; x < 256; x += 32) {
-          g.fillStyle = `hsl(${8 + Math.random() * 10}, 35%, ${12 + Math.random() * 8}%)`;
-          g.fillRect(x + 1, y + 1, 30, 14);
-        }
-    }), this.renderer);
-    brick.wrapS = brick.wrapT = THREE.RepeatWrapping;
-    brick.repeat.set(3, 2);
-    const wallMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95 });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.2), wallMat);
+    // (one brick is the casino's: its painting spans 14 of the hall's units)
+    const bk = 14 * HK;
+    const brick = texture('brick', { repeat: [7.4 / bk, 3.2 / bk] });
+    const brickBack = texture('brick', { repeat: [3.4 / bk, 3.2 / bk] });
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.2), new THREE.MeshStandardMaterial({ map: brickBack, roughness: 0.95 }));
     back.position.set(0, 1.6, -2.36);
     s.add(back);
+    const wallMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95 });
+    const boards = new THREE.MeshStandardMaterial({ map: texture('planks', { repeat: [7.4 / (12 * HK), 1] }), color: 0x8a6a58, roughness: 0.6 });
+    const boardsBack = new THREE.MeshStandardMaterial({ map: texture('planks', { repeat: [3.4 / (12 * HK), 1] }), color: 0x8a6a58, roughness: 0.6 });
+    const WAIN = 1.0;
+    const wb = new THREE.Mesh(new THREE.PlaneGeometry(3.4, WAIN), boardsBack);
+    wb.position.set(0, WAIN / 2, -2.35);
+    s.add(wb);
     for (const side of [-1, 1]) {
       const w = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 3.2), wallMat);
       w.position.set(side * 1.68, 1.6, 1.3);
       w.rotation.y = -side * Math.PI / 2;
       s.add(w);
+      const wn = new THREE.Mesh(new THREE.PlaneGeometry(7.4, WAIN), boards);
+      wn.position.set(side * 1.67, WAIN / 2, 1.3);
+      wn.rotation.y = -side * Math.PI / 2;
+      s.add(wn);
     }
+    this.buildBar(WAIN);
 
     // neon: it buzzes, it flickers, one letter is always about to die
     const neon = (text, color, size, x, y, z, ry = 0) => {
@@ -234,6 +232,102 @@ export class PongRoom extends Stage3D {
       neon('COLD BEER', '#3fe0ff', 70, 1.66, 1.9, -1.1, -Math.PI / 2),
       neon('Dave owes $40', '#ffd23f', 58, -1.66, 1.9, 0.1, Math.PI / 2),
     ];
+  }
+
+  /**
+   * The sports bar's odds and ends, merged (decor3d.js): the drink rail along the wainscot, beams
+   * across the ceiling, a string of bulbs down each wall, two TVs showing the match, a dartboard.
+   */
+  buildBar(wain) {
+    const s = this.scene;
+    const kit = new Kit();
+    const mats = materialSet();
+    // the drink rail, and the skirting
+    kit.box('wood', 3.4, 0.05, 0.1, 0, wain, -2.31);
+    kit.box('wood', 3.4, 0.1, 0.03, 0, 0.05, -2.34);
+    for (const side of [-1, 1]) {
+      kit.box('wood', 0.1, 0.05, 7.4, side * 1.63, wain, 1.3);
+      kit.box('wood', 0.03, 0.1, 7.4, side * 1.665, 0.05, 1.3);
+    }
+    // beams across the ceiling, and one down the middle
+    for (const z of [-1.7, 0.6, 2.9, 4.7]) kit.box('wood', 3.4, 0.16, 0.18, 0, ROOF - 0.08, z);
+    kit.box('wood', 0.14, 0.12, 7.4, 0, ROOF - 0.2, 1.3);
+    // string lights: a sagging wire of warm bulbs down each wall, just under the beams
+    for (const side of [-1, 1]) {
+      const x = side * 1.6;
+      const n = 24;
+      for (let i = 0; i <= n; i++) {
+        const z = -2.3 + (7.2 * i) / n;
+        const sag = Math.sin(((i % 6) / 6) * Math.PI) * 0.09; // (it dips between each hook)
+        kit.add('lamp', new THREE.SphereGeometry(0.022, 6, 4).translate(x, ROOF - 0.32 - sag, z), i % 3 ? 0xffd890 : 0xffb060);
+        if (i < n) kit.add('iron', new THREE.CylinderGeometry(0.003, 0.003, 7.2 / n, 3).rotateX(Math.PI / 2).translate(x, ROOF - 0.29 - sag, z + 3.6 / n));
+      }
+    }
+    // the TVs: black bezels on the side walls by the door
+    const tvs = [[-1, 3.0], [1, 3.1]];
+    for (const [side, z] of tvs) kit.box('iron', 0.05, 0.56, 0.96, side * 1.65, 2.3, z);
+    // the dartboard's black surround
+    kit.add('iron', new THREE.CylinderGeometry(0.3, 0.3, 0.04, 24).rotateZ(Math.PI / 2).translate(1.655, 1.75, 1.3));
+    kit.build(s, mats);
+
+    // the match, on both screens (somebody's always losing)
+    const tv = new THREE.MeshBasicMaterial({ map: texFrom(paint(256, 144, (g, w, h) => {
+      g.fillStyle = '#1f7a35';
+      g.fillRect(0, 0, w, h);
+      for (let x = 0; x < w; x += 32) {
+        g.fillStyle = 'rgba(255,255,255,0.06)';
+        g.fillRect(x, 0, 16, h);
+      }
+      g.strokeStyle = 'rgba(255,255,255,0.8)';
+      g.lineWidth = 2;
+      g.strokeRect(14, 14, w - 28, h - 28);
+      g.beginPath();
+      g.moveTo(w / 2, 14);
+      g.lineTo(w / 2, h - 14);
+      g.stroke();
+      g.beginPath();
+      g.arc(w / 2, h / 2, 20, 0, 7);
+      g.stroke();
+      g.fillStyle = '#ffe14a';
+      for (const [x, y] of [[90, 60], [150, 90], [170, 50], [60, 100]]) g.fillRect(x, y, 4, 8);
+      g.fillStyle = 'rgba(0,0,0,0.75)';
+      g.fillRect(8, 8, 96, 22);
+      g.fillStyle = '#fff';
+      g.font = 'bold 14px sans-serif';
+      g.fillText("DAV 0 – 3 YOU  88'", 14, 24);
+    }), this.renderer) });
+    for (const [side, z] of tvs) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.495), tv);
+      m.position.set(side * 1.62, 2.3, z);
+      m.rotation.y = -side * Math.PI / 2;
+      s.add(m);
+    }
+    // the dartboard (three darts in the wall beside it: Dave's)
+    const board = new THREE.Mesh(new THREE.CircleGeometry(0.23, 40), new THREE.MeshStandardMaterial({ roughness: 0.8, map: texFrom(paint(256, 256, (g) => {
+      g.translate(128, 128);
+      for (let i = 0; i < 20; i++) {
+        const a0 = ((i - 0.5) / 20) * Math.PI * 2;
+        const a1 = ((i + 0.5) / 20) * Math.PI * 2;
+        for (const [r0, r1, ring] of [[100, 128, 1], [64, 100, 0], [56, 64, 1], [12, 56, 0]]) {
+          g.fillStyle = ring ? (i % 2 ? '#c81e2a' : '#1b7a3a') : i % 2 ? '#111' : '#efe2c2';
+          g.beginPath();
+          g.arc(0, 0, r1, a0, a1);
+          g.arc(0, 0, r0, a1, a0, true);
+          g.fill();
+        }
+      }
+      g.fillStyle = '#1b7a3a';
+      g.beginPath();
+      g.arc(0, 0, 12, 0, 7);
+      g.fill();
+      g.fillStyle = '#c81e2a';
+      g.beginPath();
+      g.arc(0, 0, 5, 0, 7);
+      g.fill();
+    }), this.renderer) }));
+    board.position.set(1.63, 1.75, 1.3);
+    board.rotation.y = -Math.PI / 2;
+    s.add(board);
   }
 
   buildTable() {
@@ -420,15 +514,20 @@ export class PongRoom extends Stage3D {
         f.done?.();
       }
     }
-    // your hand: up in front of your right shoulder, trembling with the drink; drawn back (and the
-    // wrist cocked) as you pull for power, flicked forward as it goes
+    // your hand: in front of your right shoulder, wherever the mouse has steered it (left / right
+    // across your end of the table, up / down), trembling with the drink; drawn back toward you (and
+    // the wrist cocked) as you pull for power, flicked forward as it goes
     const tr = this.drunk * 0.0025;
-    const z = STAND_Z - 0.48 + this.pull * 0.12 - this.flick * 0.12;
-    this.handAt.set(0.17 + Math.sin(t * 23) * tr, this.eye - 0.3 - this.pull * 0.04 + this.flick * 0.05 + Math.sin(t * 31) * tr, z);
+    const hx = THREE.MathUtils.clamp(this.handX, -1.4, 1.4);
+    const hy = THREE.MathUtils.clamp(this.handY, -1.4, 1.4);
+    const z = STAND_Z - 0.48 + this.pull * 0.15 - this.flick * 0.12;
+    const up = hy > 0 ? hy * 0.1 : hy * 0.06; // (lower than that and it's out of sight)
+    this.handAt.set(0.15 + hx * 0.2 + Math.sin(t * 23) * tr, this.eye - 0.3 + up - this.pull * 0.05 + this.flick * 0.05 + Math.sin(t * 31) * tr, z);
     const here = this.atTable;
     this.hand.visible = here;
     this.hand.position.copy(this.handAt);
-    this.hand.rotation.set(this.pull * 0.5 - this.flick * 0.6, 0, 0);
+    // the hand turns a little toward where it's throwing, and tips as it goes across
+    this.hand.rotation.set(this.pull * 0.5 - this.flick * 0.6 - hy * 0.12, -hx * 0.22, -hx * 0.1);
     if (!f && this.holding) {
       if (here) this.ball.position.copy(this.handAt);
       else this.ball.position.copy(BALL_REST); // nobody at the table: it's waiting by your cups

@@ -20,8 +20,11 @@ import * as THREE from 'three';
 export const FLOOR = -8; // the hall's carpet
 export const EYE_H = 14.8; // your eyes above it (fpcontrols.js stands you at y = 6.8)
 const UP = new THREE.Vector3(0, 1, 0);
-const LOOK_YAW = 1.15; // how far your head turns while you're sat at a game
-const LOOK_PITCH = 0.55;
+// how far your head turns while you're sat at a game: enough to put the crosshair on every button
+// of the console in front of you (the deck under the reels is the deepest look down)
+const LOOK_YAW = 1.25;
+const LOOK_DOWN = 0.9;
+const LOOK_UP = 0.55;
 
 const wings = [];
 let W = null; // { renderer, camera, scene, fp, bg }
@@ -41,6 +44,8 @@ export function initWorld({ renderer, camera, scene, fp }) {
   renderer.localClippingEnabled = true;
   W = { renderer, camera, scene, fp, bg, baseFov: camera.fov, seatFov: null };
   fp.extra = () => extraColliders();
+  // a game that wants the mouse for itself (pong: your throwing hand) has it, not your head
+  fp.handBusy = () => !!heldBy()?.room?.wantsMouse?.();
   return W;
 }
 
@@ -120,6 +125,7 @@ export function addWing(cfg) {
     colliders: [],
     canWalk: null, // set by room3d.js: false while a game is on (you're sat at it)
     root: null, // the room's DOM (its consoles), set by room3d.js
+    takenBy: null, // 👯 a friend's name, while they're on this room's one seat (others3d.js): it's theirs
     retry: 0,
   };
   wings.push(wing);
@@ -151,6 +157,9 @@ export function detach(room) {
   if (!w || w.room !== room) return;
   w.room = null;
   w.canWalk = null;
+  w.quit = w.state = w.quitSay = null;
+  w.letGo = false;
+  w.heldAt = null;
   w.root = null;
   w.colliders = [];
   w.seat = 0;
@@ -273,6 +282,7 @@ const sv = new THREE.Vector3();
 let seated = null; // { wing, yaw, pitch } while a game has you
 function seat(dt) {
   const { fp, camera } = W;
+  const now = performance.now();
   let best = null;
   let sat = null;
   for (const w of wings) {
@@ -281,7 +291,21 @@ function seat(dt) {
     const forced = w.room && !!w.forceSeat?.() && (w.inside || !fp.route);
     // (or you sat down on its stool yourself, and haven't got up yet)
     if (w.sitting && !(w.room && w.inside)) w.sitting = false;
-    const want = (w.room && w.inside && ((w.canWalk && !w.canWalk()) || w.sitting)) || forced ? 1 : 0;
+    // a round on: it has you, unless you got up and walked off mid-round (standUp(true)): then it
+    // plays on without you till it's over
+    const on = !!w.room && gameOn(w);
+    if (!on) {
+      w.letGo = false;
+      w.heldAt = null;
+    } else if (w.inside) {
+      // the watchdog: how long since the game last did anything (stuck())
+      const s = w.state?.() ?? '';
+      if (w.heldAt == null || s !== w.heldState) {
+        w.heldAt = now;
+        w.heldState = s;
+      }
+    }
+    const want = (w.room && w.inside && ((on && !w.letGo) || w.sitting)) || forced ? 1 : 0;
     if (want) sat = w;
     w.seat += (want - w.seat) * (1 - Math.exp(-dt * (want ? 4.5 : 3)));
     if (Math.abs(want - w.seat) < 0.002) w.seat = want;
@@ -289,8 +313,8 @@ function seat(dt) {
     if (w.seat > 0 && (!best || w.seat > best.seat)) best = w;
   }
   if (sat && seated?.wing !== sat) {
+    // (the mouse stays grabbed: it turns your head now, and the crosshair clicks the game's buttons)
     seated = { wing: sat, yaw: fp.yaw, pitch: fp.pitch };
-    if (document.pointerLockElement) document.exitPointerLock?.(); // the mouse is for the game now
   } else if (!sat && seated) {
     // the game's let you go: your head is where it was when you sat down
     fp.yaw = seated.yaw;
@@ -299,6 +323,7 @@ function seat(dt) {
   }
   fp.frozen = !!seated;
   document.body.classList.toggle('world-seated', !!seated);
+  document.body.classList.toggle('fp-hand', !!seated && fp.handBusy());
   document.body.classList.toggle('world-sitting', wings.some((x) => x.sitting && x.seat > 0.5));
   if (!best) {
     if (W.seatFov != null) {
@@ -316,7 +341,7 @@ function seat(dt) {
   if (seated) {
     // look round from your seat: the mouse / Q E turn your head, not you
     fp.yaw = seated.yaw + THREE.MathUtils.clamp(fp.yaw - seated.yaw, -LOOK_YAW, LOOK_YAW);
-    fp.pitch = seated.pitch + THREE.MathUtils.clamp(fp.pitch - seated.pitch, -LOOK_PITCH, LOOK_PITCH);
+    fp.pitch = seated.pitch + THREE.MathUtils.clamp(fp.pitch - seated.pitch, -LOOK_DOWN, LOOK_UP);
     hq.setFromAxisAngle(UP, fp.yaw - seated.yaw);
     gq.premultiply(hq);
     gq.multiply(hq.setFromAxisAngle(sv.set(1, 0, 0), fp.pitch - seated.pitch));
@@ -335,7 +360,8 @@ function seat(dt) {
 
 // ---------- stools: a game you sit down at yourself ----------
 // A room with a seat (room3d.js: walk.seat) has a stool you walk up to; click it (or F) and you
-// sit: its game view is your eyes on that stool. F again (between hands) and you get up.
+// sit: its game view is your eyes on that stool. F again and you get up (mid-hand: twice, see standUp).
+// A friend on it already (takenBy): it's theirs till they get up, like a real one.
 const sv2 = new THREE.Vector3();
 /** The stool you're aiming at, if you're near enough to sit on it. */
 export function seatPick(ray) {
@@ -350,19 +376,45 @@ export function seatPick(ray) {
 }
 /** Sit down on the room's stool (the one you're in). */
 export function sitDown(w = here()) {
-  if (!w?.room || !w.seatSpot || !w.inside) return false;
+  if (!w?.room || !w.seatSpot || !w.inside || w.takenBy) return false; // (one seat, one person)
   const p = toWorld(w, w.seatSpot, sv2);
   if (Math.hypot(p.x - W.fp.pos.x, p.z - W.fp.pos.z) > EYE_H * 2.4) return false; // walk up to it first
   w.sitting = true;
   return true;
 }
-/** Get up off the stool, if the game will let you go (not mid-hand). */
-export function standUp() {
-  const w = wings.find((x) => x.sitting);
+// ---------- getting up: there's always a way out ----------
+// Like a real table: you can always get up. Between rounds that's that; mid-round the game says
+// what it costs (room3d.js quit: you stand on your hand, Dave wins by forfeit, you jump off the
+// bull) and you're on your feet whatever the game does next.
+const STUCK_MS = 20000;
+/** A round's on in this room (its game won't let you walk off). */
+export const gameOn = (w) => !!w?.canWalk && !w.canWalk();
+/** The room whose game has you right now: sat on its stool, or held in its game view mid-round
+ *  (not the events that happen to you: the show, the heist… they let you go themselves). */
+export function heldBy() {
+  return wings.find((w) => w.room && w.inside && !w.forceSeat?.() && (w.sitting || (gameOn(w) && !w.letGo))) ?? null;
+}
+/** The game's had you a long while and nothing's happened: something's wedged, F lets you up. */
+export const stuck = (w) => gameOn(w) && w.heldAt != null && performance.now() - w.heldAt > STUCK_MS;
+/** Get up. Between rounds: true. Mid-round: null (not unless you mean it), or with force (or if
+ *  the game's stuck) you leave the round: 'left'. False: nothing has you. */
+export function standUp(force = false) {
+  const w = heldBy();
   if (!w) return false;
-  if (w.canWalk && !w.canWalk()) return null; // not now: you've a hand in play
+  let left = false;
+  if (gameOn(w)) {
+    if (!force && !stuck(w)) return null; // not now: you've a hand in play
+    try {
+      w.quit?.();
+    } catch (e) {
+      console.warn('quit', e);
+    }
+    // whatever the game does next, your legs work: it carries on (or doesn't) without you
+    if (gameOn(w)) w.letGo = true;
+    left = true;
+  }
   w.sitting = false;
-  return true;
+  return left ? 'left' : true;
 }
 export const sittingIn = () => wings.find((x) => x.sitting) ?? null;
 /** Called every frame once the camera is where it'll be drawn from: (dt) => … */

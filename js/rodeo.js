@@ -3,7 +3,7 @@
 // and ride it through your own eyes. Afterwards you pick yourself up out of the hay and walk off.
 // Crash-game tension, but you decide when it ends: pick a bet, climb on, and the multiplier climbs
 // from ×1.00 while the bull lurches. The lean gauge warns you of each buck a beat early: lean against
-// it (drag the ring, or ←/→ or A/D). JUMP OFF (Space) cashes out at the current multiplier; fall off
+// it (drag the ring, or move the grabbed mouse in the casino, or ←/→ or A/D). JUMP OFF (Space) cashes out at the current multiplier; fall off
 // and the hay keeps your stake (and your hat). Every 4 seconds it gets wilder (BUCK MODE, SPIN CYCLE,
 // DISCO), and at ×50 the warranty expires. Drinks make your leaning late; Wasted makes it backwards.
 // The maths, and why you can't farm it, live in rodeo-math.js.
@@ -19,6 +19,7 @@ import { newRide, step, warning, multiplier, stageAt, bucking, inputLag, flipped
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
 const clamp1 = (v) => Math.max(-1, Math.min(1, v));
+const LOCK_PX = 110; // with the mouse grabbed: move it this far sideways to lean all the way
 const CHIPS = [5, 25, 100, 500, 1000];
 const DRAG_PX = 70; // drag this far to lean all the way
 const AFTER_MS = 2800; // lying in the hay and getting up (or flexing) before you can walk again
@@ -54,6 +55,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   let jump = false;
   let keys = { l: false, r: false };
   let drag = null; // { x0, u, id }
+  let mouseLean = 0; // the grabbed mouse (in the casino), -1 … 1: it's your lean, no dragging needed
   let lagged = []; // [time, lean]: what your hands did, waiting for your brain to catch up
   let doneTimer = 0;
   let met = false;
@@ -61,7 +63,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
 
   const $ = (s) => el.querySelector(s);
   const drunk = () => booze?.level?.() || 0;
-  const letGo = () => ((keys = { l: false, r: false }), (drag = null));
+  const letGo = () => ((keys = { l: false, r: false }), (drag = null), (mouseLean = 0));
 
   function banner(text, cls = '') {
     const b = $('.rd-banner');
@@ -131,6 +133,8 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     const f = new THREE.Vector3(0, 0, -1).applyQuaternion(L.quat);
     const pitch = Math.asin(THREE.MathUtils.clamp(f.y, -1, 1));
     const W = ring.wing && world();
+    // (you got up and walked off before it was over: you're not lying in the hay, you're wherever you went)
+    if (W && !(ring.wing.inside && ring.wing.seat > 0.5)) return;
     if (W) {
       const p = toWorld(ring.wing, L.pos);
       W.fp.pos.x = p.x;
@@ -151,6 +155,8 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   // ---------- 🐂 the ride ----------
   function start() {
     if (phase !== 'bet' || fxActive()) return;
+    // 👯 a friend on the bull: one rider at a time (others3d.js)
+    if (ring?.wing?.takenBy) return toast(`🐂 Taken: ${ring.wing.takenBy} is on the bull. Wait your turn.`);
     if (!bet) return toast('Pick a bet first. The bull does not ride for free.');
     if (bet > getBalance()) return toast("You can't bet chips you don't have. Not even on a bull.");
     if (!atBooth()) return toast('🐂 Pay at the booth first: the operator wants to see your face.');
@@ -163,6 +169,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     warned = 0;
     jump = false;
     lagged = [];
+    mouseLean = 0;
     ring.start(eyes()); // from where you're standing, round to the mounting block and up
     el.classList.remove('disco');
     [110, 147, 196].forEach((f, i) => sound.blip(f, 0.25, 'sawtooth', 0.05, i * 0.3)); // the motor revs
@@ -181,7 +188,11 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     if (phase !== 'ride') return;
     if (ring.climbing) return hud(); // the motor waits till you're on
     const d = drunk();
-    let raw = drag ? drag.u : keys.r - keys.l;
+    // (the grabbed mouse leans you, and you come back upright by yourself once you stop pushing)
+    mouseLean *= Math.exp(-dt * 0.9);
+    // (a drag that the grabbed mouse cut short never hears its button come up: it's over)
+    if (drag && document.pointerLockElement) drag = null;
+    let raw = drag ? drag.u : clamp1(keys.r - keys.l + mouseLean);
     if (flipped(d)) raw = -raw;
     lagged.push([ride.t, raw]);
     const due = ride.t - inputLag(d);
@@ -280,6 +291,36 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   }
   const onMove = (e) => drag?.id === e.pointerId && (drag.u = clamp1((e.clientX - drag.x0) / DRAG_PX));
   const onUp = (e) => drag?.id === e.pointerId && (drag = null);
+  // 🖱️ the casino keeps the mouse grabbed: on the bull, its sideways movement is your lean
+  // (room.wantsMouse below tells the casino it's not your head right now)
+  const onLockMove = (e) => {
+    if (phase !== 'ride' || !document.pointerLockElement || !ring?.wing) return;
+    mouseLean = clamp1(mouseLean + (e.movementX || 0) / LOCK_PX);
+  };
+
+  /** What your keys and mouse do right now, for the controls card in the corner (controls.js). */
+  function controls() {
+    if (!el) return [];
+    if (phase === 'ride')
+      return [
+        ['Mouse ← →', 'lean against the bucks'],
+        ['A / D', 'or lean with the keys'],
+        ['Space', 'JUMP OFF: cash out now'],
+      ];
+    if (phase === 'done') return [['Mouse', 'look around'], ['Wait', 'back on your feet in a moment']];
+    if (atBooth())
+      return [
+        ['Click', 'chips on the counter, then CLIMB ON'],
+        ['Space', 'climb on'],
+        ['WASD', 'walk round the ring'],
+        ['Mouse', 'look around'],
+      ];
+    return [
+      ['WASD', 'walk round the ring · Shift runs'],
+      ['Booth', 'pay at the counter to ride'],
+      ['Mouse', 'look around'],
+    ];
+  }
 
   /** Keys in the ring: ←/→ or A/D lean, Space/Enter climbs on or jumps off, Esc leaves. (P is your phone.) */
   function key(e) {
@@ -335,9 +376,13 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     addEventListener('resize', fitTop);
     addEventListener('keyup', keyUp);
     addEventListener('blur', letGo);
+    document.addEventListener('mousemove', onLockMove);
     onOpen?.();
     ring = new RodeoRing($('.rd-stage'), look());
     ring.onTick = tick;
+    // in the casino: on the bull the mouse is your lean, not your head; and the card says what's what
+    ring.wantsMouse = () => phase === 'ride';
+    ring.controls = controls;
     // the hay wall round the back of the ring, the bull, and the soft piles you land in
     view3d = immerse(ring, el, {
       // 🚶 walk round the ring between rides. You pay at the booth (its console's set into the
@@ -345,6 +390,10 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       walk: { floor: 0, eye: EYE, speed: 3, run: 6.5, back: 1.8, bounds: { circle: [0, 0, 10.5] }, colliders: RING_COLLIDERS },
       canWalk: () => phase === 'bet',
       onExit: () => close(),
+      // F twice mid-ride: you jump off, at whatever the multiplier says (world.js standUp)
+      quit: () => cashOut(),
+      quitSay: 'you jump off',
+      state: () => `${phase}|${ride ? Math.floor(ride.t * 2) : ''}|${ring?.climbing ? 1 : 0}`,
       panels: [
         { sel: '.rd-bottom', at: booth(0, 1.37, 0.12).toArray(), world: true, width: 0.95, px: 640, tilt: 0.85, stand: false, glow: 0xffa040 },
         { sel: '.rd-title', at: booth(0, 2.72, -0.2).toArray(), world: true, width: 1.1, px: 330, tilt: -0.05, stand: false, glow: 0xffa040 },
@@ -368,7 +417,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       const hint = () => {
         if (!el) return (met = false);
         if (inWorld() && here()?.id !== 'rodeo') return setTimeout(hint, 500);
-        toast('🐂 Pay at the booth, climb on, lean against the bucks (drag, or ←/→). Space jumps off before it throws you.');
+        toast(`🐂 Pay at the booth, climb on, lean against the bucks (${inWorld() ? 'move the mouse' : 'drag'}, or ←/→). Space jumps off before it throws you.`);
       };
       setTimeout(hint, 700);
     }
@@ -389,6 +438,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     removeEventListener('resize', fitTop);
     removeEventListener('keyup', keyUp);
     removeEventListener('blur', letGo);
+    document.removeEventListener('mousemove', onLockMove);
     letGo();
     dying.classList.remove('on');
     setTimeout(() => {

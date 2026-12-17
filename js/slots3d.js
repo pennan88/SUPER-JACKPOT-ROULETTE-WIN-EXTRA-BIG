@@ -900,7 +900,10 @@ export class DragonRush3D {
       e.preventDefault();
       this.leverHeld = true;
       this.leverTarget = 1;
-      renderer.domElement.setPointerCapture?.(e.pointerId);
+      // (not with the mouse grabbed, the casino's way: the browser throws, and the lever never pulls)
+      try {
+        if (!document.pointerLockElement) renderer.domElement.setPointerCapture?.(e.pointerId);
+      } catch {}
       renderer.domElement.style.cursor = 'grabbing';
       this.onLeverDown?.();
     });

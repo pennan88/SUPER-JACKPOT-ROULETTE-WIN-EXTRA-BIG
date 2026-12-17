@@ -46,9 +46,11 @@ import { createDerby } from './derby.js';
 import { initWorld, addWing, here, wingById, allWings, doorway, buildIn, toWorld, roomColliders, inWorld, FLOOR, EYE_H } from './world.js';
 import { Studio } from './gameshow3d.js';
 import { buildHall, HALL } from './hall3d.js';
+import { makeRouter } from './floorplan.js';
 import { startWaiter3d } from './waiter3d.js';
-import { seatPick, sitDown, standUp, sittingIn } from './world.js';
+import { seatPick, sitDown, standUp, heldBy, gameOn, stuck } from './world.js';
 import { startBody } from './you3d.js';
+import { initControls } from './controls.js';
 import { startOthers, whereAmI } from './others3d.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -95,6 +97,9 @@ let pong = null;           // 🍺 beer pong in the back room, likewise
 let heist = null;          // 🦹 Dave's big score, likewise
 let online = null;         // 👯 the room you share with friends, likewise
 let watching = false;      // the shared wheel is spinning and you have nothing riding on it
+let ballOut = false;       // 👯 the room's ball is rolling (wherever you are): no more bets till it drops
+let ballOutT = 0;
+let spinLabel = 'SPIN';    // what the SPIN button built into the table says
 let show = null;           // 🎡 Wheel of Misfortune, the game show that takes over the casino
 let derby = null;          // 🏁 the goat derby out back, a 3D room like the bull
 
@@ -700,6 +705,10 @@ function clearHighlights() {
 
 function placeBet(key, amount = chipValue, record = true, delay = 0, maxChips = 6) {
   if (spinning) return false;
+  if (ballOut) {
+    toast("🎡 No more bets! The room's ball is rolling. Chips down after it drops ride the next one.");
+    return false;
+  }
   if (balance < amount) {
     toast('Not enough balance: add some fake funds in the 📱 🏦 Bank');
     nudgeBank();
@@ -994,41 +1003,14 @@ function arrival(w) {
   return d < EYE_H * 1.3 ? door : spot.add(back.multiplyScalar((EYE_H * 1.3) / d));
 }
 
-/** The way across the hall from p to q (waypoints, ending at q) that keeps clear of the table and
- *  the slot machines. They ring the wheel on three sides (open to the south), so the floor's roads
- *  are the strip along the north wall, the aisles down the sides, and the open floor behind the table.
- *  (You, walking somewhere; the waiter, on his rounds.) */
+/** The way across the hall from p to q (waypoints, ending at q) down the aisles: round the pit,
+ *  between the slot banks, never through a table, a stool or a rope (floorplan.js finds it, over
+ *  everything you can't walk through). (You, walking somewhere; the waiter, on his rounds.) */
+const router = makeRouter(wheel.fp.colliders, HALL);
+// (its map of the floor's made while the browser's idle, not the first time somebody walks)
+(window.requestIdleCallback || ((fn) => setTimeout(fn, 1500)))(() => router.prepare());
 function floorRoute(p, q) {
-  const route = [];
-  const SIDE = 76;
-  const NORTH = -60;
-  const SOUTH = 28;
-  const zone = (v) => (v.x < -SIDE + 4 ? 'w' : v.x > SIDE - 4 ? 'e' : v.z < -30 ? 'n' : 's');
-  const hub = (x, z) => route.push(new THREE.Vector3(x, 0, z));
-  const a = zone(p);
-  const b = zone(q);
-  const sx = (v) => (v.x < 0 ? -SIDE : SIDE);
-  const roadZ = (z) => (z === 'n' ? NORTH : SOUTH);
-  if (a !== b) {
-    if ((a === 'n' || a === 's') && (b === 'n' || b === 's')) {
-      // north to south (or back): down whichever side aisle is nearer
-      const x = (p.x + q.x) / 2 < 0 ? -SIDE : SIDE;
-      hub(p.x, roadZ(a));
-      hub(x, roadZ(a));
-      hub(x, roadZ(b));
-    } else if (a === 'n' || a === 's') {
-      hub(p.x, roadZ(a));
-      hub(sx(q), roadZ(a));
-    } else if (b === 'n' || b === 's') {
-      hub(sx(p), roadZ(b));
-    } else {
-      // one side aisle to the other: across the back of the floor
-      hub(sx(p), SOUTH);
-      hub(sx(q), SOUTH);
-    }
-  } else if (a === 'n' || a === 's') hub(p.x, roadZ(a)), hub(q.x, roadZ(a));
-  route.push(q.clone());
-  return route;
+  return router.route(p, q).map(({ x, z }) => new THREE.Vector3(x, 0, z));
 }
 window.casino ??= {};
 window.casino.you = wheel.fp; // you, on the floor (handy from the console)
@@ -1048,7 +1030,7 @@ wheel.onFrame((dt) => {
       disabled: el.disabled,
       hidden: el.hidden,
       pressed: el.getAttribute('aria-pressed') === 'true',
-      label: b.id === 'allInBtn' ? 'ALL IN' : b.id === 'spinBtn' ? (spinning ? 'NO MORE BETS' : 'SPIN') : text.toUpperCase() || b.label,
+      label: b.id === 'allInBtn' ? 'ALL IN' : b.id === 'spinBtn' ? spinLabel : text.toUpperCase() || b.label,
     });
   }
 });
@@ -1090,6 +1072,7 @@ function aimLabel(hit) {
   }
   if (hit.slots) return '🐉 <b>Dragon Rush</b> · through the east archway · click to walk there';
   if (hit.waiter) return '🍸 <b>The waiter</b> · click to snatch a drink off his tray';
+  if (hit.sit?.takenBy) return `${hit.sit.seatStand ? '🧍' : '🪑'} <b>Taken</b> · ${escHtml(hit.sit.takenBy)} is playing`;
   if (hit.sit) return `${hit.sit.seatLabel || (hit.sit.seatStand ? '🧍 <b>Step up</b>' : '🪑 <b>Sit down</b>')} · click, or F`;
   return '';
 }
@@ -1117,18 +1100,42 @@ wheel.fp.onPick = (ray, button) => {
 addEventListener('keydown', (e) => {
   if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
-  if (sittingIn()) {
-    const w = sittingIn();
-    if (standUp() === null) toast(w?.seatBusy || '🃏 Finish the hand first');
-    return;
-  }
+  if (document.body.classList.contains('phone-on') || document.querySelector('dialog[open]')) return;
+  if (getUp()) return;
   const w = here();
   if (w?.seatSpot && w.seat === 0) takeSeat(w);
 });
+// a friend's name, in the crosshair's label (that's markup)
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 function takeSeat(w) {
+  // 👯 one seat, one person: a friend in your room is on it (others3d.js says who)
+  if (w.takenBy) return toast(`${w.seatStand ? '🧍' : '🪑'} Taken: ${w.takenBy} is playing. Wait for them to get up.`);
   if (!sitDown(w)) return toast(w.seatStand ? '🧍 Walk up to it first' : '🪑 Walk up to the stool first');
   toast(w.seatStand ? '🧍 F · step back' : '🪑 F · stand up');
 }
+// 🚶 Getting up (F, or Esc). You can always walk away from a game, like a real table: between rounds
+// straight away; mid-round, press it again to mean it (the game says what it costs you: world.js
+// standUp). If a game's gone quiet on you for a long while, once is enough. false: nothing has you.
+let leaveAsked = 0;
+function getUp() {
+  const w = heldBy();
+  if (!w) return false;
+  const sure = performance.now() < leaveAsked;
+  const r = standUp(sure);
+  if (r === null) {
+    leaveAsked = performance.now() + 4000;
+    toast(`${w.seatBusy || '⏳ A round is on.'} Press F (or Esc) again to leave anyway${w.quitSay ? ` (${w.quitSay})` : ''}.`);
+  } else leaveAsked = 0;
+  return true;
+}
+// …and the way out's on the controls card (bottom right) the whole time a game has you, with
+// whatever else your keys and mouse do right now (controls.js)
+initControls(wheel.fp);
+// Esc with the mouse grabbed: the browser lets go of the mouse and keeps the key to itself, so
+// fpcontrols.js tells us. Sat at a game, that's getting up (mid-round, the first one asks)
+wheel.fp.onEscape = () => {
+  if (!document.querySelector('dialog[open]')) getUp();
+};
 // scroll to change chip
 wheel.renderer.domElement.addEventListener(
   'wheel',
@@ -1161,9 +1168,15 @@ document.addEventListener('keydown', (e) => {
   if (heist?.isOpen()) return heist.key(e);
   if (derby?.isOpen()) return derby.key(e);
   if (show?.isOpen()) return show.key(e);
-  // the keys go to the room you're standing in (Escape doesn't shut it round you: walk out)
+  // the keys go to the room you're standing in (Escape doesn't shut it round you: walk out. Sat at its
+  // game, Escape gets you up, the same as F)
   const room = here()?.id;
-  if (room && e.code === 'Escape') return;
+  if (room && e.code === 'Escape') {
+    // (not the Esc that let go of the mouse: fpcontrols.js already got you up for that one, onEscape)
+    const mouseEsc = wheel.fp.locked || performance.now() - (wheel.fp.unlockedAt || -1e9) < 200;
+    if (!e.repeat && !mouseEsc && !document.querySelector('dialog[open]') && getUp()) e.preventDefault();
+    return;
+  }
   if (room === 'blackjack') return blackjack.key(e);
   if (room === 'rodeo') return rodeo.key(e);
   if (room === 'pong') return pong.key(e);
@@ -1207,27 +1220,54 @@ function cantSpin() {
 
 function spin() {
   if (spinning) return;
+  if (ballOut) return toast("🎡 The room's ball is rolling. Next round in a moment.");
   const why = cantSpin();
   if (why) return toast(why);
   sound.ensure();
   setAllIn(false);
-  if (online.shared()) return online.ready(); // 👯 the room spins together: sharedRound() is next
+  // 👯 in a room there's one wheel and it's the room's: SPIN joins its round (or starts the
+  // countdown), never a second ball of your own. sharedRound() is next
+  if (online.shared()) return online.ready();
   roll(randomNumber());
 }
 
-// 👯 the shared wheel: the room server picked n, and everybody at the table gets it
-function sharedRound(n) {
+// 👯 the room's wheel: the room server picked n, and the one wheel in the hall spins to it for
+// everybody in the room, wherever they are. At the table your chips ride it (if they were down
+// before the ball went); anywhere else you see it spin from where you are, and they wait for you.
+// late: the ball went that long ago (a slow connection, or you walked in mid-spin): catch up
+function sharedRound(n, { late = 0, ride = true } = {}) {
+  if (spinning) return; // (a spin of your own from before you joined the room: it finishes first)
+  ballOut = true;
+  clearTimeout(ballOutT);
+  ballOutT = setTimeout(() => ((ballOut = false), render()), 16000); // (whatever happens to the wheel meanwhile)
   if (document.hidden || !tableIdle(bets.size > 0)) { // (with chips down, your phone can be out)
-    if (bets.size && !spinning) toast('👯 The shared wheel spun without you. Your chips stayed put.');
-    return;
+    if (bets.size) toast('👯 The shared wheel spun without you. Your chips stayed put.');
+    return watchFromAfar(n, late);
   }
-  const why = bets.size ? cantSpin() : null;
+  const why = !bets.size ? null : !ride ? '👯 That ball was already rolling when you got here. Your chips ride the next one.' : cantSpin();
   if (why) toast(why);
   watching = !bets.size || !!why;
-  roll(n, 4000); // a slow phone may need a while to find a run that really ends on n
+  roll(n, 4000, late); // a slow phone may need a while to find a run that really ends on n
 }
 
-async function roll(n, budgetMs) {
+// the room's ball, seen from across the hall (or from another room): the wheel spins and the
+// number goes up on the board, but nothing of yours is on it and nothing here waits for it
+let afar = 0;
+async function watchFromAfar(n, late) {
+  const my = ++afar;
+  // (a shorter search for the run than at the table: nobody's chips ride on this one. And in
+  // another room you see it through the archway, but you don't hear it)
+  await wheel.spin(n, 1000, late, () => !!here());
+  if (my !== afar || spinning) return; // (you left the room and spun one of your own meanwhile)
+  ballOut = false;
+  clearHighlights();
+  cells['n' + n].classList.add('winner');
+  remember(n);
+  render();
+}
+
+async function roll(n, budgetMs, late = 0) {
+  afar++;
   setAllIn(false);
   spinning = true;
   wheel.resume(); // it was paused if your phone is out
@@ -1235,7 +1275,8 @@ async function roll(n, budgetMs) {
   hideResult();
   render();
 
-  const landed = await wheel.spin(n, budgetMs);
+  const landed = await wheel.spin(n, budgetMs, late);
+  ballOut = false;
   const result = budgetMs ? n : landed; // at the shared table the server's number is the number
   if (!watching) return settle(result);
   clearHighlights();
@@ -1387,9 +1428,14 @@ function render() {
   // Stakes still on the felt count as yours until the wheel is spun
   store.set('fr.balance', spinning && !watching ? balance : balance + totalBets());
 }
+// (and the same on the button built into the table: spinLabel)
 function renderSpinBtn() {
-  const { text, off } = !spinning && online?.shared() ? online.button() : { text: spinning ? 'No more bets…' : 'SPIN', off: false };
-  $('spinBtn').disabled = spinning || off || !bets.size;
+  const { text, label, off } =
+    spinning || ballOut ? { text: 'No more bets…', label: 'NO MORE BETS', off: true } :
+    online?.shared() ? online.button() :
+    { text: 'SPIN', label: 'SPIN', off: false };
+  spinLabel = label;
+  $('spinBtn').disabled = off || !bets.size;
   if ($('spinBtn').textContent !== text) $('spinBtn').textContent = text;
 }
 
@@ -2236,7 +2282,8 @@ online = createOnline({
   onDerby: (d, id) => derby.sync(d, id),
 });
 // 👯 and everybody else in your room, walking round the casino too
-if (inWorld()) startOthers({ others: online.others, colorOf: online.colorOf });
+// (and keeps you off a stool, a cabinet or a bull a friend's already on: wing.takenBy)
+if (inWorld()) startOthers({ others: online.others, colorOf: online.colorOf, myId: online.myId });
 
 // every app on the phone (the grid, in order; dock apps sit along the bottom)
 [

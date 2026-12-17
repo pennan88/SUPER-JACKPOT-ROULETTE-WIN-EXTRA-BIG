@@ -71,7 +71,8 @@ export class RouletteWheel {
   }
 
   addLights() {
-    this.scene.add(new THREE.HemisphereLight(0xfff2dd, 0x1a1208, 0.5));
+    // the whole floor lit warm (a casino's never dark: the downlights and the hoods do the rest)
+    this.scene.add(new THREE.HemisphereLight(0xfff0dc, 0x2a1408, 0.9));
     const key = new THREE.DirectionalLight(0xffffff, 2.4);
     // over the whole table now: the wheel and the betting layout in front of you
     key.position.set(3, 14, 9);
@@ -357,8 +358,11 @@ export class RouletteWheel {
    * Spin and land on `target`. The ball's whole run is simulated up front (see
    * ballphysics.js) and then played back. Resolves with the pocket it settled in:
    * `target`, unless no run that ends there turned up within budgetMs.
+   * lateMs: the ball went that long ago (a shared spin you heard about late): the run picks up
+   * there, but always leaves a moment of it to see. quiet: () => true while it shouldn't be heard
+   * (the room's ball, and you're in another room).
    */
-  spin(target, budgetMs) {
+  spin(target, budgetMs, lateMs = 0, quiet = null) {
     const opts = {
       pocket: WHEEL_ORDER.indexOf(target),
       phi0: this.phi,
@@ -367,8 +371,9 @@ export class RouletteWheel {
     };
     const plan = planSpin({ ...opts, budgetMs }) || planSpin({ ...opts, budgetMs: 2000 });
     if (!plan) return Promise.resolve(target);
+    const skip = Math.max(0, Math.min(lateMs / 1000 || 0, plan.T - 1.5)) * 1000;
     return new Promise((resolve) => {
-      this.anim = { plan, start: performance.now(), ev: 0, resolve };
+      this.anim = { plan, start: performance.now() - skip, ev: 0, resolve, quiet };
     });
   }
 
@@ -398,12 +403,14 @@ export class RouletteWheel {
       y = fr[i * 3 + 2] + (fr[i * 3 + 5] - fr[i * 3 + 2]) * k;
       // roll speed and track position for the audio: bright on the outer track, duller down the apron
       const ro = plan.roll;
-      this.onRoll(ro[i * 2] + (ro[i * 2 + 2] - ro[i * 2]) * k, ro[i * 2 + 1] + (ro[i * 2 + 3] - ro[i * 2 + 1]) * k);
+      const hush = !!a.quiet?.();
+      if (hush) this.onRoll(0, 0);
+      else this.onRoll(ro[i * 2] + (ro[i * 2 + 2] - ro[i * 2]) * k, ro[i * 2 + 1] + (ro[i * 2 + 3] - ro[i * 2 + 1]) * k);
 
       // knocks against frets and diamonds; skip ones long gone (the tab was hidden)
       while (a.ev < plan.events.length && plan.events[a.ev].t <= t) {
         const e = plan.events[a.ev++];
-        if (t - e.t > 0.25) continue;
+        if (hush || t - e.t > 0.25) continue;
         if (e.type === 'tick') this.onTick(e.v);
         else this.onClack();
       }

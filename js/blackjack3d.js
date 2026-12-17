@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { Stage3D, texFrom } from './kitchen3d.js';
-import { buildScenery } from './scenery.js';
+import { Kit, materialSet, texture, wallRun, floorAndCeiling, credenza, frame } from './decor3d.js';
 import { buildAvatar, animateAvatar, disposeAvatar, DEFAULT_LOOK } from './avatar.js';
 
 const TABLE_Y = -0.42;
@@ -13,12 +13,16 @@ const R = 3.7; // the table's curve
 export const STOOL_TOP = FLOOR_Y + 0.62;
 const PERSON = 0.666;
 export const MY_STOOL = new THREE.Vector3(0, STOOL_TOP, 2.66);
-// your eyes, sat on it (over the front of your chest, looking down at your cards)
-const SEAT_EYE = new THREE.Vector3(0, STOOL_TOP + 2.0 * PERSON, 2.55);
-const SEAT_LOOK = new THREE.Vector3(0, -0.42, -0.2); // (the dealer's in view, your cards below)
+// your eyes, sat up on it (head over your hips, not hunched over the rail), looking down ~21°:
+// the rail's console (blackjack.js .bj-bar, at [0, -0.27, 1.8], leaning back 0.95) fits in the
+// bottom of a 62° view with a little to spare, the dealer's head under the top of it
+const SEAT_EYE = new THREE.Vector3(0, STOOL_TOP + 1.95 * PERSON, 2.78);
+const SEAT_LOOK = new THREE.Vector3(0, -0.71, -0.5);
 const BACK_Z = -1.9; // the dealer's straight edge
 export const CARD_W = 0.5;
 export const CARD_H = 0.7;
+const ROOM = 16; // the room's floor, wall to wall (main.js: its box is -8 … 8)
+const HALL_K = 2.35 / 14.8; // the hall's units in this room's (the casino's eye height is this room's)
 const SHOE = new THREE.Vector3(3.05, TABLE_Y + 0.42, -1.72);
 const DISCARD = new THREE.Vector3(-3.05, TABLE_Y + 0.11, -1.72);
 
@@ -293,9 +297,20 @@ const MADAME_LOOK = {
 
 export class BlackjackTable extends Stage3D {
   constructor(container, { highLimit = false } = {}) {
-    super(container, 40);
+    // a person's field of view, not a lens (Stage3D's resize keeps coming back to this one: at 40
+    // you sat with your nose in the felt)
+    super(container, 62);
     const s = this.scene;
-    this.scenery = buildScenery(s, this.renderer, { table: false });
+    // the room round the table: in the casino its walls, carpet and ceiling are the building's
+    // (hall3d.js); this is what's in it (and, on its own, the walls too)
+    s.background = new THREE.Color(0x0c0410);
+    s.fog = new THREE.Fog(0x0c0410, 16, 52);
+    // warm light off the room's lamps, either side of the dealer
+    for (const [c, x] of [[0xffb070, -10], [0xff8a7a, 10]]) {
+      const l = new THREE.PointLight(c, 22, 22, 1.5);
+      l.position.set(x, 3, -6);
+      s.add(l);
+    }
     s.add(new THREE.HemisphereLight(0xfff2dd, 0x1a1208, 0.6));
     const key = new THREE.SpotLight(0xfff0dd, 120, 22, 0.6, 0.5, 1.2);
     key.position.set(0, 8, 2.5);
@@ -310,6 +325,7 @@ export class BlackjackTable extends Stage3D {
 
     this.highLimit = highLimit;
     this.buildTable();
+    this.buildRoom();
     this.faces = new Map(); // card textures, made once
     this.backTex = texFrom(cardBack(), this.renderer);
     this.edgeMat = new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 0.6 });
@@ -326,8 +342,6 @@ export class BlackjackTable extends Stage3D {
     this.reach = 0; // 0..1, how far the dealer's arm is out (dealing)
 
     // the game's view: your own eyes, sat on your stool (a person's field of view, not a lens)
-    this.camera.fov = 62;
-    this.camera.updateProjectionMatrix();
     this.camera.position.copy(SEAT_EYE);
     this.lookAt = SEAT_LOOK.clone();
     this.camera.lookAt(this.lookAt);
@@ -406,27 +420,10 @@ export class BlackjackTable extends Stage3D {
     const trimPts = pts.map((p) => p.clone().setY(TABLE_Y + 0.005).sub(new THREE.Vector3(0, 0, 0)).multiply(new THREE.Vector3(0.975, 1, 1)));
     const trim = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(trimPts.map((p) => new THREE.Vector3(p.x, p.y, BACK_Z + (p.z - BACK_Z) * 0.975))), 96, 0.018, 6), new THREE.MeshStandardMaterial({ color: 0xe8c35a, metalness: 1, roughness: 0.25 }));
     s.add(trim);
-    // a carpet under the table, for the dealer and the players to stand on
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const g = c.getContext('2d');
-    g.fillStyle = '#3a0c16';
-    g.fillRect(0, 0, 256, 256);
-    g.strokeStyle = 'rgba(232, 195, 90, 0.35)';
-    g.lineWidth = 3;
-    for (let i = 0; i < 256; i += 64) {
-      g.beginPath();
-      g.moveTo(i + 32, 0);
-      g.lineTo(i + 64, 32);
-      g.lineTo(i + 32, 64);
-      g.lineTo(i, 32);
-      g.closePath();
-      g.stroke();
-    }
-    const carpetTex = texFrom(c, this.renderer);
-    carpetTex.wrapS = carpetTex.wrapT = THREE.RepeatWrapping;
-    carpetTex.repeat.set(10, 10);
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(11, 64), new THREE.MeshStandardMaterial({ map: carpetTex, roughness: 0.95 }));
+    // the carpet, wall to wall (the casino's: one tile is 50 of the hall's units, 7.9 of ours)
+    const carpetTex = texture('carpet', { repeat: [ROOM / 7.94, ROOM / 7.94] });
+    carpetTex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM, ROOM), new THREE.MeshStandardMaterial({ map: carpetTex, color: 0xd8c8c0, roughness: 1 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = FLOOR_Y;
     floor.receiveShadow = true;
@@ -461,6 +458,71 @@ export class BlackjackTable extends Stage3D {
     discard.position.copy(DISCARD);
     discard.rotation.y = 0.5;
     s.add(discard);
+  }
+
+  /**
+   * What hangs over the table and stands on it: a brass-and-mahogany lamp hood over the felt, lit
+   * underneath, and the table's limit sign. On its own (not built into the casino) it also puts up
+   * the salon's walls, ceiling and sideboard, which in the casino are the building's (hall3d.js).
+   */
+  buildRoom() {
+    const s = this.scene;
+    const mats = materialSet();
+    const kit = new Kit();
+    const top = FLOOR_Y + 46 * HALL_K; // the ceiling
+    // the hood: a long mahogany box on brass rods, a warm diffuser underneath (out of your view
+    // sat down: it's over the dealer's head, up where a real one hangs)
+    const hy = 2.45;
+    kit.box('wood', 3.3, 0.34, 1.0, 0, hy + 0.17, -0.35);
+    kit.box('gold', 3.42, 0.07, 1.12, 0, hy, -0.35);
+    kit.box('lamp', 3.1, 0.02, 0.82, 0, hy - 0.04, -0.35, 0xffe4b8);
+    for (const x of [-1.2, 1.2]) kit.add('gold', new THREE.CylinderGeometry(0.012, 0.012, top - hy - 0.34, 6).translate(x, (top + hy + 0.34) / 2, -0.35));
+    kit.build(s, mats);
+
+    // the limit sign, a little lit placard by the discard tray
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = '#0c0a10';
+    g.fillRect(0, 0, 256, 128);
+    g.strokeStyle = '#e8c35a';
+    g.lineWidth = 4;
+    g.strokeRect(6, 6, 244, 116);
+    g.fillStyle = '#e8c35a';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = 'bold 30px Georgia, serif';
+    g.fillText('BLACKJACK', 128, 42);
+    g.fillStyle = '#fff6e0';
+    g.font = 'bold 34px Georgia, serif';
+    g.fillText(this.highLimit ? '$100 – $5,000' : '$5 – $500', 128, 88);
+    const placard = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.22), new THREE.MeshBasicMaterial({ map: texFrom(c, this.renderer), toneMapped: false }));
+    placard.position.set(-2.25, TABLE_Y + 0.15, -1.55);
+    placard.rotation.set(-0.25, 0.45, 0);
+    s.add(placard);
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.12), new THREE.MeshStandardMaterial({ color: 0xe8c35a, metalness: 1, roughness: 0.3 }));
+    stand.position.set(-2.25, TABLE_Y + 0.02, -1.56);
+    stand.rotation.y = 0.45;
+    s.add(stand);
+
+    if (this.wing) return;
+    // on its own: the salon, built in the hall's units and shrunk to this room's
+    const room = new THREE.Group();
+    room.scale.setScalar(HALL_K);
+    room.position.y = FLOOR_Y + 8 * HALL_K; // (the hall's carpet is at y = -8)
+    s.add(room);
+    const shell = new Kit();
+    const B = ROOM / 2 / HALL_K;
+    const H = 46;
+    const walls = { floor: -8, h: H, theme: 'casino', cove: 0x3fa9ff, door: 22 };
+    wallRun(shell, { ax: -B, az: -B, bx: B, bz: -B, n: [0, 1], keep: [[-22, 22]], ...walls });
+    wallRun(shell, { ax: -B, az: B, bx: B, bz: B, n: [0, -1], gaps: [[0, 16]], ...walls });
+    wallRun(shell, { ax: -B, az: -B, bx: -B, bz: B, n: [1, 0], ...walls });
+    wallRun(shell, { ax: B, az: -B, bx: B, bz: B, n: [-1, 0], ...walls });
+    floorAndCeiling(shell, { x0: -B, z0: -B, x1: B, z1: B, floor: -8, h: H, theme: 'casino' });
+    credenza(shell, frame(0, -8, -B + 1, 0, 1), 30);
+    shell.build(room, mats);
   }
 
   faceTex(rank, suit) {
@@ -733,7 +795,6 @@ export class BlackjackTable extends Stage3D {
   }
 
   update(dt, t) {
-    this.scenery.update(t, dt);
     if (this.dealerEmote && t > this.emoteUntil) this.dealerEmote = null;
     animateAvatar(this.dealer, t, { emote: this.dealerEmote });
     for (const b of this.bots) {
