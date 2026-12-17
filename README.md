@@ -241,6 +241,8 @@ Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into y
 Open **👯 Friends** on your phone, pick a name, open a room and send the invite link, plus the **secret code** you need to play online (the link doesn't contain it). Already have the secret code? **🚪 Open rooms** shows who's playing, and one tap gets you in (so everyone with the code can see your room too). Once you're in, everyone sees:
 - **🏆 Who's winning**: ranked by what they've won or lost since they walked in (not by balance, because the fake card exists), with everyone's chips, wallet and where in the casino they are.
 - **📣 What's going on**: who just lost $5,000 on 17.
+- **🧑 Faces**: everyone in the list is their own 3D character, so your crown and your gold suit finally get seen.
+- **💬 Room chat**: **💬 Messages** gets a thread for your room. Type, and everyone in it gets it (with a buzz and a little pop-up if their phone is away). The room server only remembers the last 30 messages, in memory: when everybody leaves, the chat is gone.
 - **🎡 The shared wheel**: everyone's chips are on your table as little coloured markers. Press **SPIN** when you're ready: the rest get 15 seconds, or less once everyone's ready, and the same number lands for all of you. Prefer your own wheel? Switch it off and stay on the leaderboard.
 
 Nothing about you is sent anywhere until you join a room (looking at the open rooms only sends the secret code). Everyone's money is still kept in their own browser, so yes, your friends can cheat. They're your friends.

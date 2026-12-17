@@ -1567,6 +1567,7 @@ phone = createPhone({
     !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-show'].some((c) => document.body.classList.contains(c)),
   roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen() && !rodeo?.isOpen() && !pong?.isOpen() && !derby?.isOpen(),
   bannersOn: () => prefs.banners,
+  room: () => online?.chat(),
 });
 
 // ---------- 📱 drunk dialing, beer goggles and the regrets (your phone, unsupervised) ----------
@@ -1846,6 +1847,7 @@ online = createOnline({
   sound,
   toast,
   phone: () => phone,
+  look: () => settings.look(),
   state: () => ({
     chips: balance + totalBets(),
     wallet: wallet.cash(),
