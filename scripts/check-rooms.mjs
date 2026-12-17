@@ -102,6 +102,41 @@ const { pass } = await (await enter(A, ' lucky 17 ')).json();
 assert.ok(!pass.includes('lucky'));
 assert.equal(await knock(A, ''), 401);
 assert.equal(await knock(B, pass), 401); // somebody else's pass is no good
+
+// the list of rooms: only with your own pass, and nothing in it but codes and names
+const list = (t, pass) => fetch(`${door}../list`, { method: 'POST', body: JSON.stringify({ t, pass }) });
+const listed = async () => (await list(A, pass)).text();
+const sit = async (t) => {
+  const ctl = new AbortController();
+  const { pass } = await (await enter(t, 'lucky 17')).json();
+  assert.equal((await fetch(`${door}events?t=${t}&pass=${pass}`, { signal: ctl.signal })).status, 200);
+  return () => ctl.abort();
+};
+assert.equal(await listed(), '{"rooms":[]}'); // getting a pass doesn't open a room
+const seats = [await sit(A)];
+await fetch(`${door}state`, { method: 'POST', body: JSON.stringify({ t: A, name: 'Al', chips: 5 }) });
+for (const [t, p] of [[A], [A, ''], [A, { toString: 1 }], [B, pass]]) {
+  const r = await list(t, p);
+  assert.equal(r.status, 401);
+  assert.equal(await r.text(), '');
+}
+assert.equal((await list('short', pass)).status, 400);
+assert.equal((await fetch(`${door}../list`)).status, 405);
+assert.equal(await listed(), '{"rooms":[{"code":"TEST","names":["Al"],"full":false}]}'); // all of it: no token
+for (let i = 10; i < 29; i++) seats.push(await sit(`crowd-of-people${i}`));
+assert.equal(await listed(), '{"rooms":[{"code":"TEST","names":["Al"],"full":true}]}');
+for (const leave of seats) leave();
+for (const end = Date.now() + 1500; (await listed()) !== '{"rooms":[]}'; ) assert.ok(Date.now() < end, 'an empty room is still listed');
+
+// nonsense gets a 400, never a crash (that would take every room down)
+const evil = { toString: 1, valueOf: 1 };
+assert.equal((await enter(A, evil)).status, 400);
+assert.equal(await a.post('state', { name: evil }), 400);
+assert.equal(await a.post('state', { bets: [[evil, 5]] }), 400);
+const raw = await new Promise((ok, no) => http.get({ port: locked.address().port, path: '//' }, ok).on('error', no));
+assert.equal(raw.statusCode, 400);
+raw.resume();
+
 assert.equal(await knock(A, pass), 200);
 locked.closeAllConnections();
 locked.close();

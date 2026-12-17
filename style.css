@@ -4221,6 +4221,10 @@ body.reduce-motion :is(.gs-onair, .gs-banner) { transition: none; }
 .on-toggle[aria-checked="true"] i::after { transform: translateX(18px); }
 .on-join { display: flex; flex-direction: column; gap: 12px; }
 .on-or { margin: 0; text-align: center; color: var(--muted); font-size: 12px; }
+.on-join h4 { display: flex; justify-content: space-between; margin-bottom: 0; }
+.on-join .st-note { margin: 0; }
+.on-look:empty { display: none; }
+.on-rooms small { overflow-wrap: anywhere; }
 @media (max-width: 700px) {
   .on-bar { flex-wrap: wrap; gap: 4px 12px; }
   .on-bar small { flex-basis: 100%; }
