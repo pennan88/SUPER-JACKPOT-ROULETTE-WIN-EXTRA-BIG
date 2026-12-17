@@ -1523,6 +1523,20 @@ export class AvatarStage extends Stage3D {
   }
 }
 
+/** Just what other people can see of a look, each part checked against what exists (it may come from another browser). */
+export function publicLook(look) {
+  const out = {};
+  for (const [k, opts] of Object.entries(BASE)) {
+    const v = look?.[k];
+    out[k] = opts.some((o) => (Array.isArray(o) ? o[0] : o) === v) ? v : DEFAULT_LOOK[k];
+  }
+  for (const k of ['top', 'hat', 'glasses', 'neck', 'held', 'back', 'tattoo']) {
+    const v = look?.[k];
+    out[k] = CATALOG.some((c) => c.slot === k && c.id === v) ? v : DEFAULT_LOOK[k] ?? null;
+  }
+  return out;
+}
+
 // ---------- a portrait of your character (for the top-right button) ----------
 let portraitRenderer = null;
 let portraitEnv = null;

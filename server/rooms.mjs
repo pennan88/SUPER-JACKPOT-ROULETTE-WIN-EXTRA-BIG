@@ -2,11 +2,13 @@
 // Plain node, no dependencies: `SECRET_CODE=… node server/rooms.mjs` (PORT, default 8080). The dev server mounts it too.
 //
 //   POST /rooms/CODE/enter            { t, secret } → { pass }, if the secret code is right (401 if not)
-//   GET  /rooms/CODE/events?t=TOKEN&pass=PASS   server-sent events: `hello` { id }, then a `room` snapshot on every change
+//   GET  /rooms/CODE/events?t=TOKEN&pass=PASS   server-sent events: `hello` { id }, then a `room` snapshot on every change,
+//                                     and `chat` [messages]: the room's last 30 on connect, then each new one
 //   POST /rooms/CODE/state            { t, name, chips, wallet, won, place, seat, bets, news }
 //   POST /rooms/CODE/spin             { t }  "I'm ready": starts the countdown, or spins if everyone is
 //   POST /rooms/CODE/derby            { t, goat: { name, speed, stamina, stub, hat, coat, pep } } enter (or update) your goat;
 //                                     { t } just open the countdown (to bet); { t, leave: true } out of the queue
+//   POST /rooms/CODE/chat             { t, text } say something to the room (kept in memory: the last 30, gone when the room empties)
 //   POST /rooms/list                  { t, pass } → { rooms: [{ code, names, full }] }, newest first (the pass from any /enter)
 //   GET  /healthz
 //
@@ -25,6 +27,8 @@ const MAX_PLAYERS = 20;
 const MAX_LISTED = 50; // note: the newest 50 rooms, no paging. Add it if there are ever more
 const MAX_BODY = 16 * 1024;
 const FEED = 20;
+const CHAT = 30;
+const CHAT_GAP = 500; // ms between two messages from one player
 const PLACES = new Set(['roulette', 'slots', 'blackjack', 'rodeo', 'pong', 'heist', 'show']);
 const GAMES = new Set(['roulette', 'slots', 'blackjack', 'rodeo', 'pong', 'arcade', 'show']);
 const LANES = 6; // js/goat-math.js
@@ -53,6 +57,12 @@ const cleanGoat = (g) => ({
   pep: Number.isInteger(g.pep) ? Math.max(0, Math.min(PEP_MAX, g.pep)) : 0,
 });
 const seed = () => randomInt(2 ** 32);
+// 💬 chat: plain text (the browsers never put it in as markup), one line, 200 characters
+const cleanText = (v) => [...String(v ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 200).join('');
+// 🧑 how you look: short ids and colours only; each browser checks them against its own catalog
+const LOOK = ['skin', 'hair', 'hairColor', 'facial', 'face', 'shirt', 'build', 'pants', 'shoes', 'top', 'hat', 'glasses', 'neck', 'held', 'back', 'tattoo'];
+const cleanLook = (v) =>
+  v && typeof v === 'object' ? Object.fromEntries(LOOK.map((k) => [k, typeof v[k] === 'string' && /^#?[\w-]{1,24}$/.test(v[k]) ? v[k] : null])) : null;
 
 const hmac = (key, text) => createHmac('sha256', key).update(text).digest('hex');
 const same = (a, b) => timingSafeEqual(Buffer.from(hmac('same', a)), Buffer.from(hmac('same', b)));
@@ -195,7 +205,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     let r = rooms.get(code);
     if (!r) {
       if (rooms.size >= MAX_ROOMS) return reply(res, 503);
-      rooms.set(code, (r = { players: new Map(), feed: [], phase: 'idle', endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } }));
+      rooms.set(code, (r = { players: new Map(), feed: [], chat: [], phase: 'idle', endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } }));
     }
     let p = r.players.get(t);
     if (!p) {
@@ -209,6 +219,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     res.write('retry: 2000\n\n');
     send(res, 'hello', { id: p.id });
     send(res, 'room', snapshot(r));
+    send(res, 'chat', r.chat);
     const beat = setInterval(() => res.write(':\n\n'), 20000); // keeps proxies from hanging up
     res.on('close', () => {
       clearInterval(beat);
@@ -229,6 +240,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       seat: b.seat === true,
       bets: cleanBets(b.bets),
       goat: b.goat === true, // has one: the derby waits for them
+      look: cleanLook(b.look),
     };
     if (fresh) news(r, p, { type: 'joined' });
     for (const e of (Array.isArray(b.news) ? b.news : []).slice(0, 5)) {
@@ -238,6 +250,17 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     maybeRoll(r); // the one everybody was waiting for may have walked off
     maybeRace(r);
     changed(r);
+  }
+
+  function chat(r, p, b) {
+    const text = cleanText(b.text);
+    if (!p.state || !text) return 400;
+    if (Date.now() - (p.said || 0) < CHAT_GAP) return 429;
+    p.said = Date.now();
+    const m = { id: ++ids, from: p.id, name: p.state.name, text, at: p.said };
+    r.chat = [...r.chat, m].slice(-CHAT);
+    for (const q of r.players.values()) if (q.res) send(q.res, 'chat', [m]);
+    return 204;
   }
 
   function ready(r, p) {
@@ -286,7 +309,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     res.setHeader('Access-Control-Allow-Origin', '*'); // no cookies, and the rest needs the code: any page may play
     const url = new URL(req.url, 'http://x');
     const listing = url.pathname === '/rooms/list';
-    const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin|derby)$/.exec(url.pathname) || [];
+    const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin|derby|chat)$/.exec(url.pathname) || [];
     if (!code && !listing) return reply(res, 404);
 
     if (what === 'events') {
@@ -313,6 +336,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     const p = okToken(body?.t) && r?.players.get(body.t);
     if (!p) return reply(res, 410); // not listening (any more): the browser reconnects first
     if (what === 'derby') return reply(res, derby(r, p, body));
+    if (what === 'chat') return reply(res, chat(r, p, body));
     if (what === 'state') update(r, p, body);
     else ready(r, p);
     reply(res, 204);

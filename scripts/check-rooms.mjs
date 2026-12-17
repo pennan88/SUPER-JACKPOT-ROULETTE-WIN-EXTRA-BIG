@@ -10,7 +10,7 @@ const base = `http://localhost:${server.address().port}/rooms/`;
 async function join(code, t) {
   const ctl = new AbortController();
   const res = await fetch(`${base}${code}/events?t=${t}`, { signal: ctl.signal });
-  const me = { status: res.status, room: null, seen: [], leave: () => ctl.abort() };
+  const me = { status: res.status, room: null, seen: [], chat: [], leave: () => ctl.abort() };
   me.post = (what, body = {}) => fetch(`${base}${code}/${what}`, { method: 'POST', body: JSON.stringify({ t, ...body }) }).then((r) => r.status);
   (async () => {
     let buf = '';
@@ -21,6 +21,7 @@ async function join(code, t) {
       for (const p of parts) {
         const [, event, data] = /^event: (\w+)\ndata: (.*)$/.exec(p) || [];
         if (event === 'room') me.seen.push((me.room = JSON.parse(data)));
+        if (event === 'chat') me.chat.push(...JSON.parse(data));
       }
     }
   })().catch(() => {});
@@ -76,6 +77,28 @@ assert.deepEqual(a.room.feed.filter((f) => f.type === 'spin').map((f) => [f.name
 await until('idle', () => a.room.phase === 'idle');
 await b.post('spin');
 await until('countdown for Bo', () => a.room.phase === 'bets' && a.room.players[1].seat);
+
+// 💬 chat: everyone gets it, as text; flooding and junk get turned away; a late joiner gets the history
+assert.equal(await a.post('chat', { text: '  hi\n<b>all</b>  ' }), 204);
+assert.equal(await a.post('chat', { text: 'again' }), 429); // too fast
+assert.equal(await b.post('chat', { text: '   ' }), 400);
+assert.equal(await b.post('chat', { text: { toString: 1 } }), 400);
+assert.equal(await b.post('chat', { text: 'yo' }), 204);
+await until('the message', () => b.chat.length === 2);
+assert.deepEqual(b.chat.map((m) => [m.name, m.text]), [['Al <b>ex</b>', 'hi <b>all</b>'], ['Bo', 'yo']]);
+assert.ok(!JSON.stringify(b.chat).includes(A));
+const late = await join('TEST', 'l'.repeat(16));
+await until('the history', () => late.chat.length === 2);
+late.leave();
+await new Promise((r) => setTimeout(r, 520)); // (the flood gap)
+assert.equal(await a.post('chat', { text: 'x'.repeat(500) }), 204);
+await until('the long one', () => b.chat.length === 3);
+assert.equal(b.chat[2].text.length, 200);
+
+// 🧑 your look: ids and colours only
+await a.post('state', { name: 'Al <b>ex</b>', look: { skin: '#f1c27d', hat: 'tophat', top: '<script>', glasses: 7, extra: 'x' }, ...seat });
+await until('the look', () => b.room.players[0].look?.hat === 'tophat');
+assert.deepEqual(Object.entries(b.room.players[0].look).filter(([, v]) => v), [['skin', '#f1c27d'], ['hat', 'tophat']]);
 
 // 🏁 the goat derby, in the same room: a queue, a countdown, then one seed for everybody
 await until('derby idle', () => a.room.derby?.phase === 'idle' && Number.isInteger(a.room.derby.deal) && a.room.derby.seed === null);
