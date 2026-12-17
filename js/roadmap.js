@@ -33,6 +33,13 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
+  { v: '2.5', name: 'Brain Rot', date: 'Dec 17, 2026', items: [
+    ['🌀', 'Rot: an endless feed of very short, very stupid clips on your phone, in 3D. Dave learns a dance, Grandma unboxes a crown, a goat headbutts Preston into orbit, storytime with a goat running underneath. Swipe for the next one. You will.'],
+    ['💀', 'Edited at 3 AM: captions a word at a time, a BOOM and a zoom punch on every hit, and LIKE AND FOLLOW at the end of everything.'],
+    ['📸', 'Clips from your night: your worst loss, your goat at the derby, Dave\'s last text, your selfie falling off the wall. Read out loud by a narrator who has seen things.'],
+    ['🧠', 'Every clip costs a brain cell. They grow back while you are away. At 0%, things get weird.'],
+    ['↗️', 'Send a clip to your 👯 room. They will not watch it. New trophy: Smooth Brain (100 clips).'],
+  ] },
   { v: '2.4', name: 'Say It To My Face', date: 'Dec 17, 2026', items: [
     ['💬', 'Room chat: 💬 Messages has a thread for your 👯 room. Text everyone in it at once. Nothing is saved: when the room empties, the evidence is gone.'],
     ['🧑', 'Faces: the room list shows everyone as their own 3D character, hat and all. Finally, people can see what you spent your winnings on.'],

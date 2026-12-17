@@ -42,6 +42,7 @@ import { createGameShow } from './gameshow.js';
 import { createTable3d } from './table3d.js';
 import { createOnline } from './online.js';
 import { createGoat } from './goat.js';
+import { createReels } from './reels.js';
 import { createDerby } from './derby.js';
 import { initWorld, addWing, here, wingById, allWings, doorway, buildIn, toWorld, roomColliders, inWorld, FLOOR, EYE_H } from './world.js';
 import { Studio } from './gameshow3d.js';
@@ -2273,6 +2274,7 @@ if (inWorld()) startOthers({ others: online.others, colorOf: online.colorOf });
   rival.app,
   house.app,
   goat.app,
+  createReels({ store, sound, toast, room: () => online?.chat() }),
   settings.app('settings'),
 ].forEach((app) => phone.add(app));
 

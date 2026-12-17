@@ -24,7 +24,7 @@ const SPINS_BEFORE = 10; // spins into a session before he notices you
 const OFFERS_PER_VISIT = 3;
 const WALK = 3.6; // seconds. He has never had to hurry.
 
-const LOOK = { skin: '#ffdbac', hair: 'short', hairColor: '#e8c46a', facial: 'mustache', face: 'smirk', top: 'tux', hat: 'tophat', glasses: 'monocle', held: 'martini', build: 'slim' };
+export const LOOK = { skin: '#ffdbac', hair: 'short', hairColor: '#e8c46a', facial: 'mustache', face: 'smirk', top: 'tux', hat: 'tophat', glasses: 'monocle', held: 'martini', build: 'slim' };
 const BUSBOY = { ...LOOK, top: 'tshirt', shirt: '#dce8f6', neck: 'bowtie', hat: null, held: null, face: 'shock' }; // he kept the monocle
 
 // ---------- 💬 what he says ----------

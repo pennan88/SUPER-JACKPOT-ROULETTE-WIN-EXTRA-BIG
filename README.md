@@ -293,6 +293,9 @@ Open 🍾 Drinks → **🍺 Bar games** and Dave is waiting in the back room, si
 ### 📱 DRUNK DIALING
 Get Drunk 🥴 and your phone starts texting people by itself. Mom. Grandma. Your boss. *"I love Yoghurt."* Wasted 🤪 and it calls them, with a hang-up button the size of a crumb. Everyone at the table gets weirdly attractive (*"Grandma looking kinda 🔥 tonight"*). The next morning you see everything you sent, and Unsend fails a new way every time. Big nights end in a tattoo. **No Ragrets.**
 
+### 🌀 ROT (THE FEED)
+Open **📱 → 🌀 Rot** and scroll. Forever. An endless feed of very short 3D clips starring everybody in the casino (you included, in your own outfit): storytime ("AITB for bringing my goat to my sister's wedding?", read out loud, a goat running underneath), Dave learning a dance and doing the splits on the drop, a goat headbutting Preston into orbit, Grandma unboxing a crown, you slipping on a chip, and ads for the game you are already playing. Edited like it's 3 AM: captions a word at a time, a 💀 BOOM and a zoom punch on every hit, LIKE AND FOLLOW at the end. Some clips are **your own night** (📸): your worst loss, your goat at the derby under its own name, Dave's last text, your newest selfie falling off the wall, read out loud by a narrator who has seen things. Swipe, scroll or press ↑↓. Like (❤️), read the comments (💬) or send a clip to your 👯 room (↗️). Every new clip costs one 🧠 brain cell; they grow back while you're away (one every 2 minutes). At 0% the feed starts to melt. Watch 100 for the **Smooth Brain** trophy.
+
 ### 🐐 RAISE THE GOAT
 Win a goat on live TV, or buy one off Grandma's cousin Earl for $10. Open **📱 → 🐐 Goat**: feed it hay, cookies or a casino chip (it eats the chip), pet it, nap it, train it with a timing drill, put a tiny top hat on it. It can't die. It just gets grumpy and refuses to race. Then take it out back to the **🏁 GOAT DERBY**: six goats, one parking lot, a commentator who has seen things. Bet to win or place, enter your own goat and **scream at it** (Space). Sometimes it stops to eat the finish ribbon. Sometimes Dave runs onto the track.
 
@@ -307,7 +310,7 @@ Every bet you make (one spin, on roulette or the slots) earns **XP**. Bigger bet
 Your phone has a **🏆 Goals** app:
 
 - **Daily challenges**: three a day (the same three for everyone), like *hit a straight-up number*, *win 2 spins in a row*, *order bottle service* or *lose 5 spins (we believe in you)*. Each pays XP and wallet money; finish all three for a bonus.
-- **Achievements**: thirty-eight of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
+- **Achievements**: thirty-nine of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
 - **🎟️ Loyalty card**: one stamp for every $100 you lose. Fill all ten and redeem it: a rubber stamp slams down **REDEEMED**, the card flips over, and your prize is… **nothing**. Thank you for your loyalty.
 - **Level perks**: **🛋️ VIP booth** at level 5 (bottle service 20% off), **🎩 High-roller table** at level 10 (red velvet felt and velvet ropes around the wheel, minimum $100 a spin, ×1.5 XP), **🥂 High-limit blackjack** at level 12 (burgundy felt, a new dealer, $500 minimum, ×1.5 XP) and **🐋 Whale mode** at level 15 (enormous chips and an inflatable whale bobbing behind the wheel, minimum $1,000 a spin, ×2 XP). Switch the last three on and off whenever you like.
 
@@ -495,6 +498,7 @@ js/online.js          👯 Friends: rooms, the live leaderboard, the shared whee
 server/rooms.mjs      the room server behind it (zero dependencies, hosted separately: see Deploying)
 js/pong.js            beer pong vs Dave in the back room (+ pong3d.js, pong-math.js)
 js/drunkdial.js       drunk texts and calls, beer goggles, the regrets, tattoos (+ drunkdial-math.js)
+js/reels.js          the 🌀 Rot app: an endless feed of made-up 3D clips (+ reels-math.js, reels3d.js)
 js/goat.js           the 🐐 Goat app: your pet goat, its needs, training, hats (+ goat3d.js, goat-math.js)
 js/derby.js          the 🏁 Goat Derby: the race, the betting board, cheering
 scripts/dev-server.js tiny zero-dependency local server (not deployed)
