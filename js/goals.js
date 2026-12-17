@@ -71,6 +71,7 @@ export const ACHIEVEMENTS = [
   { id: 'primetime', name: 'Prime Time', desc: 'Walk off Wheel of Misfortune richer than you walked on', kind: 'star', tier: 'gold', on: 'show', test: (e) => e.type === 'win' },
   { id: 'goatparent', name: 'Goat Parent', desc: 'Get a goat of your own (📱 → 🐐 Goat)', kind: 'cup', tier: 'bronze', on: 'goat', test: (e) => e.type === 'adopt' },
   { id: 'thegoat', name: 'G.O.A.T.', desc: 'Win the Goat Derby with your own goat', kind: 'crown', tier: 'gold', on: 'goat', test: (e) => e.type === 'win' },
+  { id: 'brainrot', name: 'Smooth Brain', desc: 'Watch 100 clips on 🌀 Rot. In one go is fine. In one go is worse.', kind: 'chip', tier: 'silver', on: 'reels', test: (e) => e.watched >= 100 },
 ];
 const ACH_XP = 150;
 const KIND_EMOJI = { cup: '🏆', star: '⭐', chip: '🪙', bottle: '🍾', crown: '👑' };
@@ -198,7 +199,7 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
     }
     handle('spin', e);
   });
-  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame', 'rival', 'rodeo', 'house', 'drunkdial', 'tattoo', 'dream', 'pong', 'heist', 'show', 'goat']) on(name, (e) => handle(name, e));
+  for (const name of ['drink', 'selfie', 'food', 'cashout', 'buy', 'freespins', 'dishes', 'broke', 'level', 'blackjack', 'ufo', 'girlfriend', 'happening', 'shame', 'rival', 'rodeo', 'house', 'drunkdial', 'tattoo', 'dream', 'pong', 'heist', 'show', 'goat', 'reels']) on(name, (e) => handle(name, e));
 
   // ---------- perks ----------
   const unlocked = (p) => levels.level() >= p.level;

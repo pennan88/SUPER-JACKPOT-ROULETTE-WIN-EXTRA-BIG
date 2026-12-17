@@ -40,6 +40,7 @@ import { createDream } from './dream.js';
 import { createGameShow } from './gameshow.js';
 import { createOnline } from './online.js';
 import { createGoat } from './goat.js';
+import { createReels } from './reels.js';
 import { createDerby } from './derby.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -1911,6 +1912,7 @@ online = createOnline({
   rival.app,
   house.app,
   goat.app,
+  createReels({ store, sound, toast, room: () => online?.chat() }),
   settings.app('settings'),
 ].forEach((app) => phone.add(app));
 
