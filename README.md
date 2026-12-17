@@ -227,7 +227,7 @@ Close the tab while you're drunk and the next time you open it, you **wake up in
 Drink the $5 water to feel fine, or put your sunglasses on and go back to the casino **hungover**: for a minute everything is too bright, throbbing, and every sound is too loud.
 
 ### 📱 YOUR PHONE
-Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into your hand, tilting as you move. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap.
+Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into your hand, tilting as you move. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap. It works **mid-game** too: the wheel, the reels and the goats keep going while you text, the bull, beer pong and the heist wait for you.
 
 - **🗺️ Map**: the whole casino floor as a little **3D diorama**: the roulette table with its wheel spinning, the Dragon Rush cabinets flashing, Dave hanging around, and **you**, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail, then the phone goes away and you're in. The 🃏 blackjack table and 🐂 Ol' Payout are on the floor too.
 - **🏦 Bank**: your casino chips and your wallet, cashing out, and adding fake funds (below).

@@ -800,7 +800,7 @@ export function createVip({ button, sound, music, musicOn, toast, booze, getBala
     el.querySelector('.vp-end').addEventListener('click', () => end());
 
     const onKey = (e) => {
-      if (el.classList.contains('mini') || e.repeat) return;
+      if (el.classList.contains('mini') || e.repeat || document.body.classList.contains('phone-on')) return;
       if (e.code === 'KeyT') return tapBeat();
       if (e.code === 'Escape') end();
       if (e.code === 'Space' || e.code === 'Escape') {

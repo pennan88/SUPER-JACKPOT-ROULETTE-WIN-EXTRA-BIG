@@ -82,6 +82,8 @@ export function createMap({ sound, toast, here, go, blocked = () => '', look, da
     map.travel(p.id, () => {
       clearInterval(steps);
       walking = false;
+      const late = blocked(p.id); // the shared wheel may have started while you walked
+      if (late) return redraw(), toast(late);
       sound.blip(1568, 0.12, 'sine', 0.09);
       go(p.id);
     });
