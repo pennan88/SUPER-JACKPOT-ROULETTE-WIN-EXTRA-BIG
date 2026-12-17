@@ -33,7 +33,7 @@ const FEET = 1.53 * SCALE; // root height that puts your shoes on the floor
 const LOW_Y = 0.3;
 const HIGH_Y = 1.4;
 const REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
-const GRANDMA = { ...DEFAULT_LOOK, skin: '#f1c27d', hair: 'bun', hairColor: '#d9d9d9', face: 'grin', top: 'bathrobe', shirt: '#b8a0d8', glasses: 'monocle', build: 'slim', hat: 'balaclava' };
+export const GRANDMA = { ...DEFAULT_LOOK, skin: '#f1c27d', hair: 'bun', hairColor: '#d9d9d9', face: 'grin', top: 'bathrobe', shirt: '#b8a0d8', glasses: 'monocle', build: 'slim', hat: 'balaclava' };
 const GUARD = { ...DEFAULT_LOOK, skin: '#8d5524', hair: 'buzz', top: 'tux', shirt: '#1f1f24', glasses: 'shutters', hat: 'cap', face: 'cool', build: 'big' };
 const WAITER = { ...DEFAULT_LOOK, skin: '#e0ac69', hair: 'short', hairColor: '#1c120c', facial: 'mustache', top: 'tux', neck: 'bowtie', face: 'shock' };
 
