@@ -6,16 +6,8 @@ import assert from 'node:assert/strict';
 import {
   newGoat, decay, mood, refuses, feed, pet, nap, train, trainGain, canTrain, goatLevel, cleanName, FOODS, DRILLS, NEED_FLOOR, AWAY_CAP_H,
   makeField, goatRunner, newRace, stepRace, cheer, simulate, chances, board, price, settle, purse, raceXp, TRACK, EDGE, LANES, MAX_ODDS, CHEER, RACE_COST,
+  seeded, roomField, roomRace,
 } from '../js/goat-math.js';
-
-function seeded(a) {
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 const rng = seeded(42);
 const H = 3.6e6;
 const inBounds = (g) => ['hunger', 'happy', 'energy', 'speed', 'stamina', 'stub'].every((k) => g[k] >= 0 && g[k] <= 100);
@@ -94,6 +86,30 @@ assert.deepEqual([purse(0) > purse(1), purse(2)], [true, 0]);
   assert.ok(cheer(r) && (r.runners[0].cool = 0, !cheer(r)), 'out of cheers');
   assert.equal(goatRunner({ ...newGoat('t', 0, rng), energy: RACE_COST.energy }).cheers, 0, 'no energy, no cheers');
   assert.ok(goatRunner({ ...newGoat('t', 0, rng), energy: 100 }).cheers <= CHEER.max);
+}
+
+// ---------- 👯 online: the same seed and entrants are the same race, in every browser ----------
+{
+  const entrants = [
+    { id: 7, owner: 'Sam', lane: 2, name: 'Mr. Horns', speed: 70, stamina: 55, stub: 30, hat: 'crown', coat: '#2b2622', pep: 3 },
+    { id: 9, owner: 'You', lane: 5, name: 'Baaad Romance', speed: 60, stamina: 70, stub: 20, hat: null, coat: '#f2ede0', pep: 0 },
+  ];
+  const a = roomField(1234, entrants, 7);
+  const b = roomField(1234, entrants, 9); // whose browser it is changes nothing but `you`
+  assert.deepEqual(a.map((r) => r.name), b.map((r) => r.name));
+  assert.deepEqual([a[2].name, a[2].owner, a[5].pid, a[2].you, b[2].you], ['Mr. Horns', 'Sam', 9, true, false]);
+  assert.equal(a.length, LANES);
+  const run = (f, s) => {
+    const r = roomRace(f, s);
+    return JSON.stringify([r.order, r.events, r.runners.map((x) => [x.x, x.done, x.cheers])]);
+  };
+  assert.equal(run(a, 99), run(b, 99), 'same seed, same entrants: the identical race');
+  assert.equal(run(a, 99), run(roomField(1234, entrants), 99));
+  assert.ok(roomRace(a, 99).events.some((e) => e.type === 'cheer' && e.i === 2), 'the pep talk is cheered');
+  const winners = new Set();
+  for (let s = 0; s < 40; s++) winners.add(roomRace(a, s).order[0]);
+  assert.ok(winners.size > 1, 'different seeds, different races');
+  assert.notDeepEqual(roomField(1, []).map((r) => r.name), roomField(2, []).map((r) => r.name));
 }
 
 // ---------- your goat: training helps, but it's never a sure thing ----------

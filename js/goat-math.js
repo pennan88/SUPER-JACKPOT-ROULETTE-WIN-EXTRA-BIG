@@ -6,9 +6,23 @@
 // the chance UP a couple of standard errors before taking the house's cut. Betting on an NPC goat
 // is priced as if your goat isn't cheered at all (best case for them), betting on yours as if you
 // cheer perfectly. Either way the board keeps EDGE and then some.
+//
+// Online, everybody in the room runs the same race from the server's seed: everything random in a
+// race comes from the rng passed in, and the sums are plain + − × ÷ (no Math.log or Math.cos, which
+// may differ in the last digit from one browser to the next).
 
 export const clamp = (v, a = 0, b = 100) => Math.max(a, Math.min(b, v));
 const pick = (a, rng) => a[Math.floor(rng() * a.length)];
+
+/** A seeded rng (mulberry32): the same seed, the same numbers, in every browser. */
+export function seeded(a) {
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 // ---------- 🐐 the goat ----------
 export const NAMES = ['Gary', 'Bleatrice', 'Goatbert', 'Sir Chews-a-Lot', 'Lady Gruff', 'Pickles', 'Big Lenny', 'Toast', 'Princess Hooves', 'Kevin', 'Vincent van Goat', 'Margaret', 'Doug', 'Buttercup', 'Mr. Horns'];
@@ -199,7 +213,7 @@ export function newRace(field, rng = Math.random) {
     runners: field.map((r) => ({
       ...r,
       x: 0,
-      form: 1 + gauss(rng) * 0.06, // some days you're a goat, some days you're a GOAT
+      form: 1 + (rng() + rng() + rng() - 1.5) * 0.12, // some days you're a goat, some days you're a GOAT
       stop: 0,
       boost: 0,
       cool: 0,
@@ -209,13 +223,8 @@ export function newRace(field, rng = Math.random) {
   };
 }
 
-function gauss(rng) {
-  return Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
-}
-
-/** Cheer your goat on: a burst of speed, or it snaps out of whatever it stopped to eat. */
-export function cheer(race) {
-  const r = race.runners.find((x) => x.you);
+/** Cheer your goat (or runner r) on: a burst of speed, or it snaps out of whatever it stopped to eat. */
+export function cheer(race, r = race.runners.find((x) => x.you)) {
   if (!r || race.over || r.done !== null || r.cool > 0 || r.cheers <= 0) return false;
   r.cheers--;
   r.cool = CHEER.cool;
@@ -225,14 +234,16 @@ export function cheer(race) {
   return true;
 }
 
-/** The bot that prices your goat's bets: cheers the moment it stops, otherwise saves one for the run-in. */
+/** The bot that cheers for every goat with cheers left (pricing your goat's bets; an online pep talk):
+ * the moment it stops, otherwise saving one for the run-in. */
 function botCheer(race) {
-  const r = race.runners.find((x) => x.you);
-  if (!r || r.cool > 0 || r.cheers <= 0 || r.done !== null) return;
-  if (r.stop > 0 || r.cheers > 1 || r.x > TRACK * 0.7) cheer(race);
+  for (const r of race.runners) {
+    if (r.cool > 0 || r.cheers <= 0 || r.done !== null) continue;
+    if (r.stop > 0 || r.cheers > 1 || r.x > TRACK * 0.7) cheer(race, r);
+  }
 }
 
-/** One tick (DT seconds). auto: 'cheer' runs the pricing bot for your goat. */
+/** One tick (DT seconds). auto: 'cheer' runs the cheering bot. */
 export function stepRace(race, rng = Math.random, auto = null) {
   if (race.over) return;
   if (auto === 'cheer') botCheer(race);
@@ -333,14 +344,35 @@ export function price(p, n, min = 1.1) {
   return Math.max(min, Math.min(MAX_ODDS, Math.floor(((1 - EDGE) / up) * 10) / 10));
 }
 
-/** The betting board: { win, place } decimal odds per lane. */
+/** The betting board: { win, place } decimal odds per lane. Each lane is priced on whichever is
+ * better for it: nobody cheered, or every goat with cheers cheered perfectly. */
 export function board(field, n = 1500, rng = Math.random) {
-  const quiet = chances(field, n, rng); // your goat not cheered: best for everyone else
-  const loud = field.some((r) => r.you && r.cheers) ? chances(field, n, rng, 'cheer') : quiet;
-  return field.map((r, i) => {
-    const c = r.you ? loud : quiet;
-    return { win: price(c.win[i], n), place: price(c.place[i], n, 1.05) };
-  });
+  const quiet = chances(field, n, rng);
+  const loud = field.some((r) => r.cheers) ? chances(field, n, rng, 'cheer') : quiet;
+  return field.map((r, i) => ({
+    win: price(Math.max(quiet.win[i], loud.win[i]), n),
+    place: price(Math.max(quiet.place[i], loud.place[i]), n, 1.05),
+  }));
+}
+
+/** 👯 The online field: computer goats dealt from the room's `deal`, then friends' goats in the lanes
+ * the server gave them (entrants: [{ id, owner, lane, name, speed, stamina, stub, hat, coat, pep }]). */
+export function roomField(deal, entrants, me = -1) {
+  const rng = seeded(deal);
+  const field = makeField(null, rng).map((r) => ({ ...r, wear: rng() < 0.5 ? pick(['party', 'shades', 'bell', 'tophat'], rng) : null }));
+  for (const e of entrants) {
+    const { color } = field[e.lane];
+    field[e.lane] = { name: e.name, color, coat: e.coat, wear: e.hat, speed: e.speed, stamina: e.stamina, stub: e.stub, cheers: e.pep, you: e.id === me, owner: e.owner, pid: e.id };
+  }
+  return field;
+}
+
+/** A whole online race from the seed: the same in every browser (pep talks are cheered by the bot). */
+export function roomRace(field, seed) {
+  const rng = seeded(seed);
+  const race = newRace(field, rng);
+  while (!race.over) stepRace(race, rng, 'cheer');
+  return race;
 }
 
 /** What the race pays: bets is [{ lane, kind: 'win' | 'place', amount, odds }]. */

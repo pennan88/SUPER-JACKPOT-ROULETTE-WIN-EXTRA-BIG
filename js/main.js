@@ -1730,6 +1730,7 @@ const goat = createGoat({
   onWallet: () => render(),
   dave,
   openDerby: () => openDerby({ enterGoat: true }),
+  queue: () => derby?.queue(),
 });
 derby = createDerby({
   sound,
@@ -1737,6 +1738,7 @@ derby = createDerby({
   goat,
   gf,
   dave,
+  online: () => online,
   getBalance: () => balance,
   adjust: (delta) => {
     balance += delta;
@@ -1850,10 +1852,12 @@ online = createOnline({
     place: place(),
     here: place() === 'roulette' && !document.hidden && !document.body.classList.contains('phone-on'),
     bets: [...bets],
+    goat: goat.has(),
   }),
   onRound: sharedRound,
   onTick: renderSpinBtn,
   cellOf: (key) => (Object.hasOwn(cells, key) ? cells[key] : null),
+  onDerby: (d, id) => derby.sync(d, id),
 });
 
 // every app on the phone (the grid, in order; dock apps sit along the bottom)

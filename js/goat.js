@@ -38,8 +38,9 @@ const DAVE_ADOPT = ['bro u got a GOAT??', 'can i borrow the goat', 'not for anyt
  * @param wallet       the wallet: cash(), spend(v)
  * @param onWallet()   the wallet changed: redraw the top bar
  * @param openDerby()  walk out back to the track
+ * @param queue()      👯 your room's derby queue: { phase, left, entrants } (null: not in a room)
  */
-export function createGoat({ store, sound, toast, phone, take, give, wallet, onWallet, dave, openDerby }) {
+export function createGoat({ store, sound, toast, phone, take, give, wallet, onWallet, dave, openDerby, queue }) {
   let g = store.get('fr.goat', null);
   const save = () => g && store.set('fr.goat', g);
   const now = () => Date.now();
@@ -238,6 +239,9 @@ export function createGoat({ store, sound, toast, phone, take, give, wallet, onW
     } else if (panel === 'rename') {
       p = `<div class="gt-row"><input class="gt-name-in" maxlength="${NAME_MAX}" aria-label="Goat name"><button type="button" class="btn" data-gt="rename">Rename</button></div>`;
     }
+    // names in the queue went through cleanName: no markup characters
+    const q = queue?.();
+    const queued = !q ? '' : q.phase === 'racing' ? '🏁 A race is running right now. Next one soon.' : q.entrants.length ? `${q.entrants.map((e) => `${WEAR[e.hat]?.emoji || '🐐'} ${e.owner}'s ${e.name}`).join(' · ')}${q.phase === 'open' ? ` · off in ${q.left}s` : ''}` : 'Nobody in the queue yet. Be the first.';
     const cups = g.trophies.slice(0, 12).map((t) => ['🥇', '🥈', '🥉'][t.place - 1]).join('');
     return `
       <div class="gt-head"><b class="gt-name"></b><span>Lv ${goatLevel(g.xp)} · ${MOOD_EMOJI[m]} ${m}</span></div>
@@ -253,7 +257,8 @@ export function createGoat({ store, sound, toast, phone, take, give, wallet, onW
         <button type="button" class="btn${panel === 'rename' ? ' on' : ''}" data-gt="panel:rename">✏️ Rename</button>
       </div>
       ${p}
-      <button type="button" class="btn gold gt-wide gt-derby" data-gt="derby">🏁 Goat Derby${no ? ` <small>(it's ${no} tonight: bet only)</small>` : ''}</button>
+      <button type="button" class="btn gold gt-wide gt-derby" data-gt="derby">${q ? '🏁 Online derby: race your friends' : '🏁 Goat Derby'}${no ? ` <small>(it's ${no} tonight: bet only)</small>` : ''}</button>
+      ${q ? `<p class="gt-small gt-queue">${queued}</p>` : ''}
       <div class="gt-cabinet"><small>🏆 Trophy cabinet · ${g.races} race${g.races === 1 ? '' : 's'}, ${g.wins} win${g.wins === 1 ? '' : 's'}, ${g.fame} fame</small><div>${cups || '<i>Empty. For now.</i>'}</div></div>`;
   }
   // names and lines go in as text, never HTML
@@ -348,5 +353,7 @@ export function createGoat({ store, sound, toast, phone, take, give, wallet, onW
     get: () => up(),
     save,
     raced,
+    /** redraw the app if it's open (not mid-drill) */
+    refresh: () => g && !drill && phone()?.current() === 'goat' && refresh(),
   };
 }
