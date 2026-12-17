@@ -9,6 +9,13 @@ import { buildAvatar, animateAvatar, disposeAvatar, DEFAULT_LOOK } from './avata
 const TABLE_Y = -0.42;
 const FLOOR_Y = -1.34; // where everyone's shoes are // the felt (same height as the roulette table, so the casino fits around it)
 const R = 3.7; // the table's curve
+// 🪑 stools round the curve: you and the other players sit (a person here is 0.67 of an avatar)
+export const STOOL_TOP = FLOOR_Y + 0.62;
+const PERSON = 0.666;
+export const MY_STOOL = new THREE.Vector3(0, STOOL_TOP, 2.66);
+// your eyes, sat on it (over the front of your chest, looking down at your cards)
+const SEAT_EYE = new THREE.Vector3(0, STOOL_TOP + 2.0 * PERSON, 2.55);
+const SEAT_LOOK = new THREE.Vector3(0, -0.42, -0.2); // (the dealer's in view, your cards below)
 const BACK_Z = -1.9; // the dealer's straight edge
 export const CARD_W = 0.5;
 export const CARD_H = 0.7;
@@ -318,10 +325,47 @@ export class BlackjackTable extends Stage3D {
     this.dealerEmote = null;
     this.reach = 0; // 0..1, how far the dealer's arm is out (dealing)
 
-    this.camera.position.set(0, 4.1, 5.4);
-    this.lookAt = new THREE.Vector3(0, -0.1, -0.35);
+    // the game's view: your own eyes, sat on your stool (a person's field of view, not a lens)
+    this.camera.fov = 62;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.copy(SEAT_EYE);
+    this.lookAt = SEAT_LOOK.clone();
     this.camera.lookAt(this.lookAt);
+    this.buildStools();
     this.onFrame = null;
+  }
+
+  /** A stool for every seat: the other players' and yours (the middle one, nearest the door). */
+  buildStools() {
+    const leather = new THREE.MeshStandardMaterial({ color: 0x5a0f1c, roughness: 0.55 });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xd8d8de, metalness: 1, roughness: 0.25 });
+    const ring = new THREE.MeshBasicMaterial({ color: 0xe8c35a, toneMapped: false });
+    const h = STOOL_TOP - FLOOR_Y;
+    const make = (p, mine) => {
+      const g = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.27, 0.1, 24), leather);
+      seat.position.y = h - 0.05;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, h - 0.08, 10), chrome);
+      pole.position.y = (h - 0.08) / 2;
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.04, 24), chrome);
+      foot.position.y = 0.02;
+      const rest = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.018, 6, 24), chrome);
+      rest.rotation.x = Math.PI / 2;
+      rest.position.y = h * 0.4;
+      g.add(seat, pole, foot, rest);
+      if (mine) {
+        // yours: a gold trim round the seat, so you can see which one's free
+        const trim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.02, 6, 32), ring);
+        trim.rotation.x = Math.PI / 2;
+        trim.position.y = h;
+        g.add(trim);
+      }
+      g.traverse((o) => o.isMesh && (o.castShadow = true));
+      g.position.set(p.x, FLOOR_Y, p.z);
+      this.scene.add(g);
+    };
+    make(MY_STOOL, true);
+    for (const deg of SEAT_ANGLES) make(polar(4.4, deg, 0), false);
   }
 
   buildTable() {
@@ -625,10 +669,18 @@ export class BlackjackTable extends Stage3D {
     const face = (deg * Math.PI) / 180 + Math.PI; // towards the middle of the table
     a.root.rotation.y = face;
     this.scene.add(a.root);
-    const bot = { a, deg, phase: Math.random() * 10, walk: null, emote: null, emoteUntil: 0 };
+    const bot = { a, deg, phase: Math.random() * 10, walk: null, emote: null, emoteUntil: 0, seated: true };
     this.bots.push(bot);
     if (walkIn) this.walk(bot, from, seat, face);
     return bot;
+  }
+
+  /**
+   * 👯 A friend's place at the seat at `deg` (others3d.js draws them): hips on the stool, facing the
+   * table, or (while somebody's still sat there) stood just behind it.
+   */
+  seatFor(deg) {
+    return { at: polar(4.4, deg, STOOL_TOP + 0.03), behind: polar(5.6, deg, FLOOR_Y), face: (deg * Math.PI) / 180 + Math.PI };
   }
 
   /** They get up and leave. */
@@ -670,6 +722,7 @@ export class BlackjackTable extends Stage3D {
   screen(v) {
     const p = v.clone().project(this.camera);
     const el = this.renderer.domElement;
+    if (p.z > 1) return { x: -9999, y: -9999 }; // behind you (you walk round the room now)
     return { x: ((p.x + 1) / 2) * el.clientWidth, y: ((1 - p.y) / 2) * el.clientHeight };
   }
 
@@ -709,6 +762,11 @@ export class BlackjackTable extends Stage3D {
       }
       if (b.emote && t > b.emoteUntil) b.emote = null;
       animateAvatar(b.a, t + b.phase, { emote: b.emote });
+      // players sit on their stools (the waiter and the pit boss stay on their feet)
+      if (b.seated) {
+        b.a.root.position.y = STOOL_TOP + 0.03;
+        b.a.legs?.forEach?.((l) => (l.rotation.x = -1.35));
+      }
     }
     // reaching out to deal
     this.reachNow = (this.reachNow || 0) + ((this.reach || 0) - (this.reachNow || 0)) * Math.min(1, dt * 14);
@@ -717,7 +775,7 @@ export class BlackjackTable extends Stage3D {
       this.dealer.armR.g.rotation.z = 0.12 + 0.35 * this.reachNow;
     }
     // keep the camera steady, with a gentle breathing drift
-    this.camera.position.set(Math.sin(t * 0.25) * 0.05, 4.1 + Math.sin(t * 0.4) * 0.02, 5.4);
+    this.camera.position.set(SEAT_EYE.x + Math.sin(t * 0.25) * 0.012, SEAT_EYE.y + Math.sin(t * 0.4) * 0.006, SEAT_EYE.z);
     this.camera.lookAt(this.lookAt);
     this.onFrame?.(dt, t);
   }

@@ -2,11 +2,14 @@
 // neon that buzzes, six red cups at each end, and Dave at the far end, tie round his head, beer in
 // hand (he brought his own, and is also drinking yours). The ball's flight is worked out up front in
 // pong-math.js; this just plays it back, splashes, and makes the room sway when you've had a few.
+//
+// The game's view is you, standing at your end of the table: your own eyes, a person's height,
+// looking down the table at Dave's cups, your throwing hand up in front of you with the ball in it.
 
 import * as THREE from 'three';
 import { Stage3D, texFrom } from './kitchen3d.js';
 import { buildDave } from './dave.js';
-import { TABLE, CUP, BALL_R, launchPoint } from './pong-math.js';
+import { TABLE, CUP, BALL_R } from './pong-math.js';
 
 const { L, W, H } = TABLE;
 const lerp = THREE.MathUtils.lerp;
@@ -26,9 +29,19 @@ const RIM_GEO = new THREE.TorusGeometry(CUP.R, 0.003, 6, 24);
 const BEER_GEO = new THREE.CircleGeometry(CUP.R * 0.92, 20);
 const DROP_GEO = new THREE.SphereGeometry(0.008, 6, 4);
 
+// where you stand to play: your toes a hand's width off the end of the table, your eyes over them
+export const STAND_Z = L / 2 + 0.36; // your eyes (z)
+export const STAND_SPOT = [0, 0, STAND_Z + 0.08]; // the floor at your feet
+const LOOK_DOWN = 0.33; // radians: down the table at his cups, with Dave's face still in view
+const BALL_REST = new THREE.Vector3(0.22, H + BALL_R, L / 2 - 0.06); // on the table, by your cups
+const RELEASE = 14; // frames for a throw to leave your fingers and join its arc (pong-math's lob)
+
 export class PongRoom extends Stage3D {
   constructor(container) {
-    super(container, 50);
+    super(container, 60); // a person's eyes, not a lens
+    // how tall you are: in the casino, the height the casino walks you about at (so your own body,
+    // drawn under your eyes, stands on this floor); on its own, an ordinary person
+    this.eye = this.wing?.eye ?? 1.65;
     const s = this.scene;
     this.renderer.shadowMap.enabled = true;
     s.background = new THREE.Color(0x0c0610);
@@ -67,17 +80,10 @@ export class PongRoom extends Stage3D {
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 16, 12), std(0xfff6ea, { roughness: 0.35 }));
     this.ball.castShadow = true;
     s.add(this.ball);
-    this.hand = new THREE.Group();
-    const skin = std(0xe0ac80, { roughness: 0.7 });
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), skin);
-    palm.scale.set(1.1, 0.7, 1.3);
-    palm.position.set(0.012, -0.03, 0.03);
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.03, 4, 8), skin);
-    thumb.position.set(-0.024, -0.008, 0.012);
-    thumb.rotation.z = 0.8;
-    this.hand.add(palm, thumb);
-    s.add(this.hand);
+    this.buildHand();
     this.holding = true;
+    this.pull = 0; // 0 … 1: how far back you've drawn your arm (the power)
+    this.flick = 0; // 0 … 1 … 0: the follow-through, as it leaves your fingers
 
     // the aim: a reticle on the table, and (for the first couple of throws) dots along the arc
     this.reticle = new THREE.Mesh(new THREE.RingGeometry(0.028, 0.04, 28), new THREE.MeshBasicMaterial({ color: 0xffe14a, transparent: true, opacity: 0.9, depthTest: false }));
@@ -97,7 +103,51 @@ export class PongRoom extends Stage3D {
     this.gulp = 0;
     this.flight = null;
     this.focus = new THREE.Vector3();
+    this.handAt = new THREE.Vector3();
     this.rest();
+  }
+
+  // your throwing hand, first person: the ball sat on your fingertips, the back of your hand
+  // towards you, forearm down out of shot to a sleeve. The group's origin is the ball
+  buildHand() {
+    const h = (this.hand = new THREE.Group());
+    h.scale.setScalar(0.9);
+    const skin = std(0xe0ac80, { roughness: 0.7 });
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.034, 14, 10), skin);
+    palm.scale.set(1, 0.45, 1.2);
+    palm.position.set(0.006, -0.036, 0.042);
+    palm.rotation.x = 0.35;
+    h.add(palm);
+    // three fingers curled under the front of the ball, the thumb up its left side
+    const finger = new THREE.CapsuleGeometry(0.0085, 0.028, 4, 8);
+    for (const [x, len] of [[-0.012, 1], [0.004, 1.08], [0.02, 0.92]]) {
+      const f = new THREE.Mesh(finger, skin);
+      f.scale.y = len;
+      f.position.set(x, -0.024, 0.002);
+      f.rotation.x = -Math.PI / 2 - 0.35;
+      h.add(f);
+    }
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.026, 4, 8), skin);
+    thumb.position.set(-0.025, -0.008, 0.012);
+    thumb.rotation.set(-1.1, 0, 0.35);
+    h.add(thumb);
+    // the forearm, down and back towards your elbow, then your sleeve
+    const wrist = new THREE.Vector3(0.008, -0.045, 0.075);
+    const dir = new THREE.Vector3(0.12, -0.6, 0.8).normalize();
+    const along = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.2, 4, 12), skin);
+    arm.position.copy(wrist).addScaledVector(dir, 0.12);
+    arm.quaternion.copy(along);
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.26, 16), std(0x2b2f4a, { roughness: 0.9 }));
+    sleeve.position.copy(wrist).addScaledVector(dir, 0.34);
+    sleeve.quaternion.copy(along);
+    h.add(arm, sleeve);
+    this.scene.add(h);
+  }
+
+  /** Are you at your end of the table (in the casino: stepped up to it)? Your hand's only there if you are. */
+  get atTable() {
+    return this.wing ? this.wing.seat > 0.3 : true;
   }
 
   buildRoom() {
@@ -131,7 +181,7 @@ export class PongRoom extends Stage3D {
       s.add(p);
     }
 
-    // walls: brick-ish, dark
+    // walls: brick-ish, dark (just inside the room's footprint: in the casino nothing past it is drawn)
     const brick = texFrom(paint(256, 128, (g) => {
       g.fillStyle = '#1a0e10';
       g.fillRect(0, 0, 256, 128);
@@ -144,12 +194,12 @@ export class PongRoom extends Stage3D {
     brick.wrapS = brick.wrapT = THREE.RepeatWrapping;
     brick.repeat.set(3, 2);
     const wallMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95 });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(6, 3.2), wallMat);
-    back.position.set(0, 1.6, -2.6);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.2), wallMat);
+    back.position.set(0, 1.6, -2.36);
     s.add(back);
     for (const side of [-1, 1]) {
-      const w = new THREE.Mesh(new THREE.PlaneGeometry(6, 3.2), wallMat);
-      w.position.set(side * 1.9, 1.6, -0.2);
+      const w = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 3.2), wallMat);
+      w.position.set(side * 1.68, 1.6, 1.3);
       w.rotation.y = -side * Math.PI / 2;
       s.add(w);
     }
@@ -178,10 +228,11 @@ export class PongRoom extends Stage3D {
       s.add(glow);
       return m;
     };
+    // (over Dave's head, where you look; the title and the score hang on the back wall either side)
     this.neons = [
-      neon('Beer Pong', '#ff3fa8', 96, -0.75, 2.2, -2.58),
-      neon('COLD BEER', '#3fe0ff', 70, 0.95, 1.75, -2.58),
-      neon('Dave owes $40', '#ffd23f', 58, 1.88, 1.9, -0.6, -Math.PI / 2),
+      neon('Beer Pong', '#ff3fa8', 96, 0, 2.55, -2.34),
+      neon('COLD BEER', '#3fe0ff', 70, 1.66, 1.9, -1.1, -Math.PI / 2),
+      neon('Dave owes $40', '#ffd23f', 58, -1.66, 1.9, 0.1, Math.PI / 2),
     ];
   }
 
@@ -293,9 +344,21 @@ export class PongRoom extends Stage3D {
 
   /** Play a flight back. who: 1 you, -1 Dave. onHit(kind) for bounces and rims, done() at the end. */
   fly(sim, onHit, done) {
+    // yours leaves from your fingers (pong-math throws from a fixed spot at the table's end: the
+    // first few frames ease from one into the other)
+    const mine = sim.path[0][2] > 0;
+    const off = mine && this.holding && this.atTable ? this.ball.position.clone().sub(new THREE.Vector3(...sim.path[0])) : null;
     this.holding = false;
     this.aim(null);
-    this.flight = { path: sim.path, hits: sim.hits, k: 0, fired: 0, onHit, done };
+    this.pull = 0;
+    if (mine) this.tween(0.35, (k) => (this.flick = Math.sin(k * Math.PI)));
+    this.flight = { path: sim.path, hits: sim.hits, k: 0, fired: 0, onHit, done, off };
+  }
+
+  /** How much of the hand-to-arc ease is left at frame f of your throw (1 → 0). */
+  static ease(f) {
+    const u = Math.max(0, 1 - f / RELEASE);
+    return u * u;
   }
 
   /** Show where you're aiming (null hides it). path: dots along the first part of the arc. */
@@ -303,10 +366,14 @@ export class PongRoom extends Stage3D {
     this.reticle.visible = !!spot;
     if (spot) this.reticle.position.set(spot.x, spot.y + 0.004, spot.z);
     const shown = path ? Math.floor(path.length * 0.55) : 0;
+    // (from the ball in your hand, like the throw itself)
+    const off = path && this.holding && this.atTable ? this.ball.position.clone().sub(new THREE.Vector3(...path[0])) : null;
     this.dots.forEach((d, i) => {
       const f = Math.floor((i / this.dots.length) * shown);
       d.visible = !!path && f > 1 && f < shown;
-      if (d.visible) d.position.set(...path[f]);
+      if (!d.visible) return;
+      d.position.set(...path[f]);
+      if (off) d.position.addScaledVector(off, PongRoom.ease(f));
     });
   }
 
@@ -346,18 +413,26 @@ export class PongRoom extends Stage3D {
       const b = f.path[Math.min(f.path.length - 1, i + 1)];
       const u = f.k - Math.floor(f.k);
       this.ball.position.set(lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u));
+      if (f.off) this.ball.position.addScaledVector(f.off, PongRoom.ease(f.k));
       while (f.fired < f.hits.length && f.hits[f.fired].i <= i) f.onHit?.(f.hits[f.fired++].kind);
       if (i >= f.path.length - 1) {
         this.flight = null;
         f.done?.();
       }
-    } else if (this.holding) {
-      const p = launchPoint(1);
-      const tr = this.drunk * 0.0025;
-      this.ball.position.set(p.x + Math.sin(t * 23) * tr, p.y + Math.sin(t * 31) * tr, p.z);
     }
-    this.hand.visible = this.holding;
-    this.hand.position.copy(this.ball.position);
+    // your hand: up in front of your right shoulder, trembling with the drink; drawn back (and the
+    // wrist cocked) as you pull for power, flicked forward as it goes
+    const tr = this.drunk * 0.0025;
+    const z = STAND_Z - 0.48 + this.pull * 0.12 - this.flick * 0.12;
+    this.handAt.set(0.17 + Math.sin(t * 23) * tr, this.eye - 0.3 - this.pull * 0.04 + this.flick * 0.05 + Math.sin(t * 31) * tr, z);
+    const here = this.atTable;
+    this.hand.visible = here;
+    this.hand.position.copy(this.handAt);
+    this.hand.rotation.set(this.pull * 0.5 - this.flick * 0.6, 0, 0);
+    if (!f && this.holding) {
+      if (here) this.ball.position.copy(this.handAt);
+      else this.ball.position.copy(BALL_REST); // nobody at the table: it's waiting by your cups
+    }
 
     // the splash
     this.drops = this.drops.filter((d) => {
@@ -383,10 +458,12 @@ export class PongRoom extends Stage3D {
     if (!calm()) this.neons[1].material.opacity = Math.sin(t * 37) > 0.97 || Math.sin(t * 3.1) > 0.995 ? 0.25 : 1;
     this.lamp.rotation.z = Math.sin(t * 0.8) * 0.04 * sway;
 
-    // the camera: behind your hand, stepped back on portrait phones; drunk, the whole room sways
-    const narrow = Math.max(0, 1 - this.camera.aspect);
-    this.camera.position.set(Math.sin(t * 0.7) * 0.035 * sway, 1.42 + narrow * 0.25 + Math.sin(t * 1.1) * 0.015 * sway, L / 2 + 0.85 + narrow * 0.7);
-    this.focus.set(Math.sin(t * 0.5) * 0.03 * sway, 0.82 + this.gulp * 0.6, -0.35);
+    // the camera: your eyes, standing at your end, looking down the table (on its own, on a
+    // portrait phone, a step further back so the table fits); drunk, the whole room sways
+    const narrow = this.wing ? 0 : Math.max(0, 1 - this.camera.aspect);
+    const ez = STAND_Z + narrow * 0.5;
+    this.camera.position.set(Math.sin(t * 0.7) * 0.035 * sway, this.eye + Math.sin(t * 1.1) * 0.015 * sway, ez);
+    this.focus.set(Math.sin(t * 0.5) * 0.03 * sway, this.eye - Math.tan(LOOK_DOWN) * 2 + this.gulp * 1.2, ez - 2);
     this.camera.lookAt(this.focus);
     this.camera.rotation.z += Math.sin(t * 0.45) * 0.025 * sway;
   }

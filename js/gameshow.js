@@ -43,8 +43,9 @@ const PROMPT = ['Grab that wheel and give it a big pull downward! The harder you
  * @param take(amount, point) / give(amount, point)  chips off and onto your rack
  * @param onOpen / onClose  the studio takes over the screen (pause the wheel, disarm ALL IN)
  * @param onGoat()  you won a goat: take it home (false if you already have one)
+ * @param place  the studio as a room of the casino (main.js venues): you're walked down to it
  */
-export function createGameShow({ sound, toast, music, booze, levels, look, daveMet, getBalance, take, give, isIdle, onOpen, onClose, onGoat }) {
+export function createGameShow({ sound, toast, music, booze, levels, look, daveMet, getBalance, take, give, isIdle, onOpen, onClose, onGoat, place = null }) {
   let left = nextDelay(); // seconds at a quiet table until the producers come looking
   let live = false; // from the ON AIR sign to the last chip landing
   let el = null;
@@ -317,8 +318,10 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     emit('show', { type: 'picked' });
     setTimeout(() => {
       open();
-      setTimeout(() => intro.remove(), 600);
-      run().catch((err) => {
+      // in the casino you walk down to the studio first: the show starts once you're on the set
+      const there = place && studio?.wing ? place.ready() : Promise.resolve();
+      there.then(() => setTimeout(() => intro.remove(), 600));
+      there.then(run).catch((err) => {
         console.error(err);
         close();
         document.body.classList.remove('in-show');
@@ -347,7 +350,9 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     addEventListener('resize', fitTop);
     addEventListener('keyup', keyUp);
     onOpen?.();
-    studio = new Studio($('.gs-stage'), look());
+    const make = () => new Studio($('.gs-stage'), look());
+    studio = place ? place.build(make) : make();
+    el.classList.toggle('world-event', !!studio.wing); // the studio's a real room now: no backdrop
     studio.bubble = $('.gs-bubble');
     const st = $('.gs-stage');
     st.addEventListener('pointerdown', onDown);
@@ -379,7 +384,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     music.duck(1, 0);
     dying.classList.remove('on');
     setTimeout(() => {
-      s?.dispose();
+      if (s && !place?.release(s)) s.dispose();
       dying.remove();
       document.body.classList.remove('in-show');
       onClose?.();

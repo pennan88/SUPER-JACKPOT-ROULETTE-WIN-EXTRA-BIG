@@ -48,6 +48,33 @@ assert.deepEqual(al.bets, [['red', 50]]); // junk keys and amounts are dropped
 assert.equal(b.room.players[1].chips, 0);
 assert.ok(!JSON.stringify(b.seen).includes(A));
 
+// where you are in the 3D casino, and what you're wearing: numbers rounded and kept in the casino,
+// 0 walking / 1 sat / 2 stood at a game, and a look of short words and colours, nothing else
+const sent = (n = a.seen.length) => until('the update', () => a.seen.length > n);
+const bo = () => a.room.players.find((p) => p.name === 'Bo');
+const look = { skin: '#f1c27d', hat: null, big: true, n: 3e9, evil: '<script>', nested: { x: 1 }, list: [1], 'bad key': 'x', top: 'tshirt' };
+let n = a.seen.length;
+await b.post('state', { name: 'Bo', ...seat, pos: [12.345, 6.8, -1e9, 99, 2], look });
+await sent(n);
+assert.deepEqual(bo().pos, [12.3, 6.8, -2000, 50, 2]);
+// (the look: only the avatar's own fields, as ids and colours; everything else is dropped)
+assert.deepEqual(Object.entries(bo().look).filter(([, v]) => v), [['skin', '#f1c27d'], ['top', 'tshirt']]);
+for (const [pos, want] of [
+  [[1, 2, 3, 0.5, 1], [1, 2, 3, 0.5, 1]],
+  [[1, 2, 3, 0.5, true], null], // numbers only
+  [[1, 2, 3, 0.5, 7], [1, 2, 3, 0.5, 1]], // an old client's "sat": any truthy number
+  [[1, 2, 3, 0.5, 0], [1, 2, 3, 0.5, 0]],
+  [[1, 2, 3, NaN, 0], null],
+  [[1, 2, 3, 0], null],
+  ['1,2,3,0,0', null],
+]) {
+  n = a.seen.length;
+  await b.post('state', { name: 'Bo', ...seat, pos, look: 'nope' }); // (still at the table: see below)
+  await sent(n);
+  assert.deepEqual(bo().pos, want, JSON.stringify(pos));
+  assert.equal(bo().look, null);
+}
+
 // one ready: a countdown, then the same number for everyone
 await a.post('spin');
 await until('countdown', () => b.room.phase === 'bets');

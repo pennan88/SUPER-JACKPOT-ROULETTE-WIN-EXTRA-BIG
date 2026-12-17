@@ -60,8 +60,9 @@ const PERK_TEXT = {
  * @param canStart    () => nothing mid-spin, mid-hand or mid-fx: the night may begin
  * @param grantHat    () => add the balaclava to your owned items (true if it's new)
  * @param onOpen / onClose  only one 3D scene renders at a time
+ * @param place  the door marked STAFF ONLY, a room of the casino (main.js venues): you walk over
  */
-export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNumbers, typicalBet, adjust, isIdle, canStart, grantHat, closePhone, onOpen, onClose }) {
+export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNumbers, typicalBet, adjust, isIdle, canStart, grantHat, closePhone, onOpen, onClose, place = null }) {
   const plan = { ...M.newPlan(), ...store.get('fr.heist', {}) };
   const save = () => store.set('fr.heist', plan);
   let typing = false; // Dave is "typing": no answer chips for a sec
@@ -446,7 +447,9 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
     addEventListener('keyup', keyUp);
     addEventListener('blur', letGo);
     onOpen?.();
-    scene = new HeistScene($('.hs-stage'), look(), crew, perks.laserSpeed);
+    const make = () => new HeistScene($('.hs-stage'), look(), crew, perks.laserSpeed);
+    scene = place ? place.build(make) : make();
+    el.classList.toggle('world-event', !!scene.wing); // it's behind a real door now: no backdrop
     scene.onTick = tick;
     const st = $('.hs-stage');
     st.addEventListener('pointerdown', onDown);
@@ -463,7 +466,9 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
       .map(([id, [who, role, perk]]) => `<li class="${crew[id] ? 'in' : 'out'}"><b>${who.replace('{n}', n)}</b> <small>${role}</small><span>${crew[id] ? perk : id === 'date' && !gf.dating() ? 'single. no lookout' : 'not in the crew'}</span></li>`)
       .join('');
     phase = 'intro';
-    card("🦹 DAVE'S BIG SCORE", `<p>Midnight. Behind the slots. Dave is wearing two balaclavas "in case one falls off".</p><ul class="hs-crew">${rows}</ul>`, 'Pull on the balaclava 🦹', lasers);
+    // (in the casino: once you've walked over to the door marked STAFF ONLY)
+    const there = place && scene.wing ? place.ready() : Promise.resolve();
+    there.then(() => el && card("🦹 DAVE'S BIG SCORE", `<p>Midnight. Behind the slots. Dave is wearing two balaclavas "in case one falls off".</p><ul class="hs-crew">${rows}</ul>`, 'Pull on the balaclava 🦹', lasers));
     sound.blip(196, 0.4, 'sawtooth', 0.05);
     sound.blip(147, 0.6, 'sawtooth', 0.05, 0.3);
   }
@@ -480,7 +485,7 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
     letGo();
     dying.classList.remove('on');
     setTimeout(() => {
-      s?.dispose();
+      if (s && !place?.release(s)) s.dispose();
       dying.remove();
       document.body.classList.remove('in-heist');
       onClose?.();

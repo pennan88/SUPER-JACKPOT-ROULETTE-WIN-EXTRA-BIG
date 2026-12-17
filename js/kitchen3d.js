@@ -4,26 +4,49 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { take, attach, detach, canvas as worldCanvas, getRenderer, roomEnv } from './world.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const ease = (t) => 1 - (1 - t) ** 3;
 
-/** One renderer per overlay, thrown away when it closes. */
+/**
+ * One renderer per overlay, thrown away when it closes. Or, built into a wing of the casino
+ * (world.js), no renderer of its own at all: the casino draws its scene with everything else.
+ */
 export class Stage3D {
   constructor(container, fov) {
     this.container = container;
-    const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true }));
-    r.setPixelRatio(Math.min(devicePixelRatio, 2));
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.05;
-    r.localClippingEnabled = true;
-    container.appendChild(r.domElement);
+    const wing = take();
+    let r;
+    if (wing) {
+      // the casino's renderer; what this room asks of it (its exposure) is kept for its own turn
+      const shared = getRenderer();
+      r = this.renderer = new Proxy(shared, {
+        get: (o, k) => (k === 'toneMappingExposure' ? this.exposure ?? o.toneMappingExposure : Reflect.get(o, k)),
+        set: (o, k, v) => {
+          if (k === 'toneMappingExposure') this.exposure = v;
+          else o[k] = v;
+          return true;
+        },
+      });
+    } else {
+      r = this.renderer = new THREE.WebGLRenderer({ antialias: true });
+      r.setPixelRatio(Math.min(devicePixelRatio, 2));
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.toneMappingExposure = 1.05;
+      r.localClippingEnabled = true;
+      container.appendChild(r.domElement);
+    }
 
     this.scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(r);
-    this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    // in the casino: the casino's one reflection map (made once); on its own: its own
+    if (wing) this.envTex = roomEnv(getRenderer(), () => new RoomEnvironment());
+    else {
+      const pmrem = new THREE.PMREMGenerator(r);
+      this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    }
     this.scene.environment = this.envTex;
 
     this.fov = fov;
@@ -32,31 +55,43 @@ export class Stage3D {
     this.shake = 0;
     this.clock = new THREE.Clock();
     this.ro = new ResizeObserver(() => this.resize());
-    this.ro.observe(container);
+    this.ro.observe(wing ? worldCanvas() : container);
+    if (wing) attach(wing, this);
     this.resize();
-    r.setAnimationLoop(() => {
-      if (this.paused) return;
-      const raw = this.clock.getDelta();
-      const dt = Math.min(0.05, raw); // physics stays stable; tweens below use real time so they always finish
-      const t = this.clock.elapsedTime;
-      // a finished tween may start the next one, so collect into a fresh list
-      const list = this.anims;
-      this.anims = [];
-      for (const a of list) {
-        a.t = Math.min(1, a.t + raw / a.dur);
-        a.fn(a.t);
-        if (a.t < 1) this.anims.push(a);
-        else a.done?.();
-      }
-      this.update(dt, t);
-      if (this.shake > 0) {
-        this.shake = Math.max(0, this.shake - dt);
-        const s = this.shake * 0.35;
-        this.camera.position.x += rand(-s, s);
-        this.camera.position.y += rand(-s, s);
-      }
-      r.render(this.scene, this.camera);
-    });
+    if (!wing) {
+      r.setAnimationLoop(() => {
+        if (this.paused) return;
+        this.tick();
+        r.render(this.scene, this.camera);
+        // room3d.js: the room's panels, pinned into the 3D room with this frame's camera
+        for (const f of this.afterRender || []) f();
+      });
+    }
+  }
+
+  /** One frame of the room's life (the casino calls this for a room built into it). */
+  tick() {
+    const raw = this.clock.getDelta();
+    const dt = Math.min(0.05, raw); // physics stays stable; tweens below use real time so they always finish
+    const t = this.clock.elapsedTime;
+    // a finished tween may start the next one, so collect into a fresh list
+    const list = this.anims;
+    this.anims = [];
+    for (const a of list) {
+      a.t = Math.min(1, a.t + raw / a.dur);
+      a.fn(a.t);
+      if (a.t < 1) this.anims.push(a);
+      else a.done?.();
+    }
+    this.update(dt, t);
+    // room3d.js: your head turns on top of wherever the room put the camera
+    for (const f of this.afterUpdate || []) f(dt, t);
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt);
+      const s = this.shake * 0.35;
+      this.camera.position.x += rand(-s, s);
+      this.camera.position.y += rand(-s, s);
+    }
   }
 
   /** Stop drawing (another 3D room is on top), and carry on again. */
@@ -73,10 +108,11 @@ export class Stage3D {
   }
 
   resize() {
-    const w = this.container.clientWidth;
-    const h = this.container.clientHeight;
+    const el = this.wing ? worldCanvas() : this.container;
+    const w = el.clientWidth;
+    const h = el.clientHeight;
     if (!w || !h) return;
-    this.renderer.setSize(w, h);
+    if (!this.wing) this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     // narrow screens get a wider lens so the whole scene stays in view
     this.camera.fov = this.camera.aspect < 1.25 ? Math.min(78, this.fov * (1.25 / this.camera.aspect)) : this.fov;
@@ -86,8 +122,9 @@ export class Stage3D {
   update() {}
 
   dispose() {
-    this.renderer.setAnimationLoop(null);
+    if (!this.wing) this.renderer.setAnimationLoop(null);
     this.ro.disconnect();
+    if (this.wing) detach(this);
     this.scene.traverse((o) => {
       o.geometry?.dispose();
       [].concat(o.material || []).forEach((m) => {
@@ -95,7 +132,8 @@ export class Stage3D {
         m.dispose();
       });
     });
-    this.envTex.dispose();
+    if (!this.envTex.userData.shared) this.envTex.dispose();
+    if (this.wing) return; // the casino's renderer carries on
     this.renderer.dispose();
     this.renderer.forceContextLoss?.();
     this.renderer.domElement.remove();
@@ -225,7 +263,7 @@ export class ReceiptScene extends Stage3D {
     this.printed = 0;
     this.onTick = onTick;
     this.onPrinted = onPrinted;
-    this.tick = 0;
+    this.feedT = 0; // (not tick: that's Stage3D's frame)
 
     // back bar: shelves of glowing bottles
     const shelfMat = new THREE.MeshStandardMaterial({ color: 0x3a1c0c, roughness: 0.5 });
@@ -335,8 +373,8 @@ export class ReceiptScene extends Stage3D {
       this.printed = Math.min(this.H, (t - this.t0) * speed); // wall clock, so a slow frame never stalls it
       this.paper.position.y = this.slotY + this.printed - this.H / 2;
       this.led.visible = Math.floor(t * 12) % 2 === 0;
-      if ((this.tick += dt) > 0.07) {
-        this.tick = 0;
+      if ((this.feedT += dt) > 0.07) {
+        this.feedT = 0;
         this.onTick?.();
       }
       if (this.printed >= this.H) {
@@ -604,8 +642,11 @@ export class DishScene extends Stage3D {
     this.camera.lookAt(0, -0.3, 0.45);
 
     // input: drag to scrub
+    // (in the casino that's the casino's canvas, which outlives the sink: the listeners go with it)
     const el = this.renderer.domElement;
     el.style.touchAction = 'none';
+    this.inputs = new AbortController();
+    const opt = { signal: this.inputs.signal };
     this.ray = new THREE.Raycaster();
     this.ndc = new THREE.Vector2();
     this.aim = new THREE.Vector3(0, 0, 1.5);
@@ -617,15 +658,24 @@ export class DishScene extends Stage3D {
       const hit = new THREE.Vector3();
       if (this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.1), hit)) this.aim.copy(hit);
     };
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerdown', (e) => {
-      move(e);
-      this.down = true;
-      el.setPointerCapture?.(e.pointerId);
-    });
+    el.addEventListener('pointermove', move, opt);
+    el.addEventListener(
+      'pointerdown',
+      (e) => {
+        move(e);
+        this.down = true;
+        el.setPointerCapture?.(e.pointerId);
+      },
+      opt
+    );
     const up = () => (this.down = false);
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
+    el.addEventListener('pointerup', up, opt);
+    el.addEventListener('pointercancel', up, opt);
+  }
+
+  dispose() {
+    this.inputs.abort();
+    super.dispose();
   }
 
   buildKitchen() {

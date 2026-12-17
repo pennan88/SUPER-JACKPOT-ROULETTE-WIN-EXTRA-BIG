@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildScenery } from './scenery.js';
+import { FirstPerson } from './fpcontrols.js';
+import { inWorld, renderWorld, setBaseFov } from './world.js';
 import {
   N, STEP, TAU, R_IN, R_POCKET, R_OUT, R_REST, DISC_Y, BALL_R, APRON, surfaceY,
   FRET_H, FRET_T, DIAMONDS, DIAMOND_R, DIAMOND_LONG, DIAMOND_SHORT, DIAMOND_H, DIAMOND_LIFT,
@@ -28,7 +29,8 @@ export class RouletteWheel {
     this.onClack = onClack || (() => {}); // ball hits a deflector on the way down
 
     const renderer = (this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }));
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // (the whole casino goes through this one canvas: past 1.5× the extra pixels cost more than they show)
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -39,21 +41,20 @@ export class RouletteWheel {
     const pmrem = new THREE.PMREMGenerator(renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-    this.camera.position.set(0, 7.3, 8.9);
-
-    const controls = (this.controls = new OrbitControls(this.camera, renderer.domElement));
-    controls.target.set(0, -0.2, 0.5);
-    controls.enableDamping = true;
-    controls.enablePan = false;
-    controls.minDistance = 7;
-    controls.maxDistance = 19;
-    controls.minPolarAngle = 0.15;
-    controls.maxPolarAngle = 1.2;
+    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, 700);
 
     this.addLights();
     this.build();
     this.scenery = buildScenery(this.scene, renderer);
+
+    // 🚶 you, standing at the near end of the table, looking down the felt at the wheel
+    this.fp = new FirstPerson(this.camera, renderer.domElement, {
+      start: new THREE.Vector3(0, 0, 17.2),
+      yaw: 0,
+      pitch: -0.62,
+      colliders: this.scenery.colliders,
+      bounds: 0, // the casino's walls (hall3d.js) keep you in
+    });
 
     this.phi = 0;            // wheel rotation
     this.idleOmega = 0.3;    // wheel idle speed (rad/s)
@@ -72,14 +73,17 @@ export class RouletteWheel {
   addLights() {
     this.scene.add(new THREE.HemisphereLight(0xfff2dd, 0x1a1208, 0.5));
     const key = new THREE.DirectionalLight(0xffffff, 2.4);
-    key.position.set(3, 10, 4);
+    // over the whole table now: the wheel and the betting layout in front of you
+    key.position.set(3, 14, 9);
+    key.target.position.set(0, -0.4, 4);
+    this.scene.add(key.target);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     const s = key.shadow.camera;
-    s.left = s.bottom = -9.5;
-    s.right = s.top = 9.5;
+    s.left = s.bottom = -14;
+    s.right = s.top = 14;
     s.near = 1;
-    s.far = 25;
+    s.far = 40;
     key.shadow.bias = -0.0005;
     this.scene.add(key);
     const warm = new THREE.PointLight(0xffb86b, 18, 20);
@@ -304,9 +308,29 @@ export class RouletteWheel {
     this.renderer.setSize(w, h);
     const aspect = w / h;
     this.camera.aspect = aspect;
-    // Widen FOV on narrow screens so the whole wheel stays in view
-    this.camera.fov = aspect < 1.3 ? Math.min(75, 38 * (1.3 / aspect)) : 38;
+    // On narrow screens keep the side-to-side view instead (you still see both ends of the layout)
+    const half = THREE.MathUtils.degToRad(35);
+    this.camera.fov = aspect < 1.3 ? Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan((Math.tan(half) * 1.3) / aspect))) : 70;
     this.camera.updateProjectionMatrix();
+    setBaseFov(this.camera.fov);
+  }
+
+  /** The spot on the felt under a screen point (or just in front of you, if there's no felt there). */
+  screenToTable(x, y) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    if (!r.width) return this.overShoulder();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera);
+    const hit = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.32), new THREE.Vector3());
+    if (!hit || hit.distanceTo(this.camera.position) > 45) return this.overShoulder();
+    return hit;
+  }
+
+  /** A point low in front of you, just off to the right: where chips come from when it's not on screen. */
+  overShoulder() {
+    const c = this.camera;
+    const p = new THREE.Vector3(0.9, -1.1, -2.2).applyQuaternion(c.quaternion).add(c.position);
+    return p;
   }
 
   /** Run fn(dt, t) every frame, for things living in this scene (hello, Dave). */
@@ -405,8 +429,10 @@ export class RouletteWheel {
       if (Math.abs(d) > 1e-5) this.chicken.rotation.y = d > 0 ? a + Math.PI : a;
     }
 
+    this.fp.update(dt);
     for (const h of this.hooks) h(dt, this.clock.elapsedTime);
-    this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    // the whole casino: this hall, and the rooms off it (world.js)
+    if (inWorld()) renderWorld(dt);
+    else this.renderer.render(this.scene, this.camera);
   }
 }

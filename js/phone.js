@@ -224,7 +224,11 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     layer.querySelector('.ph-dim').addEventListener('click', close);
     layer.addEventListener('wheel', (e) => e.preventDefault(), { passive: false }); // the page stays put behind the phone
     pause3d();
-    overlay = new PhoneOverlay(layer.querySelector('.ph-stage'), screen, { skin: settings.look().phoneSkin });
+    overlay = new PhoneOverlay(layer.querySelector('.ph-stage'), screen, {
+      skin: settings.look().phoneSkin,
+      look: settings.look(), // your hands, holding it
+      drunk: () => Math.min(1, (booze?.level?.() ?? 0) / 4), // and how steady they are
+    });
     overlay.open();
     addEventListener('keydown', onKey, true);
     requestAnimationFrame(() => layer?.classList.add('on'));
