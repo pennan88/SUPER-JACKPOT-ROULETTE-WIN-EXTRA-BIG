@@ -41,6 +41,8 @@ import { createGameShow } from './gameshow.js';
 import { createTable3d } from './table3d.js';
 import { createDoors } from './doors3d.js';
 import { createOnline } from './online.js';
+import { createGoat } from './goat.js';
+import { createDerby } from './derby.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -87,6 +89,7 @@ let heist = null;          // 🦹 Dave's big score, likewise
 let online = null;         // 👯 the room you share with friends, likewise
 let watching = false;      // the shared wheel is spinning and you have nothing riding on it
 let show = null;           // 🎡 Wheel of Misfortune, the game show that takes over the casino
+let derby = null;          // 🏁 the goat derby out back, a 3D room like the bull
 
 // only one 3D room renders at a time: the phone, settings etc. pause whichever room you're in
 function pause3dRooms() {
@@ -94,12 +97,16 @@ function pause3dRooms() {
   blackjack?.pause();
   rodeo?.pause();
   pong?.pause();
+  derby?.pause();
+  heist?.pause();
 }
 function resume3dRooms() {
   if (blackjack?.isOpen()) blackjack.resume();
   else if (rodeo?.isOpen()) rodeo.resume();
   else if (pong?.isOpen()) pong.resume();
-  else if (!slots?.isOpen()) wheel.resume();
+  else if (derby?.isOpen()) derby.resume();
+  else if (heist?.isOpen()) heist.resume();
+  else if (!slots?.isOpen() && !show?.isOpen()) wheel.resume();
 }
 
 const $ = (id) => document.getElementById(id);
@@ -964,6 +971,7 @@ document.addEventListener('keydown', (e) => {
   if (heist?.isOpen()) return heist.key(e);
   if (rodeo?.isOpen()) return rodeo.key(e);
   if (pong?.isOpen()) return pong.key(e);
+  if (derby?.isOpen()) return derby.key(e);
   if (show?.isOpen()) return show.key(e);
   if (slots?.isOpen()) {
     // in the slots room: Space pulls the lever, Escape walks back to roulette
@@ -1014,7 +1022,7 @@ function spin() {
 
 // 👯 the shared wheel: the room server picked n, and everybody at the table gets it
 function sharedRound(n) {
-  if (document.hidden || !tableIdle()) {
+  if (document.hidden || !tableIdle(bets.size > 0)) { // (with chips down, your phone can be out)
     if (bets.size && !spinning) toast('👯 The shared wheel spun without you. Your chips stayed put.');
     return;
   }
@@ -1027,6 +1035,7 @@ function sharedRound(n) {
 async function roll(n, budgetMs) {
   setAllIn(false);
   spinning = true;
+  wheel.resume(); // it was paused if your phone is out
   if (!watching) lastBets = new Map(bets);
   hideResult();
   render();
@@ -1096,6 +1105,7 @@ function settle(n) {
   remember(n);
 
   showResult(n, net, returned);
+  if (phone.isOpen()) toast(`🎡 ${n} ${colorOf(n)}. ${net > 0 ? `You win ${money(net)}` : net < 0 ? `You lose ${money(-net)}` : 'You broke even'}.`);
   dave.onSpin(net);
   if (net > 0) {
     const level = winLevel(net, staked);
@@ -1274,7 +1284,7 @@ const booze = createBar({
 });
 const waiter = startWaiter({
   stage: document.querySelector('.stage'),
-  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo', 'in-pong', 'in-heist', 'in-show'].some((c) => document.body.classList.contains(c)) && !slots?.isOpen(),
+  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo', 'in-pong', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)) && !slots?.isOpen(),
   onClink: () => sound.clink(),
   pickDrink: booze.pickDrink,
   getTarget: booze.target,
@@ -1302,7 +1312,7 @@ const tab = createTab({
   resume3d: () => resume3dRooms(),
   isBusy: () =>
     spinning || fxActive() || !!document.querySelector('dialog[open]') ||
-    ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo', 'in-pong', 'in-heist', 'in-show'].some((c) => document.body.classList.contains(c)),
+    ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-blackjack', 'in-rodeo', 'in-pong', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)),
 });
 
 // chips off your rack, flying to someone on screen (Dave, Grandma, a UFO), and back again
@@ -1326,7 +1336,7 @@ function giveChips(amount, from) {
 function tableIdle(ignorePhone = false) {
   return (
     !spinning && !fxActive() && !slots?.isOpen() && !document.querySelector('dialog[open]') &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack', 'in-rodeo', 'in-pong', 'in-heist', 'in-show'].some((c) => document.body.classList.contains(c)) &&
+    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-blackjack', 'in-rodeo', 'in-pong', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)) &&
     (ignorePhone || !document.body.classList.contains('phone-on'))
   );
 }
@@ -1717,13 +1727,14 @@ phone = createPhone({
     balance -= v;
     render();
   },
-  pause3d: () => pause3dRooms(),
+  // luck doesn't wait for you to finish texting; games of skill (the bull, beer pong, the heist) do
+  pause3d: () => !spinning && !derby.isOpen() && pause3dRooms(),
   resume3d: () => resume3dRooms(),
-  canOpen: () =>
-    !spinning && !fxActive() && !document.querySelector('dialog[open]') && !rodeo?.busy() && !pong?.busy() && !heist?.isOpen() &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-show'].some((c) => document.body.classList.contains(c)),
-  roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen() && !rodeo?.isOpen() && !pong?.isOpen(),
+  // always, unless you're unconscious, elbow deep in dishes, or watching an ad
+  canOpen: () => !document.querySelector('dialog[open]') && !['bonus-active', 'kitchen-on', 'hangover-on'].some((c) => document.body.classList.contains(c)),
+  roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen() && !rodeo?.isOpen() && !pong?.isOpen() && !derby?.isOpen(),
   bannersOn: () => prefs.banners,
+  room: () => online?.chat(),
 });
 
 // ---------- 📱 drunk dialing, beer goggles and the regrets (your phone, unsupervised) ----------
@@ -1848,7 +1859,7 @@ function openPong() {
   if (pong.isOpen()) return;
   if (spinning || fxActive()) return toast('Hold on, the ball is still rolling! 🎡');
   if (bets.size) return toast('Take your chips off the roulette table first. 🍺');
-  if (blackjack.busy() || rodeo.busy() || slots.busy()) return toast('Finish what you started first. Dave can wait. Dave is always waiting.');
+  if (blackjack.busy() || rodeo.busy() || slots.busy() || derby.busy() || show.isOpen() || heist?.isOpen()) return toast('Finish what you started first. Dave can wait. Dave is always waiting.');
   travelTo('roulette'); // walk out of whatever room you're in
   pong.open();
 }
@@ -1872,7 +1883,60 @@ show = createGameShow({
     setTimeout(() => show.isOpen() && wheel.pause(), 400);
   },
   onClose: () => wheel.resume(),
+  onGoat: () => goat.adopt(null, 'show'),
 });
+
+// ---------- 🐐 RAISE THE GOAT (📱 → 🐐 Goat) and 🏁 THE GOAT DERBY out back ----------
+const goat = createGoat({
+  store,
+  sound,
+  toast,
+  phone: () => phone,
+  take: takeChips,
+  give: giveChips,
+  wallet,
+  onWallet: () => render(),
+  dave,
+  openDerby: () => openDerby({ enterGoat: true }),
+  queue: () => derby?.queue(),
+});
+derby = createDerby({
+  sound,
+  toast,
+  goat,
+  gf,
+  dave,
+  online: () => online,
+  getBalance: () => balance,
+  adjust: (delta) => {
+    balance += delta;
+    render();
+  },
+  onOpen: () => {
+    setAllIn(false);
+    setTimeout(() => derby.isOpen() && wheel.pause(), 400);
+  },
+  onClose: () => !blackjack.isOpen() && !rodeo.isOpen() && !slots.isOpen() && wheel.resume(),
+  onRace: ({ net, staked, multiple }) => {
+    levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, multiple);
+    emit('spin', { game: 'derby', net, staked, multiple });
+    if (balance < 1) emit('broke');
+  },
+});
+function openDerby(opts) {
+  if (derby.isOpen()) return phone.close();
+  if (spinning || fxActive()) return toast('Hold on, the ball is still rolling! 🎡');
+  if (bets.size) return toast('Take your chips off the roulette table first. 🏁');
+  if (blackjack.busy() || rodeo.busy() || pong.busy() || slots.busy() || show.isOpen() || heist?.isOpen()) return toast('Finish what you started first. The goats will wait. (They will not. They are goats.)');
+  travelTo('roulette'); // out of whatever room you're in, and out the back door
+  derby.open(opts);
+}
+(window.casino ??= {}).derby = () => openDerby({ enterGoat: true });
+window.casino.goat = () => {
+  goat.adopt(null, 'console');
+  phone.open('goat');
+  return `🐐 ${goat.get().name}, reporting for duty.`;
+};
 
 // ---------- 🗺️ getting around: the Map on your phone ----------
 // Why you can't go to a room right now ('' if you can): for the Map, and the doors on the floor
@@ -1881,7 +1945,9 @@ function travelBlocked(id) {
     blackjack.busy() ? '🃏 Finish your hand first!' :
     rodeo.busy() ? '🐂 Hang on. Literally.' :
     pong.busy() ? '🍺 Finish the game. Dave is watching your cups.' :
+    derby.busy() ? '🏁 The race is on! Stay and scream.' :
     show.isOpen() ? "📺 You're on live TV! Stay where the cameras can see you." :
+    heist?.isOpen() ? '🦹 You are in the middle of a robbery.' :
     slots.busy() ? '🐉 Let the reels finish first!' :
     ['blackjack', 'rodeo', 'pong'].includes(id) && spinning ? 'Hold on, the ball is still rolling! 🎡' :
     ['blackjack', 'rodeo', 'pong'].includes(id) && bets.size ? 'Take your chips off the roulette table first. 🃏' :
@@ -1894,6 +1960,7 @@ function travelTo(id) {
   if (blackjack.isOpen()) blackjack.close();
   if (rodeo.isOpen()) rodeo.close();
   if (pong.isOpen()) pong.close();
+  if (derby.isOpen()) derby.close();
   if (id === 'blackjack' || id === 'rodeo') {
     slots.hide({ quick: true });
     scrollTo({ top: 0, behavior: 'smooth' });
@@ -1920,7 +1987,7 @@ heist = createHeist({
     render();
   },
   isIdle: tableIdle,
-  canStart: () => !spinning && !fxActive() && !document.querySelector('dialog[open]') && !slots.busy() && !blackjack.busy() && !rodeo.busy(),
+  canStart: () => !spinning && !fxActive() && !document.querySelector('dialog[open]') && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !derby.busy() && !show.isOpen(),
   grantHat: () => settings.grant('balaclava'),
   closePhone: () => phone.close(),
   // the heist starts from the roulette floor, wherever your phone was
@@ -1945,7 +2012,7 @@ const stonks = createStonks({
   phone: () => phone,
   getBalance: () => balance,
   // the circuit breaker waits: never mid-spin, mid-hand, over YOU DIED or with ALL IN armed
-  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !heist.isOpen() && !show.isOpen(),
+  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !derby.busy() && !heist.isOpen() && !show.isOpen(),
 });
 
 // ---------- 👯 friends: a room with a live leaderboard and a shared wheel ----------
@@ -1962,16 +2029,19 @@ online = createOnline({
   sound,
   toast,
   phone: () => phone,
+  look: () => settings.look(),
   state: () => ({
     chips: balance + totalBets(),
     wallet: wallet.cash(),
     place: place(),
-    here: place() === 'roulette' && !document.hidden && !document.body.classList.contains('phone-on'),
+    here: place() === 'roulette' && !document.hidden && (bets.size > 0 || !document.body.classList.contains('phone-on')),
     bets: [...bets],
+    goat: goat.has(),
   }),
   onRound: sharedRound,
   onTick: renderSpinBtn,
   cellOf: (key) => (Object.hasOwn(cells, key) ? cells[key] : null),
+  onDerby: (d, id) => derby.sync(d, id),
 });
 
 // every app on the phone (the grid, in order; dock apps sit along the bottom)
@@ -2008,6 +2078,7 @@ online = createOnline({
   bank.app,
   rival.app,
   house.app,
+  goat.app,
   settings.app('settings'),
 ].forEach((app) => phone.add(app));
 

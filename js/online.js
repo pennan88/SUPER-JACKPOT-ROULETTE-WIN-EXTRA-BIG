@@ -3,6 +3,7 @@
 // The other half is server/rooms.mjs. Until you join a room, all that is ever sent is the secret code, to see which rooms are open.
 
 import { on } from './events.js';
+import { portrait, publicLook } from './avatar.js';
 
 // Where the room server lives. Your own machine: the dev server runs one. Otherwise: index.html says.
 const BASE = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? '' : document.querySelector('meta[name="sjr-rooms"]')?.content.replace(/\/$/, '') || '';
@@ -24,12 +25,14 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
 /**
  * @param bar      the strip over the betting table (hidden until you're in a room)
  * @param phone    () => the phone
+ * @param look     () => your character's look (people in the room see it)
  * @param state    () => { chips, wallet, place, here (at the roulette table, looking at it), bets: [[key, amount]] }
  * @param onRound  (n) => the shared wheel is spinning, and it lands on n
  * @param onTick   () => repaint the SPIN button
  * @param cellOf   (key) => the betting spot's element, if there is one
+ * @param onDerby  (derby, id) => the room's 🏁 goat derby (as sent: check it), and which entrant is you; null: no room
  */
-export function createOnline({ bar, store, sound, toast, phone, state, onRound, onTick, cellOf }) {
+export function createOnline({ bar, store, sound, toast, phone, look: myLook, state, onRound, onTick, cellOf, onDerby }) {
   const me = { name: '', secret: '', token: newToken(), room: null, won: 0, shared: true, ...store.get('fr.online', {}) };
   const save = () => store.set('fr.online', me);
   const invited = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
@@ -47,6 +50,8 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   let holdUntil = 0; // keep a shared result to ourselves until everybody's ball has landed
   let error = '';
   let looking = 0; // the latest look at which rooms are open
+  let chat = []; // 💬 the room's messages (the server keeps the last 30, in memory)
+  let unread = 0;
 
   const inRoom = () => !!(me.room && room);
   const shared = () => inRoom() && me.shared;
@@ -90,10 +95,20 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
       setTimeout(tick);
     });
     s.addEventListener('room', (e) => got(JSON.parse(e.data)));
+    let history = true; // the first batch on a connection is what was said before: no buzzing for that
+    s.addEventListener('chat', (e) => {
+      const fresh = JSON.parse(e.data).filter((m) => m && typeof m.text === 'string' && !chat.some((c) => c.id === m.id));
+      chat = [...chat, ...fresh].slice(-30);
+      const theirs = history ? [] : fresh.filter((m) => m.from !== id);
+      history = false;
+      unread += theirs.length;
+      phone()?.chatIn?.(theirs);
+    });
     s.onerror = () => {
       if (s !== es) return;
       if (first) return giveUp("Can't get into that room right now. It may be full.");
       room = null;
+      onDerby(null);
       paint();
       // the browser retries by itself, unless it was turned away
       if (s.readyState === EventSource.CLOSED) retry = setTimeout(connect, 5000);
@@ -114,6 +129,9 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
     es?.close();
     es = room = me.room = null;
     news = [];
+    chat = [];
+    unread = 0;
+    onDerby(null);
     save();
     paint();
   }
@@ -159,7 +177,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
     paintBar();
     if (posting || performance.now() < holdUntil) return;
     const s = state();
-    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets };
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()) };
     const now = JSON.stringify(body);
     if (now === sent && !news.length) return;
     const telling = news.splice(0, 5);
@@ -171,8 +189,12 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   setInterval(tick, TICK);
   document.addEventListener('visibilitychange', tick); // don't let the table wait for a hidden tab
 
+  let feedSeen = null; // the newest feed id we've shown; null until the first snapshot (no toasts for old news)
   function got(r) {
     room = r;
+    const fresh = (r.feed || []).filter((f) => feedSeen !== null && f.id > feedSeen && (f.type === 'joined' || f.type === 'left'));
+    feedSeen = Math.max(feedSeen ?? 0, ...(r.feed || []).map((f) => f.id || 0));
+    for (const f of fresh.reverse()) if (f.name !== me.name) toast(f.type === 'joined' ? `👋 ${f.name} walked into the room` : `🚪 ${f.name} went home`);
     endsAt = performance.now() + r.left;
     // a round we haven't seen, that only just started (not one we walked in on)
     if (r.phase === 'spin' && r.round !== seen) {
@@ -182,6 +204,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
         onRound(r.n);
       }
     }
+    onDerby(r.derby, id);
     paint();
   }
 
@@ -196,13 +219,32 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   // ---------- what it looks like ----------
   const ranked = () => [...room.players].sort((a, b) => b.won - a.won || a.id - b.id);
   const dot = (p) => `<i class="on-dot" style="--c:${color(p.id)}">${esc([...p.name][0])}</i>`;
+  // 🧑 their character's face (a 3D render, so one per look, kept), or their initial without one
+  const faces = new Map();
+  function face(p) {
+    if (!p?.look) return dot(p ?? { id: 0, name: '?' });
+    const l = publicLook(p.look);
+    const k = JSON.stringify(l);
+    if (!faces.has(k)) {
+      try {
+        faces.set(k, portrait(l, 48));
+      } catch {
+        faces.set(k, ''); // no WebGL: initials it is
+      }
+    }
+    return faces.get(k) ? `<img class="on-face" src="${faces.get(k)}" alt="" style="--c:${color(p.id)}">` : dot(p);
+  }
+  // 🤫 (nobody tells you this)
+  const boss = () => me.name.trim().toLowerCase() === 'admin';
 
   function listHtml() {
     if (!room) return `<p class="st-note">📡 Connecting… ${WAKING}</p>`;
     return `<ol class="on-list">${ranked()
       .map(
-        (p, i) => `<li class="${p.id === id ? 'me' : ''}"><b class="on-rank">${['🥇', '🥈', '🥉'][i] || i + 1}</b>${dot(p)}
-          <div class="on-who"><b>${esc(p.name)}${p.id === id ? ' (you)' : ''}</b><small>${PLACES[p.place] || ''}${p.ready ? ' · ✓ ready' : ''}</small></div>
+        (p, i) => `<li class="${p.id === id ? 'me' : ''}"><b class="on-rank">${['🥇', '🥈', '🥉'][i] || i + 1}</b>${face(p)}
+          <div class="on-who"><b>${esc(p.name)}${p.id === id ? ' (you)' : ''}</b><small>${PLACES[p.place] || ''}${p.ready ? ' · ✓ ready' : ''}</small>${
+            boss() && p.id !== id ? `<span class="on-mod"><button type="button" data-on="kick" data-who="${esc(p.name)}">🥾 Kick</button><button type="button" data-on="ban" data-who="${esc(p.name)}">🔨 Ban</button></span>` : ''
+          }</div>
           <div class="on-cash"><b>${money(p.chips)}</b><small>👛 ${money(p.wallet)}</small></div>
           <b class="on-won ${p.won > 0 ? 'pos' : p.won < 0 ? 'neg' : ''}">${signed(p.won)}</b></li>`
       )
@@ -218,6 +260,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   const newsText = (f) =>
     f.type === 'joined' ? `${esc(f.name)} walked in` :
     f.type === 'left' ? `${esc(f.name)} went home` :
+    f.type === 'derby' ? `${esc(f.name)}'s ${esc(f.goat)} came ${['1st', '2nd', '3rd', '4th', '5th', '6th'][f.place] || 'last'} in the 🏁 goat derby${f.place ? '' : '!'}` :
     `${esc(f.name)} ${f.net > 0 ? 'won' : 'lost'} <b class="${f.net > 0 ? 'pos' : 'neg'}">${money(Math.abs(f.net))}</b> ${f.n != null ? `on ${f.n}` : `at ${GAMES[f.game]}`}`;
 
   const html = (header) =>
@@ -244,13 +287,15 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
           <h4>🚪 Open rooms <button type="button" class="linkbtn" data-on="look">↻ Refresh</button></h4>
           <p class="st-note on-look" role="status"></p>
           <ul class="on-list on-rooms"></ul>
-          <p class="st-note">People in your room see your name, chips, wallet, bets and results. Everyone with the secret code can see that your room is open and who's in it. The invite link has the room in it, never the secret code: tell people that yourself.</p>
+          <p class="st-note">People in your room see your name, your character, chips, wallet, bets, results and what you say in the room chat. Everyone with the secret code can see that your room is open and who's in it. The invite link has the room in it, never the secret code: tell people that yourself.</p>
         </div>`;
 
   // in place, so the buttons stay put under your thumb
+  let listDrawn = '';
   function paintApp() {
     if (!view || !me.room) return;
-    view.querySelector('.on-players').innerHTML = listHtml();
+    const now = listHtml();
+    if (now !== listDrawn) view.querySelector('.on-players').innerHTML = listDrawn = now; // no new buttons under your mouse when nothing changed
     view.querySelector('.on-feed').innerHTML = (room?.feed || []).map((f) => `<li>${newsText(f)}</li>`).join('');
     view.querySelector('[data-on=shared]').setAttribute('aria-checked', me.shared);
   }
@@ -310,6 +355,77 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
     phone().refresh('online');
   }
 
+  // ---------- 🔨 "admin" ----------
+  // Name yourself admin and you get moderator buttons. They work: on you. The way back is a new name.
+  const TUNES = [
+    // [wave, ms a step, notes: midi (0 = rest)]
+    ['sawtooth', 150, [60, 64, 67, 64, 60, 64, 67, 72, 71, 67, 65, 62, 60, 0, 55, 0]], // the kazoo of shame
+    ['square', 210, [67, 0, 66, 0, 65, 0, 64, 64, 64, 64, 0, 0, 60, 62, 64, 0]], // wah, wah, wah, waaaah, polka
+    ['triangle', 260, [72, 76, 79, 76, 74, 77, 81, 77, 71, 74, 79, 74, 72, 0, 0, 0]], // hold music for the appeals board
+  ];
+  let song = null;
+  function sing(n = Math.floor(Math.random() * TUNES.length), step = 0) {
+    const [wave, ms, notes] = TUNES[n % TUNES.length];
+    const m = notes[step];
+    if (m) sound.blip(440 * 2 ** ((m - 69) / 12), (ms / 1000) * 0.9, wave, 0.08);
+    // one tune, then the next one, until you change your name
+    song = setTimeout(() => (step + 1 < notes.length ? sing(n, step + 1) : sing(n + 1, 0)), ms);
+  }
+  const REASONS = ['Abusing powers you do not have', 'Pressing buttons', 'Being called "admin" with a straight face', 'The other player has a lawyer', 'Vibes'];
+  function banned(how, who) {
+    if (document.querySelector('.on-banned')) return;
+    phone().close();
+    const el = document.createElement('div');
+    el.className = 'on-banned';
+    el.setAttribute('role', 'alertdialog');
+    el.setAttribute('aria-modal', 'true');
+    el.innerHTML = `<div class="on-ban-card">
+      <div class="on-ban-big">🚫 YOU HAVE BEEN BANNED 🚫</div>
+      <p class="on-ban-why"></p>
+      <p><b>Reason:</b> <span class="on-ban-reason"></span><br><small>Ban ID #${Math.floor(Math.random() * 9e5 + 1e5)} · Duration: forever (approximately)</small></p>
+      <button type="button" class="btn gold on-ban-go">📨 Appeal my ban</button>
+    </div>`;
+    // names are text, never markup
+    el.querySelector('.on-ban-why').textContent =
+      how === 'kick' ? `You tried to kick ${who}. ${who} kicked back. Harder.` : `You swung the ban hammer at ${who}. It was heavier than you thought. It landed on you.`;
+    el.querySelector('.on-ban-reason').textContent = REASONS[Math.floor(Math.random() * REASONS.length)];
+    el.addEventListener('keydown', (e) => e.stopPropagation()); // typing your new name shouldn't spin the wheel
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.on-ban-go')) appeal(el);
+      if (e.target.closest('.on-ban-ok')) rename(el);
+    });
+    document.body.append(el);
+    sound.blip(110, 0.6, 'sawtooth', 0.2);
+    clearTimeout(song);
+    sing();
+    el.querySelector('button').focus();
+  }
+  function appeal(el) {
+    el.querySelector('.on-ban-card').innerHTML = `
+      <div class="on-ban-big small">📨 APPEAL REVIEWED</div>
+      <p>The appeals board (Dave) has looked at your case. You can come back, but not as <i>that</i>.</p>
+      <label class="field">Your new name<input class="on-ban-name" maxlength="16" placeholder="Literally anything else" autocomplete="off" spellcheck="false"></label>
+      <p class="form-error" role="alert"></p>
+      <button type="button" class="btn gold on-ban-ok">🙏 Unban me</button>`;
+    const input = el.querySelector('input');
+    input.addEventListener('keydown', (e) => e.key === 'Enter' && rename(el));
+    input.focus();
+  }
+  function rename(el) {
+    const name = el.querySelector('.on-ban-name').value.trim();
+    const no = !name ? 'You need a name. That is how names work.' : name.toLowerCase() === 'admin' ? 'Nice try.' : '';
+    if (no) {
+      sound.blip(150, 0.25, 'square', 0.15);
+      return (el.querySelector('.form-error').textContent = no);
+    }
+    me.name = name;
+    save();
+    clearTimeout(song);
+    el.remove();
+    tick(); // the room learns your new name
+    toast(`🙏 Unbanned. Welcome back, ${name}. We have no record of anyone called "admin".`);
+  }
+
   async function copy() {
     const link = `${location.origin}${location.pathname}?room=${me.room}`;
     try {
@@ -330,6 +446,26 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   return {
     /** SPIN means "I'm ready": the shared wheel is on */
     shared,
+    /** 🏁 the room's goat derby: enter, pep talk, leave, or just start the countdown. false: no */
+    derby: (body) => (inRoom() ? post('derby', body) : Promise.resolve(false)),
+    /** 💬 the room's chat, for the Messages app. null: not in a room */
+    chat: () =>
+      inRoom()
+        ? {
+            code: me.room,
+            people: room.players.length,
+            me: id,
+            list: chat,
+            unread,
+            read: () => (unread = 0),
+            face: (from) => face(room.players.find((p) => p.id === from)),
+            send: (text) => post('chat', { text }),
+          }
+        : null,
+    /** news for the room (the derby's result, from one browser) */
+    tell(item) {
+      news = [...news, item].slice(-5);
+    },
     ready() {
       if (room.phase === 'spin' || mine()?.ready) return;
       post('spin');
@@ -348,6 +484,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
       html,
       mount(v) {
         view = v;
+        listDrawn = '';
         paintApp();
         if (!me.room) look();
         v.querySelector('.on-join')?.addEventListener('keydown', (e) => e.key === 'Enter' && e.target.tagName === 'INPUT' && submit(v.querySelector('[name=code]').value));
@@ -374,7 +511,8 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
           save();
           paint();
           tick();
-        } else if (what === 'leave') {
+        } else if (what === 'kick' || what === 'ban') banned(what, t.dataset.who);
+        else if (what === 'leave') {
           leave();
           phone().refresh('online');
         }

@@ -126,7 +126,7 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
       if (!canStart()) return say(['finish what ur doing first. i will wait. (5 mins max)']);
       typing = true;
       dave.text('🦹🦹🦹 see u there');
-      return setTimeout(() => ((typing = false), start()), 1200);
+      return setTimeout(() => ((typing = false), canStart() ? start() : say(['ok finish that first. then we rob'])), 1200);
     }
     if (['grandma', 'marco', 'date'].includes(s)) plan.crew[s] = id === 'yes';
     if (s === 'date' && id === 'no') gf.nudge(-12);
@@ -391,7 +391,7 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
 
   /** Keys during the night: ←/→ (A/D) move or turn, ↑/W/Space jump, ↓/S duck, Enter for the cards. */
   function key(e) {
-    if (!el) return;
+    if (!el || document.body.classList.contains('phone-on')) return;
     const k = e.code;
     const isL = LEFT.includes(k);
     if (isL || RIGHT.includes(k)) {
@@ -493,6 +493,8 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
   return {
     key,
     isOpen: () => !!el,
+    pause: () => (scene?.pause(), letGo()),
+    resume: () => scene?.resume(),
     /** seconds of roulette ban left after getting caught (0: none) */
     banned: () => Math.max(0, Math.ceil((banUntil - Date.now()) / 1000)),
   };

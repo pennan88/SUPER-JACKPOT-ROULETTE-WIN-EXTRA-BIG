@@ -227,7 +227,7 @@ Close the tab while you're drunk and the next time you open it, you **wake up in
 Drink the $5 water to feel fine, or put your sunglasses on and go back to the casino **hungover**: for a minute everything is too bright, throbbing, and every sound is too loud.
 
 ### 📱 YOUR PHONE
-Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into your hand, tilting as you move. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap.
+Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into your hand, tilting as you move. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap. It works **mid-game** too: the wheel, the reels and the goats keep going while you text, the bull, beer pong and the heist wait for you.
 
 - **🗺️ Map**: the whole casino floor as a little **3D diorama**: the roulette table with its wheel spinning, the Dragon Rush cabinets flashing, Dave hanging around, and **you**, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail, then the phone goes away and you're in. The 🃏 blackjack table and 🐂 Ol' Payout are on the floor too.
 - **🏦 Bank**: your casino chips and your wallet, cashing out, and adding fake funds (below).
@@ -238,9 +238,11 @@ Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into y
 - **📸 Camera**: selfies of **your character**, in the casino, with Dave photobombing if he's around, and a wobbly double-vision filter when you're drunk.
 
 ### 👯 PLAY WITH FRIENDS
-Open **👯 Friends** on your phone, pick a name, open a room and send the invite link, plus the **secret code** you need to play online (the link doesn't contain it). Already have the secret code? **🚪 Open rooms** shows who's playing, and one tap gets you in (so everyone with the code can see your room too). Once you're in, everyone sees:
+Open **👯 Friends** on your phone, pick a name, open a room and send the invite link, plus the **secret code** you need to play online (the link doesn't contain it). Already have the secret code? **🚪 Open rooms** shows who's playing, and one tap gets you in (so everyone with the code can see your room too). Nobody around? The **🤖 regulars** (Grandma, Dave, Big Tony…) gamble around the clock in rooms `VEGAS` and `DAVES`, and text back. Once you're in, everyone sees:
 - **🏆 Who's winning**: ranked by what they've won or lost since they walked in (not by balance, because the fake card exists), with everyone's chips, wallet and where in the casino they are.
 - **📣 What's going on**: who just lost $5,000 on 17.
+- **🧑 Faces**: everyone in the list is their own 3D character, so your crown and your gold suit finally get seen.
+- **💬 Room chat**: **💬 Messages** gets a thread for your room. Type, and everyone in it gets it (with a buzz and a little pop-up if their phone is away). The room server only remembers the last 30 messages, in memory: when everybody leaves, the chat is gone.
 - **🎡 The shared wheel**: everyone's chips are on your table as little coloured markers. Press **SPIN** when you're ready: the rest get 15 seconds, or less once everyone's ready, and the same number lands for all of you. Prefer your own wheel? Switch it off and stay on the leaderboard.
 
 Nothing about you is sent anywhere until you join a room (looking at the open rooms only sends the secret code). Everyone's money is still kept in their own browser, so yes, your friends can cheat. They're your friends.
@@ -291,6 +293,11 @@ Open 🍾 Drinks → **🍺 Bar games** and Dave is waiting in the back room, si
 ### 📱 DRUNK DIALING
 Get Drunk 🥴 and your phone starts texting people by itself. Mom. Grandma. Your boss. *"I love Yoghurt."* Wasted 🤪 and it calls them, with a hang-up button the size of a crumb. Everyone at the table gets weirdly attractive (*"Grandma looking kinda 🔥 tonight"*). The next morning you see everything you sent, and Unsend fails a new way every time. Big nights end in a tattoo. **No Ragrets.**
 
+### 🐐 RAISE THE GOAT
+Win a goat on live TV, or buy one off Grandma's cousin Earl for $10. Open **📱 → 🐐 Goat**: feed it hay, cookies or a casino chip (it eats the chip), pet it, nap it, train it with a timing drill, put a tiny top hat on it. It can't die. It just gets grumpy and refuses to race. Then take it out back to the **🏁 GOAT DERBY**: six goats, one parking lot, a commentator who has seen things. Bet to win or place, enter your own goat and **scream at it** (Space). Sometimes it stops to eat the finish ribbon. Sometimes Dave runs onto the track.
+
+**🏁 Race your friends.** In a 👯 room, the Goat Derby is the *room's* derby, on the same room server: queue your goat, and your friends' goats line up next to it (computer goats fill the gaps). Everybody watches the same race, with a name tag over every friend's goat, bets on anybody's goat, and finds out together exactly whose goat ate the ribbon. You also get a heads-up when someone walks into your room. No live cheering online: give your goat a 🗣️ pep talk before the start instead.
+
 ### 👛 THE WALLET & ⭐ LEVELS
 Fake cards buy chips, not crowns. The store only takes money from your **👛 wallet** (top bar; tap it to open the 🏦 Bank), and you fill it by **cashing out** casino chips in the Bank at **$10 in chips = $1 in the wallet**, up to a **daily limit** of wallet money ($300 at level 1, +$100 per level, resets at midnight). Watch the bills fly into a 3D leather wallet.
 
@@ -300,7 +307,7 @@ Every bet you make (one spin, on roulette or the slots) earns **XP**. Bigger bet
 Your phone has a **🏆 Goals** app:
 
 - **Daily challenges**: three a day (the same three for everyone), like *hit a straight-up number*, *win 2 spins in a row*, *order bottle service* or *lose 5 spins (we believe in you)*. Each pays XP and wallet money; finish all three for a bonus.
-- **Achievements**: thirty-six of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
+- **Achievements**: thirty-eight of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
 - **🎟️ Loyalty card**: one stamp for every $100 you lose. Fill all ten and redeem it: a rubber stamp slams down **REDEEMED**, the card flips over, and your prize is… **nothing**. Thank you for your loyalty.
 - **Level perks**: **🛋️ VIP booth** at level 5 (bottle service 20% off), **🎩 High-roller table** at level 10 (red velvet felt and velvet ropes around the wheel, minimum $100 a spin, ×1.5 XP), **🥂 High-limit blackjack** at level 12 (burgundy felt, a new dealer, $500 minimum, ×1.5 XP) and **🐋 Whale mode** at level 15 (enormous chips and an inflatable whale bobbing behind the wheel, minimum $1,000 a spin, ×2 XP). Switch the last three on and off whenever you like.
 
@@ -479,6 +486,8 @@ js/online.js          👯 Friends: rooms, the live leaderboard, the shared whee
 server/rooms.mjs      the room server behind it (zero dependencies, hosted separately: see Deploying)
 js/pong.js            beer pong vs Dave in the back room (+ pong3d.js, pong-math.js)
 js/drunkdial.js       drunk texts and calls, beer goggles, the regrets, tattoos (+ drunkdial-math.js)
+js/goat.js           the 🐐 Goat app: your pet goat, its needs, training, hats (+ goat3d.js, goat-math.js)
+js/derby.js          the 🏁 Goat Derby: the race, the betting board, cheering
 scripts/dev-server.js tiny zero-dependency local server (not deployed)
 scripts/simulate-slots.mjs  plays Dragon Rush a few hundred thousand times to check the return
 scripts/check-*.mjs   quick self-checks for the newer features' maths (run each with node)

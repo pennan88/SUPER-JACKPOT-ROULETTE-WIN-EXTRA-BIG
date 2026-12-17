@@ -33,6 +33,19 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
+  { v: '2.4', name: 'Say It To My Face', date: 'Dec 17, 2026', items: [
+    ['💬', 'Room chat: 💬 Messages has a thread for your 👯 room. Text everyone in it at once. Nothing is saved: when the room empties, the evidence is gone.'],
+    ['🧑', 'Faces: the room list shows everyone as their own 3D character, hat and all. Finally, people can see what you spent your winnings on.'],
+    ['🤖', 'The regulars: Grandma, Dave and friends gamble around the clock in two open rooms. Nobody has to lose money alone. They text back, too.'],
+    ['📱', 'Your phone always works: mid-spin, mid-hand, mid-bull, mid-robbery. The wheel does not wait for you to finish texting.'],
+  ] },
+  { v: '2.3', name: 'G.O.A.T.', date: 'Dec 17, 2026', items: [
+    ['🐐', "Raise the Goat: win one on Wheel of Misfortune or adopt one from Earl. Feed it, train it, put a hat on it. It can't die. It can sulk."],
+    ['🏁', 'Goat Derby: 📱 → 🐐 Goat → Goat Derby. Bet on six goats, or enter yours and scream at it.'],
+    ['🏁', "Race your friends: in a 👯 room the derby is the room's. Queue your goat, your friends' goats line up beside it, and everyone watches the same race."],
+    ['👋', 'See who is who: name tags over every friend\'s goat, and a heads-up when someone walks into your room.'],
+    ['🏆', 'Two new trophies: Goat Parent and G.O.A.T.'],
+  ] },
   { v: '2.2', name: 'Losing Together', date: 'Dec 17, 2026', items: [
     ['👯', 'Friends: open a room on your phone and send the invite. See who is winning, how much money they have and what they just lost.'],
     ['🎡', "The shared wheel: everyone bets on the same table, sees each other's chips and gets the same number."],
