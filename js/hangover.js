@@ -18,7 +18,8 @@ const pick = (arr) => arr[(Math.random() * arr.length) | 0];
  * @param morning   () => { paper: [headlines], hotel: tier, spouse: { look, name, title } | null }
  * @param regrets   (card) => void, adds last night's 📤 sent texts (and any tattoo) to the morning card
  */
-export function createHangover({ store, sound, toast, booze, dave, getBalance, spend, pause3d, resume3d, setLoud, morning, regrets }) {
+// place: the casino's hotel, a room off the hall (main.js venues): you wake up in it, and walk out
+export function createHangover({ store, sound, toast, booze, dave, getBalance, spend, pause3d, resume3d, setLoud, morning, regrets, place = null }) {
   // remember how drunk you were when you walked away
   const noteExit = () => store.set('fr.leftDrunk', { bac: booze.bac(), drinks: booze.count(), t: Date.now() });
   addEventListener('pagehide', noteExit);
@@ -63,13 +64,16 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
     addEventListener('keydown', onKey, true);
     pause3d();
     const m = morning?.() || {};
-    scene = new HangoverScene(el.querySelector('.k-stage'), {
-      texts,
-      onBuzz: () => sound.blip(70, 0.35, 'square', 0.05),
-      headlines: m.paper,
-      hotel: m.hotel,
-      spouse: m.spouse,
-    });
+    const make = () =>
+      new HangoverScene(el.querySelector('.k-stage'), {
+        texts,
+        onBuzz: () => sound.blip(70, 0.35, 'square', 0.05),
+        headlines: m.paper,
+        hotel: m.hotel,
+        spouse: m.spouse,
+      });
+    scene = place ? place.build(make, { wake: true }) : make();
+    el.classList.toggle('world-event', !!scene.wing); // the hotel's upstairs from the casino floor. ish.
     const HOTEL_LINE = {
       suite: '🛎️ The Gold Suite. Dave is watching you from a painting.',
       hottub: '🛁 The hot tub is still bubbling. Someone left a rubber duck in it.',
@@ -121,7 +125,7 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
     dying.classList.remove('on');
     removeEventListener('keydown', onKey, true);
     setTimeout(() => {
-      s?.dispose();
+      if (s && !place?.release(s)) s.dispose();
       dying.remove();
       document.body.classList.remove('hangover-on');
       resume3d();

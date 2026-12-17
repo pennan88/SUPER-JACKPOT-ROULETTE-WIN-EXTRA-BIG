@@ -25,8 +25,9 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
 /**
  * @param bar      the strip over the betting table (hidden until you're in a room)
  * @param phone    () => the phone
- * @param look     () => your character's look (people in the room see it)
- * @param state    () => { chips, wallet, place, here (at the roulette table, looking at it), bets: [[key, amount]] }
+ * @param look     () => your character's look (people in the room see it, in the list and walking round the 3D casino)
+ * @param state    () => { chips, wallet, place, here (at the roulette table, looking at it), bets: [[key, amount]],
+ *                  pos (in the 3D casino: others3d.js whereAmI()) }
  * @param onRound  (n) => the shared wheel is spinning, and it lands on n
  * @param onTick   () => repaint the SPIN button
  * @param cellOf   (key) => the betting spot's element, if there is one
@@ -177,7 +178,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     paintBar();
     if (posting || performance.now() < holdUntil) return;
     const s = state();
-    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()) };
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null };
     const now = JSON.stringify(body);
     if (now === sent && !news.length) return;
     const telling = news.splice(0, 5);
@@ -466,6 +467,9 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     tell(item) {
       news = [...news, item].slice(-5);
     },
+    /** everybody else in your room (others3d.js walks them round the casino), and their colour */
+    others: () => (inRoom() ? room.players.filter((p) => p.id !== id) : []),
+    colorOf: color,
     ready() {
       if (room.phase === 'spin' || mine()?.ready) return;
       post('spin');

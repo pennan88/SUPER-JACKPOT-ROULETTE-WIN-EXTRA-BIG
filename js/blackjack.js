@@ -4,10 +4,11 @@
 // a hot/cold table, a waiter with free drinks, a high-limit table… and a pit boss who doesn't
 // like card counters.
 
-import { BlackjackTable, SPOTS, SEAT_ANGLES, MAX_HANDS } from './blackjack3d.js';
+import { BlackjackTable, SPOTS, SEAT_ANGLES, MAX_HANDS, MY_STOOL } from './blackjack3d.js';
 import { DEFAULT_LOOK, BASE } from './avatar.js';
 import { celebrate, winLevel } from './fx.js';
 import { emit } from './events.js';
+import { immerse } from './room3d.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -161,6 +162,7 @@ const PIT_BOSS_LOOK = { top: 'leather', neck: 'necktie', hair: 'bald', facial: '
 export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onClose, onRound, booze, highLimit }) {
   let el = null;
   let table = null;
+  let view3d = null; // 🎥 first person, and the controls as a console on the table (room3d.js)
   let T = TABLES.classic;
   let shoe = newShoe();
   let count = 0; // the running Hi-Lo count
@@ -253,7 +255,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   }
 
   function join(seat, walkIn = true) {
-    if (!table || seat.bot) return;
+    if (!table || seat.bot || isGuests(seat)) return;
     const used = new Set(seats.map((s) => s.bot?.name));
     const who = pick(REGULARS.filter((r) => !used.has(r.name)));
     if (!who) return;
@@ -287,6 +289,30 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
         if (seat.bot === bot) seat.bot = null;
       });
     }, 900);
+  }
+
+  // ---------- 👯 friends in your room (others3d.js) sit down here too ----------
+  // Every browser deals its own game, so a friend's stool (the gold one) is the same stool as yours.
+  // At your table they get one of the other players' stools instead: a free one if there is one;
+  // otherwise whoever's on it gets up as soon as they're not in a hand (the friend waits behind
+  // the stool till then). No regular sits down on a friend's stool.
+  const guests = new Map(); // friend → { seat, seen }
+  const isGuests = (seat) => [...guests.values()].some((g) => g.seat === seat);
+  function guestSeat(key) {
+    if (!table) return null; // (closing)
+    const now = performance.now();
+    for (const [k, g] of guests) if (now - g.seen > 2000) guests.delete(k); // gone without a word
+    let g = guests.get(key);
+    if (!g) {
+      const open = seats.filter((s) => !isGuests(s));
+      const seat = open.find((s) => !s.bot) || open.find((s) => s.bot.leaving) || open.find((s) => phase === 'bet' || !s.bot.hand) || open[0];
+      if (!seat) return null; // more friends than stools
+      guests.set(key, (g = { seat, seen: now }));
+    }
+    g.seen = now;
+    const b = g.seat.bot;
+    if (b && b.ready && !b.leaving && phase === 'bet') leave(g.seat);
+    return { ...table.seatFor(g.seat.deg), free: !b };
   }
 
   /** Between hands: someone might leave, someone might sit down. */
@@ -1150,7 +1176,28 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     addEventListener('resize', fitTop);
     onOpen?.();
     table = new BlackjackTable($('.bj-stage'), { highLimit: T === TABLES.highlimit });
-    table.onFrame = () => placeLabels();
+    // in the casino (world.js) the view's only final once it's drawn: label from that
+    if (table.wing) (table.afterRender ??= []).push(() => placeLabels());
+    else table.onFrame = () => placeLabels();
+    // 👯 a friend sat at this table in their own game: which stool they're on in yours (others3d.js)
+    table.guestSeat = guestSeat;
+    table.guestGone = (key) => guests.delete(key);
+    view3d = immerse(table, el, {
+      // 🚶 walk up to the table and sit on the free stool (the gold one): the game's view is you, sat
+      // there, and the table's controls are built into the rail in front of you
+      walk: { floor: -1.34, eye: 4.3, speed: 5, run: 10.5, back: 3, bounds: { circle: [0, 0, 10.8] }, colliders: [{ circle: [0, -1.9, 3.95] }], seat: MY_STOOL.toArray() },
+      canWalk: () => phase === 'bet',
+      onExit: () => close(),
+      panels: [
+        // (in the casino: a touch screen set into the rail, there once you're sat down)
+        table.wing
+          ? { sel: '.bj-bar', at: [0, -0.27, 1.8], world: true, width: 1.4, px: 860, tilt: 0.95, stand: false, seated: true, glow: 0xe8c35a }
+          : { sel: '.bj-bar', at: [0, -0.62, 2.55], width: 2.15, px: 860, tilt: 0.55, glow: 0xe8c35a },
+        table.wing
+          ? { sel: '.bj-title', at: [2.7, 1.55, -2.3], world: true, width: 1.5, px: 300, tilt: -0.05, stand: false, glow: 0xe8c35a }
+          : { sel: '.bj-title', at: [1.75, 1.3, 4.4], width: 1.5, px: 300, tilt: -0.05, turn: -0.25, stand: false, glow: 0xe8c35a },
+      ],
+    });
     el.addEventListener('click', onClick);
     requestAnimationFrame(() => el?.classList.add('on'));
     phase = 'bet';
@@ -1180,6 +1227,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     const t = table;
     el = null;
     table = null;
+    view3d?.dispose();
+    view3d = null;
     phase = 'bet';
     clearInterval(churnTimer);
     clearTimeout(waiterTimer);
@@ -1187,6 +1236,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     visitors = [];
     removeEventListener('resize', fitTop);
     seats.forEach((s) => (s.bot = null));
+    guests.clear();
     dying.classList.remove('on');
     setTimeout(() => {
       t?.dispose();

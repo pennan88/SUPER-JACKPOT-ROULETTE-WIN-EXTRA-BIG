@@ -1,0 +1,182 @@
+// 👯 YOUR FRIENDS, in the casino: everybody else in your room (online.js) walking about in 3D, in
+// whatever they're wearing, with their name over their head in their colour. Where they are comes
+// in twice a second (pos: their eyes, the way they face, whether they're sat down or stood at a
+// game); in between they're walked smoothly from one to the next.
+//
+// They're drawn in the hall's scene, wherever they are: in a room they're behind its walls like
+// anything else (world.js draws every scene into one depth buffer), seen through the archway from
+// the hall and right there next to you when you're in the room too. Not in an event's own scene
+// (the TV studio, the heist: a "solo" frame, world.js), which is only ever yours: a friend at the
+// same show is in their own show, and you see them again once you're both back out.
+//
+// Sat at a game: every browser plays its own game, so a friend's stool is the same stool as yours.
+// A room that has more stools than yours lends them one (room.guestSeat(id) → { at, face, behind,
+// free } in the room's units, or null; room.guestGone(id): they got up. blackjack.js does), and
+// anywhere else, if you're both on the one spot, they're drawn a step to the side: never inside you.
+
+import * as THREE from 'three';
+import { disposeAvatar } from './avatar.js';
+import { EYE_H, FLOOR, allWings, frameHooks, toWorld, wingAt, world } from './world.js';
+import { figure, pose, AV_EYE, AV_SOLE, AV_K } from './you3d.js';
+
+const SAT = 1; // pos[4]: on a game's stool
+const AT_SPOT = 2; // pos[4]: stood at a game's spot (the end of the pong table)
+
+/** Where you are, for everybody else's screen (online.js sends it): { pos, look }. */
+export function whereAmI(look) {
+  const W = world();
+  if (!W?.camera) return {};
+  const cam = W.camera;
+  // the game that has you, if one does
+  let w = null;
+  for (const x of allWings()) if (x.seat > 0.02 && (!w || x.seat > w.seat)) w = x;
+  const d = cam.getWorldDirection(new THREE.Vector3());
+  let p = cam.position;
+  let yaw = Math.atan2(-d.x, -d.z);
+  let how = 0;
+  if (w && !w.seatSpot) {
+    // a game's view that isn't your eyes on a stool (the bull's back, the TV studio's cameras):
+    // you're where you were stood when it took you
+    p = W.fp.pos;
+    yaw = W.fp.yaw;
+  } else if (w && w.seat > 0.5) how = w.seatStand ? AT_SPOT : SAT;
+  const r1 = (n) => Math.round(n * 10) / 10;
+  return { pos: [r1(p.x), r1(p.y), r1(p.z), Math.round(Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 100) / 100, how], look };
+}
+
+function nameTag(name, color) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const g = c.getContext('2d');
+  g.font = '800 64px Inter, system-ui, sans-serif';
+  const w = Math.min(500, g.measureText(name).width + 70);
+  // solid: the tag writes depth (see below), so whatever's behind it must already be there, and a
+  // room drawn after the hall isn't
+  g.fillStyle = 'rgb(12, 6, 14)';
+  g.beginPath();
+  g.roundRect((512 - w) / 2, 14, w, 100, 50);
+  g.fill();
+  g.lineWidth = 8;
+  g.strokeStyle = color;
+  g.stroke();
+  g.fillStyle = '#fff';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(name, 256, 66, 460);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  // it writes depth (the corners cut out with alphaTest): the room you're in is drawn after the
+  // hall, and without that its walls would paint over the name of a friend stood in front of them
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, alphaTest: 0.5, transparent: false }));
+  s.scale.set(7, 1.75, 1);
+  return s;
+}
+
+/** others(): online.js's other players. colorOf(id): their colour. */
+export function startOthers({ others, colorOf }) {
+  const W = world();
+  const people = new Map(); // id → { a, tag, lookKey, lookRef, name, at, rot, phase, sit, guest }
+  const fwd = new THREE.Vector3();
+  const target = new THREE.Vector3();
+  const before = new THREE.Vector3();
+  const local = new THREE.Vector3();
+  const eye = new THREE.Vector3();
+
+  // a friend's stool at a table that lent them one: they've got up (or gone)
+  function unseat(p, id) {
+    p.guest?.guestGone?.(id);
+    p.guest = null;
+  }
+
+  function drop(id) {
+    const p = people.get(id);
+    if (!p) return;
+    unseat(p, id);
+    W.scene.remove(p.a.root, p.tag);
+    disposeAvatar(p.a);
+    p.tag.material.map.dispose();
+    p.tag.material.dispose();
+    people.delete(id);
+  }
+
+  frameHooks.push((dt) => {
+    const seen = new Set();
+    const t = performance.now() / 1000;
+    const cam = W.camera.position;
+    // am I sat (or stood) at a game myself? (then nobody else gets drawn on my spot)
+    const myGame = allWings().find((x) => x.seatSpot && x.seat > 0.5);
+    for (const o of others()) {
+      if (!Array.isArray(o.pos)) continue;
+      seen.add(o.id);
+      const [x, y, z, yaw, how] = o.pos;
+      let p = people.get(o.id);
+      // new here, changed clothes, or a new name: (re)build them
+      if (p && p.lookRef !== o.look) {
+        p.lookRef = o.look;
+        if (p.lookKey !== JSON.stringify(o.look || {})) drop(o.id), (p = null);
+      }
+      if (p && p.name !== o.name) drop(o.id), (p = null);
+      if (!p) {
+        const a = figure(o.look || undefined);
+        const tag = nameTag(o.name || 'Somebody', colorOf(o.id));
+        W.scene.add(a.root, tag);
+        p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: yaw + Math.PI, phase: 0, sit: 0, guest: null };
+        people.set(o.id, p);
+      }
+
+      // where their body goes (root: the hips), which way it faces, and whether it's sat
+      eye.set(x, y, z);
+      const wing = how === SAT ? wingAt(eye) : null;
+      const lent = wing?.room?.guestSeat?.(o.id) ?? null;
+      if (p.guest && p.guest !== (lent ? wing.room : null)) unseat(p, o.id);
+      let rot;
+      let sit = 0;
+      if (lent) {
+        // a stool of their own at this table (or behind it, till whoever's on it gets up)
+        p.guest = wing.room;
+        toWorld(wing, local.copy(lent.free ? lent.at : lent.behind), target);
+        if (!lent.free) target.y = FLOOR + AV_SOLE * AV_K;
+        rot = lent.face + 2 * Math.atan2(wing.q.y, wing.q.w);
+        sit = lent.free ? 1 : 0;
+      } else {
+        // the eyes are over the front of the chest, not the middle of it
+        fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+        target.set(x - fwd.x * 0.3 * AV_K, how === SAT ? y - AV_EYE * AV_K : FLOOR + AV_SOLE * AV_K, z - fwd.z * 0.3 * AV_K);
+        rot = yaw + Math.PI;
+        sit = how === SAT ? 1 : 0;
+        // the same stool (or spot) as me: a step to their right instead of inside me
+        if (how && myGame && Math.hypot(target.x - cam.x, target.z - cam.z) < EYE_H * 0.45) {
+          target.x += Math.cos(yaw) * EYE_H * 0.5;
+          target.z -= Math.sin(yaw) * EYE_H * 0.5;
+        }
+      }
+
+      // walk them towards it (a 500 ms update, so: smoothly)
+      if (!p.at) p.at = target.clone();
+      before.copy(p.at);
+      if (p.at.distanceTo(target) > 120) p.at.copy(target); // a long way off (a taxi, a teleport): just be there
+      else p.at.lerp(target, 1 - Math.exp(-dt * 5));
+      let dr = rot - p.rot;
+      dr = Math.atan2(Math.sin(dr), Math.cos(dr));
+      p.rot += dr * (1 - Math.exp(-dt * 8));
+      const speed = dt > 0 ? before.sub(p.at).setY(0).length() / dt : 0;
+      p.sit += (sit - p.sit) * Math.min(1, dt * 5);
+      const walk = p.sit > 0.5 ? 0 : Math.min(1, speed / 22);
+      if (walk > 0.05) p.phase += dt * (3 + speed * 0.16);
+      const r = p.a.root;
+      r.position.copy(p.at);
+      r.rotation.y = p.rot;
+      pose(p.a, t + o.id, { walk, phase: p.phase, sit: p.sit });
+
+      // their name over their head (clear of the tallest hat): the same size across the hall, a bit
+      // smaller across a card table
+      const k = THREE.MathUtils.clamp(cam.distanceTo(r.position) / 40, 0.6, 1);
+      p.tag.scale.set(7 * k, 1.75 * k, 1);
+      p.tag.position.set(r.position.x, r.position.y + (AV_EYE + 1.3) * AV_K + 1.75 * k * 0.5, r.position.z);
+    }
+    for (const id of [...people.keys()]) if (!seen.has(id)) drop(id);
+  });
+
+  return { count: () => people.size };
+}

@@ -5,7 +5,9 @@
 
 import { celebrate, confetti } from './fx.js';
 import { emit } from './events.js';
-import { DragonRush3D, SYMBOL_INFO } from './slots3d.js';
+import { DragonRush3D, SLOT_ROOM, SYMBOL_INFO } from './slots3d.js';
+import { immerse } from './room3d.js';
+import { sitDown } from './world.js';
 import { BUYS, COOKIE_SPINS, MULT_MAX, PAYS, SYMS, TAX_SPINS, freeSpinsFor, isRegular, newGrid, newSpots, playSpin } from './rush-math.js';
 
 const BETS = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
@@ -144,8 +146,36 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
   const buyMenu = $$('.dr-buymenu');
   const epicEl = $$('.dr-epic');
 
-  const machine = new DragonRush3D($$('.dr-canvas'), { slotEl: $$('.dr-slot'), onLeverDown: () => leverDown(), onLeverUp: () => leverUp() });
+  // (free: a camera you walk with, and the game's view is your eyes on the stool, not one framed round the 2D layout)
+  const machine = new DragonRush3D($$('.dr-canvas'), { slotEl: $$('.dr-slot'), free: true, onLeverDown: () => leverDown(), onLeverUp: () => leverUp() });
   machine.setGrid(newGrid().map((col) => col.map((s) => (isRegular(s) ? s : 'jade'))));
+  // 🎥 a real slot machine: walk up to the cabinet, sit on its stool, and its buttons are on the
+  // deck under your hands and its side screens either side of the reels, in 3D (room3d.js)
+  view.classList.add('fp3d');
+  const R = SLOT_ROOM;
+  const view3d = immerse(machine, view, {
+    walk: {
+      floor: R.floor,
+      eye: 7,
+      speed: 10,
+      run: 20,
+      back: 22, // (outside the casino: you come in at the far end of the floor, by the door)
+      bounds: { rect: [-19.5, -9.5, 19.5, 31] },
+      colliders: R.colliders,
+      seat: { at: R.stool.toArray(), label: '🐉 <b>Sit down at Dragon Rush</b>', busy: '🐉 Let the reels finish first! (and stop AUTO)' },
+    },
+    // reels going, free spins, autoplay: you're sat at it till it's done
+    canWalk: () => !(busy || free > 0 || inBonus || autoOn),
+    onExit: () => hide(),
+    panels: [
+      // the console set into the button deck: there once you're sat down
+      { sel: '.dr-bar', at: R.deck.at, world: true, width: R.deck.width, px: 1180, tilt: R.deck.tilt, stand: false, seated: true, glow: 0xffc83d },
+      // the side screens on the cabinet's cheeks, turned to your stool
+      { sel: '.dr-left', at: R.left.at, world: true, width: R.left.width, px: 230, tilt: 0.04, stand: false, glow: 0xff5aa0 },
+      { sel: '.dr-right', at: R.right.at, world: true, width: R.right.width, px: 260, tilt: 0.04, stand: false, glow: 0xff5aa0 },
+    ],
+  });
+  addEventListener('resize', () => view3d.reanchor());
 
   let betIdx = 1;
   let busy = false;
@@ -584,6 +614,13 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     if (busy || !open || moving) return;
     paytable.hidden = true;
     const isFree = free > 0;
+    // in the casino you play it sat on its stool: near enough, Space sits you down and spins;
+    // from across the room, walk up first (free spins just carry on, the bonus has you sat anyway)
+    const w = machine.wing;
+    if (w && !isFree && !w.sitting && w.seat < 0.5 && !sitDown(w)) {
+      toast('🪑 Walk up to Dragon Rush and take a seat (F) to play.');
+      return;
+    }
     const bet = isFree ? freeBet : BETS[betIdx];
     if (!isFree && getBalance() < bet) {
       toast(autoOn ? `🤖 Autoplay ran out of money after ${autoCount} spins. The dragon thanks you.` : 'Not enough credit! Lower the bet, or… 📺');
@@ -995,7 +1032,22 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
   function show({ quick = false } = {}) {
     if (open || moving) return false;
     open = true;
+    if (machine.wing) {
+      // a wing of the casino (world.js): you walked in through the archway, it's all here already
+      renderDisplay();
+      view.classList.add('open');
+      if (!icons) setTimeout(() => icon('sapph'), 120);
+      document.body.classList.add('in-slots');
+      music?.setSong?.('slots');
+      onOpen?.();
+      machine.resize();
+      gong();
+      toast('🐉 Welcome to DRAGON RUSH WIN BIG! Take a seat at the machine (F) and spin it!');
+      if (free) setTimeout(() => spin(), 800);
+      return true;
+    }
     fitHeight();
+    view3d.reset(); // in through the door again
     machine.start();
     renderDisplay();
     view.classList.add('open');
@@ -1007,6 +1059,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     onOpen?.();
     walk(() => {
       machine.resize();
+      view3d.reanchor();
       gong();
       dingding(8);
       toast('🐉 Welcome to DRAGON RUSH WIN BIG! Spin it!');
@@ -1014,10 +1067,18 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     }, quick);
     return true;
   }
-  function hide({ quick = false } = {}) {
-    if (!open || busy || moving) return false;
+  function hide({ quick = false, force = false } = {}) {
+    if (!open || ((busy || moving) && !force)) return false;
     open = false;
     autoOn = false;
+    if (machine.wing) {
+      // walked out to the hall (a spin still going finishes on its own)
+      view.classList.remove('open');
+      document.body.classList.remove('in-slots');
+      music?.setSong?.('lobby');
+      onClose?.();
+      return true;
+    }
     view.classList.remove('open');
     document.body.classList.remove('in-slots');
     music?.setSong?.('lobby');
@@ -1031,6 +1092,10 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     hide,
     spin: () => spin(),
     isOpen: () => open,
+    /** the machine runs (and is drawn in the casino) while you're near its wing */
+    wake: () => machine.start(),
+    sleep: () => !open && !busy && machine.stop(),
+    awake: () => machine.running,
     /** mid-spin (or mid-walk): you can't leave yet */
     busy: () => busy || moving,
     refresh: renderDisplay,

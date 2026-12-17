@@ -3047,6 +3047,8 @@ body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 .ph-stage { position: absolute; inset: 0; pointer-events: none; }
 .ph-gl, .ph-css { position: absolute !important; inset: 0; }
 .ph-css { pointer-events: none; }
+/* 🤚 your right hand, over the screen (its finger in front of the apps): never in the way of a tap */
+.ph-hand { position: absolute !important; inset: 0; pointer-events: none; }
 .ph-screen {
   pointer-events: auto;
   position: relative;
@@ -3861,6 +3863,8 @@ html:has(> body.in-rodeo) { overflow: hidden; }
 .rd-title { position: absolute; top: 14px; right: 16px; z-index: 2; padding: 9px 16px 8px; border-radius: 14px; text-align: center; pointer-events: none; background: linear-gradient(180deg, #2a1408, #0e0703); border: 2px solid #ffa040; box-shadow: 0 0 0 4px rgba(255, 160, 64, 0.15), 0 10px 30px rgba(0, 0, 0, 0.6); }
 .rd-title b { display: block; font-family: Cinzel, serif; font-size: 24px; line-height: 1.1; letter-spacing: 0.08em; color: #ffd27a; text-shadow: 0 2px 0 #3a1a06; }
 .rd-title small { display: block; margin-top: 3px; color: rgba(255, 236, 200, 0.75); font-size: 11.5px; }
+/* the sign under the booth's awning: from the bull you see the back of it, not its text in a mirror */
+.rd-title.in-3d { backface-visibility: hidden; }
 .rd-banner { position: absolute; left: 50%; top: 32%; z-index: 3; translate: -50% -50%; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(28px, 7vw, 64px); color: #fff4d6; text-shadow: 0 4px 20px #000, 0 0 30px rgba(255, 160, 64, 0.7); white-space: nowrap; opacity: 0; scale: 0.6; transition: opacity 0.25s, scale 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); pointer-events: none; }
 .rd-banner.on { opacity: 1; scale: 1; }
 .rd-banner.win { color: #ffdf7a; }
@@ -4185,6 +4189,78 @@ html:has(> body.in-show) { overflow: hidden; }
 body.reduce-motion .gs-bubble.on { animation: none; }
 body.reduce-motion :is(.gs-onair, .gs-banner) { transition: none; }
 
+/* ---------- 🚶 first person: the room is the whole screen, the table is in it ---------- */
+/* (the board, rack and buttons below the wheel are still in the page, hidden: js/table3d.js
+   draws them on the felt instead) */
+body { height: 100dvh; min-height: 0; }
+main { min-height: 0; }
+.stage { flex: 1; height: auto !important; min-height: 0 !important; }
+.table-area { display: none !important; }
+#wheel canvas, #wheel canvas:active { cursor: crosshair; }
+body.fp-locked #wheel canvas { cursor: none; }
+
+.fp-cross {
+  position: absolute; left: 50%; top: 50%; z-index: 2; display: none;
+  width: 18px; height: 18px; translate: -50% -50%; pointer-events: none;
+  border-radius: 50%; border: 2px solid rgba(255, 244, 214, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+.fp-cross::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; translate: -50% -50%;
+  border-radius: 50%; background: #ffd23f; box-shadow: 0 0 6px #ffd23f;
+}
+body.fp-locked .fp-cross { display: block; }
+body.fp-blocked .fp-cross { display: none; }
+
+.fp-aim {
+  position: absolute; left: 50%; top: calc(50% + 26px); z-index: 2; translate: -50% 0;
+  padding: 6px 14px; border-radius: 99px; pointer-events: none; white-space: nowrap;
+  font-size: 13px; color: #fff4d6; background: rgba(8, 4, 10, 0.72);
+  box-shadow: 0 0 0 1px rgba(224, 180, 92, 0.45), 0 6px 18px rgba(0, 0, 0, 0.5);
+  opacity: 0; transition: opacity 0.15s;
+}
+.fp-aim.on { opacity: 1; }
+.fp-aim b { color: #ffd23f; }
+.fp-aim em { font-style: normal; color: #3ef08a; }
+.fp-aim s { opacity: 0.55; }
+body:not(.fp-locked) .fp-aim { left: var(--mx, 50%); top: var(--my, 50%); translate: -50% 22px; }
+body.fp-blocked .fp-aim { opacity: 0; }
+
+.fp-hint {
+  position: absolute; left: 50%; top: 58px; z-index: 2; translate: -50% 0;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  width: min(760px, 92vw); padding: 10px 18px; border-radius: 16px; pointer-events: none;
+  text-align: center; color: #fff4d6; background: rgba(8, 4, 10, 0.7);
+  box-shadow: 0 0 0 1px rgba(224, 180, 92, 0.5), 0 0 30px rgba(255, 210, 63, 0.18);
+  animation: fpHint 1.8s ease-in-out infinite;
+}
+.fp-hint b { font: 900 16px Cinzel, serif; letter-spacing: 0.06em; color: #ffd23f; }
+.fp-hint span { font-size: 11.5px; line-height: 1.5; color: #d8cfbd; }
+body.fp-locked .fp-hint, body.fp-blocked .fp-hint, .fp-hint.gone { display: none; }
+@keyframes fpHint { 50% { box-shadow: 0 0 0 1px rgba(255, 210, 63, 0.9), 0 0 40px rgba(255, 210, 63, 0.35); } }
+
+.fp-stick {
+  position: absolute; left: 22px; bottom: 22px; z-index: 3; width: 120px; height: 120px;
+  border-radius: 50%; touch-action: none;
+  background: radial-gradient(circle, rgba(255, 244, 214, 0.08), rgba(255, 244, 214, 0.16));
+  box-shadow: inset 0 0 0 2px rgba(224, 180, 92, 0.55);
+}
+.fp-stick i {
+  position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px 0 0 -25px;
+  border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff3b0, #ffd23f 45%, #b8862f);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+body.fp-blocked .fp-stick { display: none; }
+body.reduce-motion .fp-hint { animation: none; }
+
+/* 🎥 Dragon Rush in first person: the bar, buy panel and logo hang in the hall (room3d.js), so the
+   grid keeps their room empty and the cabinet stays framed where it was */
+.slots-view.fp3d .dr-layout { grid-template-rows: 1fr 118px; }
+.in-3d { box-shadow: none !important; }
+/* 🚶 how to get about in a room (room3d.js), shown for a while when you come in */
+.r3-hint { position: absolute; top: 14px; left: 50%; translate: -50% 0; z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 16px; border-radius: 14px; background: rgba(12, 6, 12, 0.8); border: 1px solid rgba(255, 211, 107, 0.45); color: #fff1c2; font-size: 13px; text-align: center; pointer-events: none; transition: opacity 0.8s; }
+.r3-hint span { font-size: 11.5px; color: rgba(255, 241, 194, 0.75); }
+.r3-hint.gone { opacity: 0; }
 /* ===== 👯 Friends: the room app, the strip over the table, other people's chips ===== */
 .on-bar .pos, .on-list .pos, .on-feed .pos { color: var(--pos); }
 .on-bar .neg, .on-list .neg, .on-feed .neg { color: var(--neg); }
@@ -4405,3 +4481,37 @@ body.reduce-motion .v-goat > * { animation: none; }
 .rl-zero .rl-stage { animation: rlMelt 3s ease-in-out infinite alternate; }
 @keyframes rlMelt { to { filter: hue-rotate(90deg) saturate(1.8) blur(0.6px); } }
 @media (prefers-reduced-motion: reduce) { .rl-feed *, .rl-feed *::before { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; } }
+/* ---- 🏛️ one casino (world.js): every room is a wing of the hall, drawn on the hall's canvas ----
+   A room's own layer goes see-through: what's left of it is its consoles (pinned into the 3D room,
+   room3d.js) and its labels. It's only there at all while you're standing in that room. */
+body.world.in-slots .stage, body.world.in-slots .table-area { transform: none; opacity: 1; pointer-events: auto; }
+.world-room { background: transparent !important; pointer-events: none; }
+.world-room button, .world-room input, .world-room select, .world-room label, .world-room a, .world-room .in-3d { pointer-events: auto; }
+.world-room.world-away, .world-room.world-away * { visibility: hidden !important; }
+.world-room [data-act="leave"] { display: none !important; } /* you walk out, through the archway */
+.world-room .bj-stage, .world-room .rd-stage, .world-room .pg-stage, .world-room .dr-canvas { pointer-events: none; }
+/* sat at the bull or the pong table: drag anywhere to lean / throw, as before */
+body.world-seated .world-room .rd-stage, body.world-seated .world-room .pg-stage { pointer-events: auto; }
+.slots-view.world-room { transform: none; visibility: hidden; transition: none; }
+.slots-view.world-room.open { visibility: visible; }
+
+/* 🎬 an event in a real room of the casino (main.js venues): the casino is the backdrop now */
+body.world .world-event { background: transparent !important; }
+/* the sink is scrubbed on the casino's own canvas, under the kitchen's HUD */
+body.world .kitchen.world-event,
+body.world .kitchen.world-event .k-stage { pointer-events: none; }
+/* their solid backdrops used to cover the top bar: with the casino showing through, it steps aside
+   (the game show keeps it: it sits below it on purpose) */
+body.world:is(.in-heist, .kitchen-on, .hangover-on):not(.dreaming) .topbar { visibility: hidden; }
+
+/* 🍸 the waiter's speech bubble, over his head on the casino floor (waiter3d.js) */
+.w3-bubble {
+  position: fixed; left: 0; top: 0; z-index: 6; pointer-events: none;
+  max-width: 240px; padding: 7px 12px; border-radius: 14px;
+  background: #fff; color: #1a1a1a; font: 700 13px/1.3 Inter, sans-serif; text-align: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  opacity: 0; transition: opacity 0.25s;
+}
+.w3-bubble::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: #fff; }
+.w3-bubble.pop { opacity: 1; }
+.w3-bubble.off { opacity: 0 !important; }

@@ -1,4 +1,6 @@
 // 🐂 OL' PAYOUT: a room of its own, with a mechanical bull welded out of a retired slot cabinet.
+// Like a real one: you pay at the operator's booth (the console's built into its counter), climb on,
+// and ride it through your own eyes. Afterwards you pick yourself up out of the hay and walk off.
 // Crash-game tension, but you decide when it ends: pick a bet, climb on, and the multiplier climbs
 // from ×1.00 while the bull lurches. The lean gauge warns you of each buck a beat early: lean against
 // it (drag the ring, or ←/→ or A/D). JUMP OFF (Space) cashes out at the current multiplier; fall off
@@ -6,9 +8,12 @@
 // DISCO), and at ×50 the warranty expires. Drinks make your leaning late; Wasted makes it backwards.
 // The maths, and why you can't farm it, live in rodeo-math.js.
 
-import { RodeoRing } from './rodeo3d.js';
+import * as THREE from 'three';
+import { RodeoRing, RING_COLLIDERS, EYE, BOOTH_EYE, booth } from './rodeo3d.js';
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
+import { immerse } from './room3d.js';
+import { inWorld, here, world, toLocal, toWorld } from './world.js';
 import { newRide, step, warning, multiplier, stageAt, bucking, inputLag, flipped, STAGES, CAP, EIGHT, WARMUP } from './rodeo-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -16,7 +21,8 @@ const pick = (a) => a[(Math.random() * a.length) | 0];
 const clamp1 = (v) => Math.max(-1, Math.min(1, v));
 const CHIPS = [5, 25, 100, 500, 1000];
 const DRAG_PX = 70; // drag this far to lean all the way
-const AFTER_MS = 2800; // lying in the hay (or flexing) before the next ride
+const AFTER_MS = 2800; // lying in the hay and getting up (or flexing) before you can walk again
+const REACH = 1.6; // how near the booth's counter you have to be to pay (room units)
 const LEFT = ['ArrowLeft', 'KeyA'];
 const RIGHT = ['ArrowRight', 'KeyD'];
 
@@ -37,6 +43,7 @@ const SAY = {
 export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose, onRide, booze, look }) {
   let el = null;
   let ring = null;
+  let view3d = null; // 🎥 first person, with the controls on a rail-side console (room3d.js)
   let phase = 'bet'; // bet | ride | done
   let bet = 0;
   let lastBet = 25;
@@ -50,6 +57,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   let lagged = []; // [time, lean]: what your hands did, waiting for your brain to catch up
   let doneTimer = 0;
   let met = false;
+  let faceAfter = null; // { n, yaw, pitch }: which way you face once the casino's handed you back your feet
 
   const $ = (s) => el.querySelector(s);
   const drunk = () => booze?.level?.() || 0;
@@ -93,6 +101,51 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       phase === 'bet' ? 'Pick a bet, climb on' : phase === 'done' ? '' : w > 0 ? '◀ LEAN LEFT' : w < 0 ? 'LEAN RIGHT ▶' : ride.t < WARMUP ? 'Hold on…' : STAGES[stage] || '';
     const cash = $('.rd-cash');
     if (cash) cash.textContent = money(Math.floor(bet * m));
+    // the bull's own dashboard, right in front of you as you ride (rodeo3d.js)
+    if (ring) ring.readout = { m, cash: Math.floor(bet * m), text: phase === 'ride' && ride.t < WARMUP ? 'Hold on…' : '' };
+  }
+
+  // ---------- 👀 where you are ----------
+  // your eyes, in the ring's own units: { pos, quat }
+  function eyes() {
+    const W = ring?.wing && world();
+    if (W) {
+      const pos = toLocal(ring.wing, W.camera.position);
+      const quat = ring.wing.q.clone().invert().multiply(W.camera.quaternion);
+      return { pos, quat };
+    }
+    const me = view3d?.me;
+    if (!me?.ready) return null;
+    return { pos: me.pos.clone(), quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(me.pitch, me.yaw, 0, 'YXZ')) };
+  }
+  // standing at the booth's counter (you pay where the operator can see you)
+  function atBooth() {
+    const e = eyes();
+    return !e || Math.hypot(e.pos.x - BOOTH_EYE.x, e.pos.z - BOOTH_EYE.z) < REACH;
+  }
+
+  // the ride's over: your own two feet, where you landed (in the hay, or the sawdust), facing the bull
+  function landHere() {
+    const L = ring.landing;
+    if (!L) return;
+    const f = new THREE.Vector3(0, 0, -1).applyQuaternion(L.quat);
+    const pitch = Math.asin(THREE.MathUtils.clamp(f.y, -1, 1));
+    const W = ring.wing && world();
+    if (W) {
+      const p = toWorld(ring.wing, L.pos);
+      W.fp.pos.x = p.x;
+      W.fp.pos.z = p.z;
+      W.fp.vel.set(0, 0, 0);
+      f.applyQuaternion(ring.wing.q);
+      // (the casino turns your head back the way it was when you climbed on, the frame it lets you
+      // go: so it's turned towards the bull the frame after)
+      faceAfter = { n: 2, yaw: Math.atan2(-f.x, -f.z), pitch };
+    } else if (view3d?.me) {
+      view3d.me.pos.set(L.pos.x, EYE, L.pos.z);
+      view3d.me.vel.set(0, 0, 0);
+      view3d.me.yaw = Math.atan2(-f.x, -f.z);
+      view3d.me.pitch = pitch;
+    }
   }
 
   // ---------- 🐂 the ride ----------
@@ -100,6 +153,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     if (phase !== 'bet' || fxActive()) return;
     if (!bet) return toast('Pick a bet first. The bull does not ride for free.');
     if (bet > getBalance()) return toast("You can't bet chips you don't have. Not even on a bull.");
+    if (!atBooth()) return toast('🐂 Pay at the booth first: the operator wants to see your face.');
     adjust(-bet);
     lastBet = bet;
     ride = newRide();
@@ -109,7 +163,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     warned = 0;
     jump = false;
     lagged = [];
-    ring.start();
+    ring.start(eyes()); // from where you're standing, round to the mounting block and up
     el.classList.remove('disco');
     [110, 147, 196].forEach((f, i) => sound.blip(f, 0.25, 'sawtooth', 0.05, i * 0.3)); // the motor revs
     if (flipped(drunk())) toast('🥴 Left is a social construct. (Your controls are backwards.)');
@@ -119,7 +173,13 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
 
   // runs every frame from the 3D ring, so pausing the room pauses the ride too
   function tick(dt) {
+    if (faceAfter && --faceAfter.n <= 0) {
+      const fp = world()?.fp;
+      if (fp) [fp.yaw, fp.pitch] = [faceAfter.yaw, faceAfter.pitch];
+      faceAfter = null;
+    }
     if (phase !== 'ride') return;
+    if (ring.climbing) return hud(); // the motor waits till you're on
     const d = drunk();
     let raw = drag ? drag.u : keys.r - keys.l;
     if (flipped(d)) raw = -raw;
@@ -188,7 +248,8 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       phase = 'bet';
       ride = null;
       bet = Math.min(lastBet, Math.floor(getBalance()));
-      ring.mount();
+      landHere();
+      ring.release();
       render();
     }, AFTER_MS);
   }
@@ -230,6 +291,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       keys[LEFT.includes(k) ? 'l' : 'r'] = true;
     } else if (e.repeat) return;
     else if (k === 'Space' || k === 'Enter') {
+      if (phase === 'bet' && !atBooth()) return; // (you pay at the booth, the way you would for a real one)
       e.preventDefault();
       phase === 'bet' ? start() : cashOut();
     } else if (k === 'Escape') {
@@ -276,6 +338,18 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     onOpen?.();
     ring = new RodeoRing($('.rd-stage'), look());
     ring.onTick = tick;
+    // the hay wall round the back of the ring, the bull, and the soft piles you land in
+    view3d = immerse(ring, el, {
+      // 🚶 walk round the ring between rides. You pay at the booth (its console's set into the
+      // counter); climbing on puts you in the saddle, seeing through your own eyes
+      walk: { floor: 0, eye: EYE, speed: 3, run: 6.5, back: 1.8, bounds: { circle: [0, 0, 10.5] }, colliders: RING_COLLIDERS },
+      canWalk: () => phase === 'bet',
+      onExit: () => close(),
+      panels: [
+        { sel: '.rd-bottom', at: booth(0, 1.37, 0.12).toArray(), world: true, width: 0.95, px: 640, tilt: 0.85, stand: false, glow: 0xffa040 },
+        { sel: '.rd-title', at: booth(0, 2.72, -0.2).toArray(), world: true, width: 1.1, px: 330, tilt: -0.05, stand: false, glow: 0xffa040 },
+      ],
+    });
     const st = $('.rd-stage');
     st.addEventListener('pointerdown', onDown);
     st.addEventListener('pointermove', onMove);
@@ -288,8 +362,16 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     render();
     sound.blip(330, 0.1, 'triangle', 0.08);
     sound.blip(440, 0.12, 'triangle', 0.08, 0.1);
-    if (!met) setTimeout(() => el && toast("🐂 Lean against the bucks (drag, or ←/→). Jump off before it throws you. Simple."), 700);
-    met = true;
+    // the how-to, once: when you're in the ring (in the casino it's built as you come near, not in)
+    if (!met) {
+      met = true;
+      const hint = () => {
+        if (!el) return (met = false);
+        if (inWorld() && here()?.id !== 'rodeo') return setTimeout(hint, 500);
+        toast('🐂 Pay at the booth, climb on, lean against the bucks (drag, or ←/→). Space jumps off before it throws you.');
+      };
+      setTimeout(hint, 700);
+    }
   }
 
   function close(force = false) {
@@ -298,8 +380,11 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     const r = ring;
     el = null;
     ring = null;
+    view3d?.dispose();
+    view3d = null;
     phase = 'bet';
     ride = null;
+    faceAfter = null;
     clearTimeout(doneTimer);
     removeEventListener('resize', fitTop);
     removeEventListener('keyup', keyUp);

@@ -266,3 +266,6 @@ export function throwDrink(drink, a, b, onLand) {
   el.animate(frames, { duration: 850, easing: 'cubic-bezier(0.3, 0, 0.3, 1)' }).onfinish = finish;
   setTimeout(finish, 1300);
 }
+
+// the waiter's material, for the 3D one in the casino (waiter3d.js)
+export const WAITER_TALK = { LINES, CLICK_LINES, SNATCH_LINES, EMPTY_LINES, pickMode };

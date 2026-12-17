@@ -1,0 +1,95 @@
+# CLAUDE.md
+
+Super Jackpot Roulette is a browser casino game, played in **first-person 3D**. You walk round one big casino in your own body. Every game is a room off the hall that you walk into, sit down at or stand at, and play from your own eyes.
+
+## The rule: everything is first-person 3D, and it works flawlessly
+
+- **Everything is in the casino.** Every game, event, character and screen is part of the walkable 3D casino, seen through your own eyes. There are no flat 2D screens, no full-screen overlays that replace the world, and no portals or loading screens between places.
+- **Touch it, convert it.** If you change a file or feature that isn't first-person 3D yet, you convert it to first-person 3D in the same change. This is not optional and not "a later ticket". Converting means:
+  - it becomes a room of the casino, or an object or person in it;
+  - it uses the patterns below.
+- **Think how it works in real life.**
+  - At a table you walk up and sit on a stool.
+  - At a slot machine you sit in front of the cabinet, with the reels at eye level.
+  - At beer pong you stand at your end of the table.
+  - You pay for the bull at a booth, then climb on.
+  - Controls are built into the furniture (a table rail, a button deck, a booth counter), not floating in the air.
+  - People face where they walk.
+- **It works flawlessly.**
+  - No console errors.
+  - No regressions in the game, standalone or in the casino.
+  - No freezes. Never compile shaders or build big things on the frame you walk past something.
+  - Multiplayer friends see each other wherever they are.
+  - Test it (see below) before you call it done.
+
+**Not first-person 3D yet: convert when you touch them.**
+- 🐐 **Goat Derby** (`js/derby.js`, `js/goat3d.js`) opens as a full-screen 3D overlay instead of being a room you walk into.
+- Anything else that opens as an overlay or a `dialog` instead of a place or object in the casino: the 🕹️ arcade, the dream, the drinks menu, and so on.
+- The 🤖 regulars from the room server don't walk round the casino yet.
+
+## Running it
+
+- **Stack:** vanilla JS ES modules, three.js 0.160 from a CDN importmap in `index.html`. No build step and no npm install.
+- **Dev server:** `node scripts/dev-server.js`, on port 5173 by default (set `PORT=…` for another). It also mounts the 👯 Friends room server from `server/rooms.mjs`.
+  - It loads the room server once, so restart it after changing `server/`.
+  - `.claude/launch.json` has it as `roulette`.
+- **Line endings:** most files are CRLF. Keep them that way.
+
+## Checks
+
+- **Logic checks:** `node scripts/check-<name>.mjs`.
+  - Available: arcade, dream, drunkdial, gameshow, goat, happenings, heist, house, pong, rival, rodeo, rooms, stonks, strategy.
+  - Run the ones for what you touched, and always `check-rooms.mjs` after touching `server/` or `js/online.js`.
+- **In the browser:** run headless Chrome, and **keep the game muted**: `--mute-audio` and `localStorage['fr.muted'] = 'true'`.
+- **Debug handles:**
+  - `window.casino.go('blackjack')` walks you to a room;
+  - `casino.here()` is the room you're in;
+  - `casino.you` is the first-person controller (`.pos`, `.yaw`, `.pitch`, `.route`);
+  - `casino.wings()`, `casino.booze`, `casino.waiter`, `casino.derby()`.
+- **The user's computer lags under load.**
+  - Don't run several headless browsers at once.
+  - Subagents run **one at a time**. They write the code first and do **one** short headless test at the end, not screenshot loops.
+
+## How the 3D casino fits together
+
+- **`js/world.js`: one casino, one renderer.**
+  - The roulette hall is the base scene. Each room is its own THREE scene (its own units), drawn into the hall through matrix `wing.M`, scaled so the room's `eye` height equals yours (`EYE_H`).
+  - `addWing()` registers a room.
+  - **Building rooms:** rooms are built near you or in idle time, and they stay built (venues reset when you're far away). A new room's shaders are compiled with `compileAsync` before it's drawn. Share the casino's reflection map with `roomEnv()`; never create a new PMREM per room.
+  - **The game view:** `seat()` glides your eyes into a room's game camera (`room.camera`) while its game has you.
+  - **Your body and others:** `frameHooks` runs after the camera moves (your body, other players).
+  - **Events:** the studio, the heist, the hotel and the kitchen are rooms too (`venue()` in `main.js`). You're walked into them, and when it's over you're standing in the room.
+- **`js/room3d.js`: `immerse(room, el, opts)` makes a game's room walkable.**
+  - `walk: { floor, eye, speed, run, back, bounds, colliders, seat }`.
+  - `canWalk()`: false while a game is on, so you're held in the game view.
+  - `panels`: the game's HTML consoles pinned into the room.
+    - **Inside the room:** `world: true` (fixed in room coordinates, built into furniture) and `seated: true` (only there once you're at the game).
+    - **Avoid:** floating consoles on a stand that follow you.
+- **Seats and spots:** `walk.seat` takes one of two forms.
+  - `[x, y, z]`: the top of a stool, where you sit.
+  - `{ at: [x, y, z], stand: true, label, busy }`: a spot you stand at.
+
+  You walk up, then click it or press `F`, and F again (once `canWalk()`) gets you up. The game's camera is the person's own eyes there. The models are blackjack (stools), Dragon Rush (a cabinet and stool), beer pong (a stand spot) and Ol' Payout (a booth, then the rider's eyes on the bull).
+- **`js/kitchen3d.js` `Stage3D`:** the base for a room scene. With a wing it uses the casino's renderer via `take()`; standalone it makes its own. Keep both paths working.
+- **`js/you3d.js`:** your own body under the camera. It sits on stools, stands at spots, and its arms drop while the phone is out.
+- **`js/others3d.js`:** the other 👯 Friends in your room as avatars, with name tags, walking, sitting and standing.
+  - `whereAmI()` sends `pos: [x, y, z, yaw, 0 walking | 1 sat | 2 at a spot]` through `js/online.js`.
+  - Blackjack gives a friend a bot's stool via `room.guestSeat()` / `guestGone()`. Other games can add the same interface.
+- **`js/phone3d.js`:** the phone, held in your left hand, with your right index finger tapping. Drunk, it's harder to use: sway, lag, and taps land where the finger actually is.
+- **`js/fpcontrols.js`:** WASD and Shift to run, mouse, drag or Q/E to look, the crosshair, and map routes.
+- **`js/hall3d.js`, `js/scenery.js`:** the hall, the archways, the table, the slots and the lights.
+  - Keep draw calls down: instance or merge repeated things, and don't add a light per object.
+
+## Server and deploys
+
+- **`server/rooms.mjs`:** the 👯 Friends room server, with no dependencies.
+  - It **deploys to Azure automatically** when `server/` changes on master (`.github/workflows/deploy-rooms.yml`).
+  - Keep it backward compatible with older clients.
+  - Sanitize every field a browser sends.
+- **The site:** static, served as-is on Vercel (`vercel.json`).
+
+## Style
+
+- **Comments:** short and friendly, saying *why*, in the game's own voice.
+- **Code:** match the surrounding code, and don't add dependencies or a build step.
+- **README.md:** keep the controls table and the file list up to date when you add or change something players or developers see.

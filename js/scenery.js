@@ -1,11 +1,15 @@
 import * as THREE from 'three';
+import { drawLayout } from './layout.js';
 
-// The casino around the wheel: table + rail, felt print, chip stacks, carpet,
-// rows of slot machines, bokeh lights, a spotlight beam with dust, coloured light pools.
+// The casino around the wheel: table + rail, felt print (with the betting layout in front of
+// you), chip stacks, carpet, rows of person-sized slot machines you can walk between, bokeh
+// lights, a spotlight beam with dust, coloured light pools.
 // Everything is procedural (canvas textures), no image files.
 
-const TABLE_W = 16;
-const TABLE_D = 12;
+// One long table: the wheel at the far end (the origin), the betting layout at your end.
+const TABLE_W = 22;
+const TABLE_D = 20.5;
+const TABLE_CZ = 4; // the table's centre; the wheel sits at z = 0
 const TABLE_Y = -0.42;
 const FLOOR_Y = -8;
 
@@ -58,13 +62,14 @@ export const FELTS = {
 
 function feltTexture(renderer, style = 'classic') {
   const W = 2048;
-  const H = 1536;
+  const H = Math.round((W * TABLE_D) / TABLE_W);
   const [c, g] = canvas(W, H);
-  const k = W / TABLE_W; // px per world unit; the wheel sits at the canvas centre
-  const cx = W / 2;
-  const cy = H / 2;
+  const k = W / TABLE_W; // px per world unit
+  // canvas y runs toward you (+z); the wheel is at the world origin
+  const px = (x, z) => [W / 2 + x * k, (z - TABLE_CZ + TABLE_D / 2) * k];
+  const [cx, cy] = px(0, 0);
 
-  const bg = g.createRadialGradient(cx, cy, 200, cx, cy, W * 0.62);
+  const bg = g.createRadialGradient(W / 2, H / 2, 200, W / 2, H / 2, W * 0.75);
   bg.addColorStop(0, FELTS[style][0]);
   bg.addColorStop(1, FELTS[style][1]);
   g.fillStyle = bg;
@@ -140,6 +145,9 @@ function feltTexture(renderer, style = 'classic') {
   g.roundRect(0.55 * k, 0.55 * k, W - 1.1 * k, H - 1.1 * k, 2.4 * k);
   g.stroke();
 
+  // the betting layout, right in front of you
+  drawLayout(g, px, k);
+
   return tex(c, renderer);
 }
 
@@ -189,6 +197,34 @@ function carpetTexture(renderer) {
     }
   }
   return tex(c, renderer, { repeat: [28, 28] });
+}
+
+/**
+ * Draws everything in `groups` (things that never move) as one InstancedMesh per geometry and
+ * material, and hides the originals, which stay put for clicking on (a raycast doesn't mind hidden).
+ */
+function batchInstances(scene, groups) {
+  const buckets = new Map();
+  for (const g of groups) {
+    g.updateMatrixWorld(true);
+    g.traverse((m) => {
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const key = m.geometry.uuid + ':' + mats.map((x) => x.uuid).join(',');
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = { m, list: [] }));
+      b.list.push(m.matrixWorld.clone());
+      m.visible = false;
+    });
+  }
+  for (const { m, list } of buckets.values()) {
+    const im = new THREE.InstancedMesh(m.geometry, m.material, list.length);
+    list.forEach((mx, i) => im.setMatrixAt(i, mx));
+    im.castShadow = m.castShadow;
+    im.receiveShadow = m.receiveShadow;
+    im.computeBoundingSphere();
+    scene.add(im);
+  }
 }
 
 function softDot() {
@@ -299,8 +335,9 @@ function slotTopperTexture(label, hue, renderer) {
 export function buildScenery(scene, renderer, opts = {}) {
   const animated = { bokeh: [], toppers: [], motes: null, beam: null };
 
+  const fp = opts.table !== false; // the walk-around roulette floor
   scene.background = new THREE.Color(0x0c0410);
-  scene.fog = new THREE.Fog(0x0c0410, 16, 52);
+  scene.fog = fp ? new THREE.Fog(0x0c0410, 40, 125) : new THREE.Fog(0x0c0410, 16, 52);
 
   if (opts.table !== false) {
   // --- table top (felt) ---
@@ -315,7 +352,7 @@ export function buildScenery(scene, renderer, opts = {}) {
     new THREE.MeshStandardMaterial({ map: feltTexture(renderer), roughness: 0.95 })
   );
   felt.rotation.x = -Math.PI / 2;
-  felt.position.y = TABLE_Y;
+  felt.position.set(0, TABLE_Y, TABLE_CZ);
   felt.receiveShadow = true;
   scene.add(felt);
   animated.felt = felt;
@@ -339,7 +376,7 @@ export function buildScenery(scene, renderer, opts = {}) {
       mat
     );
     m.rotation.x = -Math.PI / 2;
-    m.position.y = y;
+    m.position.set(0, y, TABLE_CZ);
     m.castShadow = m.receiveShadow = true;
     scene.add(m);
     return m;
@@ -351,7 +388,7 @@ export function buildScenery(scene, renderer, opts = {}) {
   extrude(ring(TABLE_W + 0.3, TABLE_D + 0.3, 3.15, TABLE_W, TABLE_D, 3), 0.06, 0, gold, TABLE_Y);
   extrude(roundedRect(TABLE_W + 2.4, TABLE_D + 2.4, 4.2), 1.2, 0.15, wood, TABLE_Y - 1.5);
   const legMat = new THREE.MeshStandardMaterial({ color: 0x1e0c05, roughness: 0.5 });
-  for (const [x, z] of [[-6, -4], [6, -4], [-6, 4], [6, 4]]) {
+  for (const [x, z] of [[-8.5, -3], [8.5, -3], [-8.5, 11], [8.5, 11], [-8.5, 4], [8.5, 4]]) {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.35, FLOOR_Y * -1 - 1.9, 16), legMat);
     leg.position.set(x, (TABLE_Y - 1.5 + FLOOR_Y) / 2, z);
     scene.add(leg);
@@ -381,8 +418,8 @@ export function buildScenery(scene, renderer, opts = {}) {
     scene.add(mesh);
   };
   [
-    [-6.4, 3.3, 14, 0], [-5.75, 3.55, 9, 1], [-6.25, 4.0, 18, 4], [-5.6, 4.2, 6, 2],
-    [6.3, 3.4, 16, 3], [5.7, 3.85, 10, 0], [6.5, 4.1, 7, 5],
+    [-9.6, 3.3, 14, 0], [-8.95, 3.55, 9, 1], [-9.45, 4.0, 18, 4], [-8.8, 4.2, 6, 2],
+    [9.5, 3.4, 16, 3], [8.9, 3.85, 10, 0], [9.7, 4.1, 7, 5],
     [-6.4, -3.9, 12, 2], [-5.8, -4.3, 8, 4],
     [6.3, -3.8, 13, 1], [5.7, -4.25, 5, 3], [6.6, -4.4, 15, 4],
   ].forEach(([x, z, n, mi]) => stack(x, z, n, mi));
@@ -401,21 +438,30 @@ export function buildScenery(scene, renderer, opts = {}) {
   }
 
   // --- carpet ---
+  // (on the roulette floor: just the hall's, wall to wall; the rooms off it have their own)
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(240, 240),
+    fp ? new THREE.PlaneGeometry(202, 128) : new THREE.PlaneGeometry(240, 240), // (hall3d.js: HALL, wall to wall)
     new THREE.MeshStandardMaterial({ map: carpetTexture(renderer), roughness: 1 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = FLOOR_Y;
+  if (fp) floor.position.z = -3;
   floor.receiveShadow = true;
   scene.add(floor);
 
-  // coloured light pools on the carpet
+  // coloured light pools on the carpet: glows painted on it, not lights (a point light is paid for
+  // by every surface in the hall, every frame)
+  const poolDot = softDot();
   [[0xff2d9a, -14, -10], [0x2de0ff, 14, -10], [0xffb020, 0, -18], [0xa040ff, -20, 4], [0xff4030, 20, 4]].forEach(
     ([col, x, z]) => {
-      const l = new THREE.PointLight(col, 90, 26, 1.6);
-      l.position.set(x, FLOOR_Y + 3, z);
-      scene.add(l);
+      const f = fp ? 2.4 : 1;
+      const pool = new THREE.Mesh(
+        new THREE.PlaneGeometry(40 * f, 40 * f),
+        new THREE.MeshBasicMaterial({ map: poolDot, color: col, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(x * f, FLOOR_Y + 0.04, z * f);
+      scene.add(pool);
     }
   );
   // coloured rim lights on the table
@@ -442,12 +488,22 @@ export function buildScenery(scene, renderer, opts = {}) {
   const stripGeo = new THREE.BoxGeometry(0.08, 4.4, 0.08);
   const shelfGeo = new THREE.BoxGeometry(2.2, 0.18, 0.6);
 
+  // on the roulette floor you walk between them, so they're person-sized there;
+  // the blackjack room only sees them far off, as before
+  const S = fp ? 2.6 : 1;
+  const ROW_CZ = fp ? TABLE_CZ : 1;
+  const slotMachines = [];
+  const colliders = [];
+  const screenMats = screens.map((map) => new THREE.MeshBasicMaterial({ map }));
   const slot = (x, z, rotY) => {
     const g = new THREE.Group();
+    g.scale.setScalar(S);
+    slotMachines.push(g);
+    colliders.push({ circle: [x, z, 1.35 * S] });
     const body = new THREE.Mesh(bodyGeo, pick(bodyMats));
     body.position.y = 2.2;
     g.add(body);
-    const screen = new THREE.Mesh(screenGeo, new THREE.MeshBasicMaterial({ map: pick(screens) }));
+    const screen = new THREE.Mesh(screenGeo, pick(screenMats));
     screen.position.set(0, 3.15, 1.01);
     g.add(screen);
     const ti = (Math.random() * topperMats.length) | 0;
@@ -473,13 +529,28 @@ export function buildScenery(scene, renderer, opts = {}) {
   const row = (R, from, to, step) => {
     for (let deg = from; deg <= to; deg += step) {
       const phi = THREE.MathUtils.degToRad(deg + rand(-1, 1));
-      slot(R * Math.sin(phi), -R * Math.cos(phi) + 1, -phi);
+      slot(R * Math.sin(phi), -R * Math.cos(phi) + ROW_CZ, -phi);
     }
   };
-  row(15.5, -110, 110, 10);
-  row(21, -104, 104, 8);
-  row(27, -96, 96, 7);
+  if (fp) {
+    // a machine every 6.8 units round each arc, with aisles wide enough to walk down
+    for (const [R, span] of [[29, 108], [42, 104], [55, 98]]) {
+      const step = THREE.MathUtils.radToDeg(6.8 / R);
+      const n = Math.floor((span * 2) / step);
+      row(R, -(n * step) / 2, (n * step) / 2 + 0.01, step);
+    }
+  } else {
+    row(15.5, -110, 110, 10);
+    row(21, -104, 104, 8);
+    row(27, -96, 96, 7);
+  }
   animated.toppers = topperMats;
+  // ~70 machines of 6 parts each were ~400 draw calls: each part is drawn as one batch instead
+  batchInstances(scene, slotMachines);
+  if (fp) {
+    // you can't walk through the table (rail and all)
+    colliders.push({ rect: [0, TABLE_CZ, TABLE_W / 2 + 1.25, TABLE_D / 2 + 1.25, 4.2] });
+  }
 
   // --- bokeh lights floating in the haze ---
   const dot = softDot();
@@ -495,10 +566,12 @@ export function buildScenery(scene, renderer, opts = {}) {
       fog: false,
     });
     const s = new THREE.Sprite(mat);
-    const a = rand(-Math.PI * 0.95, Math.PI * 0.95);
-    const R = rand(14, 40);
-    s.position.set(R * Math.sin(a), rand(FLOOR_Y + 1, 5), -R * Math.cos(a));
-    const size = rand(0.8, 3.2);
+    const a = fp ? rand(-Math.PI, Math.PI) : rand(-Math.PI * 0.95, Math.PI * 0.95);
+    const R = fp ? rand(62, 100) : rand(14, 40);
+    s.position.set(R * Math.sin(a), fp ? rand(4, 34) : rand(FLOOR_Y + 1, 5), -R * Math.cos(a) + (fp ? TABLE_CZ : 0));
+    // up under the hall's ceiling, inside its walls
+    if (fp) s.position.set(rand(-96, 96), rand(16, 36), rand(-62, 56));
+    const size = rand(0.8, 3.2) * (fp ? 2.5 : 1);
     s.scale.set(size, size, 1);
     s.userData = { base: mat.opacity, speed: rand(0.5, 2), phase: rand(0, 6) };
     scene.add(s);
@@ -525,6 +598,8 @@ export function buildScenery(scene, renderer, opts = {}) {
     })
   );
   beam.position.y = 7.6;
+  // (the spotlight's on the roulette wheel: no wheel, no beam. In the blackjack room you'd walk into it)
+  beam.visible = opts.table !== false;
   scene.add(beam);
   animated.beam = beam;
 
@@ -550,6 +625,7 @@ export function buildScenery(scene, renderer, opts = {}) {
       depthWrite: false,
     })
   );
+  motes.visible = beam.visible; // (its dust goes with it)
   scene.add(motes);
   animated.motes = motes;
 
@@ -557,6 +633,9 @@ export function buildScenery(scene, renderer, opts = {}) {
   const felts = {};
   let feltStyle = 'classic';
   return {
+    /** the slot machine groups (click one to go play) and what you can't walk through */
+    slotMachines,
+    colliders,
     /** Swap the felt: any key of FELTS ('classic', 'highroller', …). */
     setFelt(style) {
       const f = animated.felt;
