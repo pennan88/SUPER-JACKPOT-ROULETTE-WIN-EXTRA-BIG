@@ -1,6 +1,6 @@
 // 🍺 BEER PONG VS DAVE: the drunkest game in the casino, in the bar's back room.
-// Bet chips, then take turns with Dave: drag back and let go (slingshot) to lob the ball at his six
-// cups. Sink one and HE drinks; he sinks one of yours and YOU drink (a free pong beer, straight onto
+// Bet chips, then take turns with Dave: your hand follows the mouse (that's your aim), then hold,
+// pull back and flick to lob the ball at his six cups. Sink one and HE drinks; he sinks one of yours and YOU drink (a free pong beer, straight onto
 // your drink stack). The drunker you get, the more your aim reticle sways in a figure-8 and the room
 // with it. Dave gets better when tipsy, peaks ("I'm in the zone"), then falls apart ("…what zone").
 // House rules: a bounce shot counts double, one re-rack at three cups, and if you sink his last cup
@@ -10,7 +10,7 @@ import { PongRoom, STAND_SPOT, STAND_Z } from './pong3d.js';
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
 import { immerse } from './room3d.js';
-import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel } from './pong-math.js';
+import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel, AIM_X } from './pong-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -19,6 +19,11 @@ const CHIPS = [5, 25, 100, 500, 1000];
 const HINT_THROWS = 2; // the dotted arc, for your first couple of throws (ever)
 const PONG_BEER = { emoji: '🍺', name: 'Pong Beer', abv: 1 };
 const DEAD_ZONE = 0.08; // a drag shorter than this is a change of heart, not a throw
+const CLICK_PX = 8; // moved less than this between press and let-go: a plain click, a medium lob
+const MEDIUM = 0.5; // that lob's power (and where the reticle sits while you're just aiming)
+const FLICK_MS = 160; // a flick forward keeps the wind-up you had just before it
+const REACH = 0.75; // the middle 3/4 of the screen sweeps your hand right across your end of the table
+const locked = () => !!document.pointerLockElement; // the casino has the mouse: we get its movements
 
 // ---------- 💬 Dave, talking ----------
 const SAY = {
@@ -54,8 +59,14 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   let daveStart = 0; // what Dave had before you sat down
   let misses = 0;
   let reracked = false;
-  let drag = null; // { x0, y0, u, p, id }
+  let drag = null; // the wind-up: { x0, y0, id, h, moved, p, hist: [[ms, p]…] }
   let kb = null; // keyboard aim { u, p }
+  // 🖐️ the mouse, as a point on the screen: the real one with a free mouse, or (pointer locked, the
+  // way the casino keeps it) one we move ourselves from the mouse's movements
+  const vp = { x: innerWidth / 2, y: innerHeight / 2 };
+  const ptr = { x: 0, y: 0 }; // where that wants your hand: -1 … 1 across, -1 … 1 down … up
+  const hand = { x: 0, y: 0, vx: 0, vy: 0 }; // where your hand actually is (it gets there, eventually)
+  let cursor = ''; // the stage's cursor: none while the hand IS the cursor (free mouse only)
   let thrown = store.get('fr.pong', { throws: 0 }).throws;
   let timers = [];
   let met = false;
@@ -101,7 +112,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     $('.pg-score').hidden = phase === 'bet';
     $('.pg-phase').textContent =
       phase === 'bet' ? 'Bet, then rack em up' :
-      phase === 'you' ? (matchMedia('(pointer: coarse)').matches ? 'Your throw: drag back, let go' : 'Your throw: drag back, let go (or ←→↑↓ + Space)') :
+      phase === 'you' ? (matchMedia('(pointer: coarse)').matches ? 'Your throw: touch to aim, pull down, let go' : 'Your throw: the mouse moves your hand · hold, pull back, flick & let go (or ←→↑↓ + Space)') :
       phase === 'dave' ? "Dave's throw…" : phase === 'offer' ? 'Double or nothing?' : '';
     $('.pg-actions').innerHTML =
       phase === 'bet'
@@ -120,6 +131,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   function start(stake = bet, fresh = true) {
     if (fxActive()) return;
     if (fresh) {
+      // 👯 a friend at this end of the table: it's their game against Dave (others3d.js)
+      if (room?.wing?.takenBy) return toast(`🍺 Taken: ${room.wing.takenBy} is playing Dave. Wait your turn.`);
       if (!bet) return toast('Pick a bet first. Dave does not play for free. Dave does not do anything for free.');
       if (bet > getBalance()) return toast("You can't bet chips you don't have. Dave tried. Look at him.");
       adjust(-bet);
@@ -142,6 +155,9 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   function yourTurn() {
     phase = 'you';
     drag = kb = null;
+    // (your hand comes back up to a comfy height; across, it stays where you left it)
+    if (locked()) vp.y = innerHeight / 2;
+    ptr.y = 0;
     room.rest();
     room.drunk = drunk();
     render();
@@ -154,20 +170,88 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     return { x: a.x + w.x, dist: a.dist + w.dist };
   }
 
+  /** Something else has the screen (the phone, the settings, a dialog): the mouse isn't ours. */
+  const elsewhere = () => ['phone-on', 'settings-on'].some((c) => document.body.classList.contains(c)) || !!document.querySelector('dialog[open]');
+  /** Your throw, and you're at your end of the table to make it. */
+  const throwing = () => !!el && !!room && phase === 'you' && room.atTable && !elsewhere();
+
+  // your hand chases the mouse on a spring: snappy sober; drunk, it lags, overshoots and wanders
+  // (like your finger on the phone, phone3d.js)
+  function steer(dt) {
+    const mine = phase === 'you';
+    const tx = mine ? (kb ? -kb.u : ptr.x) : 0;
+    const ty = !mine || kb ? 0 : drag ? hand.y : ptr.y; // (winding up, the pull's in charge of up and down)
+    const d = clamp(drunk() / 4, 0, 1);
+    const w = 18 - 10 * d; // stiffness
+    const z = 1 - 0.6 * d; // damping: 1 lands spot on, drunk overshoots
+    const step = Math.min(dt || 0, 0.1);
+    const n = Math.max(1, Math.ceil(step * 120));
+    const h = step / n;
+    for (let i = 0; i < n; i++) {
+      hand.vx += (w * w * (tx - hand.x) - 2 * z * w * hand.vx) * h;
+      hand.vy += (w * w * (ty - hand.y) - 2 * z * w * hand.vy) * h;
+      hand.x += hand.vx * h;
+      hand.y += hand.vy * h;
+    }
+    // the room's hand, with the reticle's figure-8 on top (so the two sway together)
+    const wb = wobble(drunk(), performance.now() / 1000);
+    room.handX = hand.x + wb.x / AIM_X;
+    room.handY = hand.y + wb.dist * 3;
+  }
+
+  /** How hard you'd throw if you let go now: the wind-up, or (mid-flick) the wind-up just before it. */
+  function power(g) {
+    const now = performance.now();
+    return g.hist.reduce((m, [t, p]) => (now - t <= FLICK_MS ? Math.max(m, p) : m), g.p);
+  }
+
+  /** A free mouse: the hand's the cursor while it's your throw, and you get the arrow back after.
+   *  (Locked, there's no arrow to hide.) */
+  function setCursor(on) {
+    const c = on ? 'none' : '';
+    if (c === cursor || !el) return;
+    cursor = c;
+    $('.pg-stage').style.cursor = c;
+  }
+
   // every frame (from the room): you walking in, and your aim
-  function tick() {
+  function tick(dt) {
     if (!room) return; // (closing: the room's still fading out)
     if (room.wing) {
       const inside = !!room.wing.inside;
       if (inside && !wasInside) greet();
       wasInside = inside;
     }
-    if (phase !== 'you') return;
-    const g = drag || kb;
-    room.pull = g && g.p >= DEAD_ZONE ? g.p : 0; // your arm draws back with the power
-    if (!g || g.p < DEAD_ZONE) return room.aim(null);
-    const a = aimNow(g.u, g.p);
+    steer(dt);
+    const aiming = phase === 'you' && room.atTable;
+    setCursor(aiming && !elsewhere() && !locked());
+    if (!aiming) return (room.pull = 0);
+    // the aim is where your hand is; the power, your wind-up (just aiming: where a click would go)
+    const p = drag ? power(drag) : kb ? kb.p : MEDIUM;
+    room.pull = (drag || kb) && p >= DEAD_ZONE ? p : 0; // your arm draws back with the power
+    if (p < DEAD_ZONE && !(drag && drag.moved < CLICK_PX)) return room.aim(null);
+    const a = aimNow(-hand.x, p >= DEAD_ZONE ? p : MEDIUM);
     room.aim(landing(1, a.x, a.dist), thrown < HINT_THROWS ? simulate(launchTo(1, a.x, a.dist), cups.dave).path : null);
+  }
+
+  /** What the keys and the mouse do right now, for the controls card in the corner: [[key, what]…] */
+  function controls() {
+    if (!el || !room) return [];
+    if (!room.atTable) return [['F', 'step up to the table'], ['WASD', 'walk round the back room']];
+    if (phase === 'bet') return [['Board', 'chips, then RACK EM UP'], ['Space', 'rack em up'], ['Esc', 'step back']];
+    if (phase === 'you')
+      return [
+        ['Mouse', 'move your hand: that is your aim'],
+        ['Hold + pull back', 'wind up (further = harder)'],
+        ['Flick + let go', 'throw'],
+        ['Click', 'a medium lob'],
+        ['←→↑↓ + Space', 'aim and throw by keys'],
+        ...(cups.dave.length === 3 && !reracked ? [['R', 're-rack his cups']] : []),
+        ['Esc ×2', 'walk off (Dave wins)'],
+      ];
+    if (phase === 'offer') return [['Board', 'take it, or double or nothing']];
+    if (phase === 'done') return [['…', 'racking up the next one']];
+    return [['…', phase === 'dave' ? "Dave's throw: brace" : 'in the air…'], ['Esc ×2', 'walk off (Dave wins)']];
   }
 
   function throwYours(u, p) {
@@ -196,7 +280,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   }
 
   function landed(sim, who) {
-    if (!el) return;
+    if (!el || (phase !== 'flying' && phase !== 'dave')) return; // (you walked off while it was in the air)
     const target = who === 'you' ? 'dave' : 'you';
     if (sim.sunk < 0) {
       if (who === 'you') {
@@ -320,6 +404,24 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     render();
   }
 
+  // you stepped back from the table mid-game (world.js standUp): Dave wins by forfeit. After the
+  // game ('done', or his double-or-nothing offer) you just walk off with what you won
+  function forfeit() {
+    if (!el || phase === 'bet') return;
+    const playing = phase === 'you' || phase === 'flying' || phase === 'dave';
+    timers.forEach(clearTimeout);
+    timers = [];
+    onCancel();
+    kb = null;
+    if (playing) {
+      onGame?.({ net: -bet, staked: bet, multiple: 0 });
+      banner('FORFEIT', 'lose');
+      say(pick(SAY.won));
+      toast(`🍺 You walked off mid-game. Dave wins by forfeit and keeps the ${money(bet)}. He is telling everyone.`);
+    }
+    reset();
+  }
+
   // ---------- 🎮 input ----------
   function onClick(e) {
     const t = e.target.closest('button');
@@ -348,46 +450,126 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     render();
   }
 
-  const dragAt = (e) => {
-    const h = Math.min(innerHeight, 720) * 0.4;
-    drag.u = clamp((e.clientX - drag.x0) / 160, -1, 1);
-    drag.p = clamp((e.clientY - drag.y0) / h, 0, 1);
-  };
+  // 🖐️ the mouse is your hand: left / right moves it (and your aim) across your end of the table,
+  // up / down raises and lowers it. Hold the button and pull back toward you to wind up (further
+  // back, harder), then flick forward and let go. A plain click: a medium lob where you're pointing.
+  // With the mouse locked (the casino keeps it) we move a point of our own from its movements; with
+  // a free mouse or a finger, it's just where the pointer is.
+  function point(across = true, upDown = true) {
+    if (across) ptr.x = clamp((vp.x / innerWidth) * 2 - 1, -REACH, REACH) / REACH;
+    if (upDown) ptr.y = clamp(1 - (vp.y / innerHeight) * 2, -REACH, REACH) / REACH;
+  }
+  function nudge(dx, dy) {
+    // locked: the point can't wander off past your reach (so coming back is instant)
+    const rx = (innerWidth * REACH) / 2;
+    vp.x = clamp(vp.x + dx, innerWidth / 2 - rx, innerWidth / 2 + rx);
+    if (drag) vp.y = clamp(vp.y + dy, drag.y0 - drag.h, drag.y0 + drag.h);
+    else vp.y = clamp(vp.y + dy, innerHeight * (1 - REACH) / 2, innerHeight * (1 + REACH) / 2);
+  }
+  function dragAt() {
+    drag.moved = Math.max(drag.moved, Math.hypot(vp.x - drag.x0, vp.y - drag.y0));
+    drag.p = clamp((vp.y - drag.y0) / drag.h, 0, 1);
+    const now = performance.now();
+    drag.hist.push([now, drag.p]);
+    while (drag.hist.length > 1 && now - drag.hist[0][0] > FLICK_MS * 2) drag.hist.shift();
+  }
+  function press(id, free) {
+    kb = null;
+    // full power is a good long pull (with a free mouse: or as far as the screen goes from there)
+    const tall = Math.min(innerHeight, 720) * 0.4;
+    const h = free ? Math.max(120, Math.min(tall, innerHeight - vp.y - 12)) : tall;
+    drag = { x0: vp.x, y0: vp.y, id, h, moved: 0, p: 0, hist: [] };
+  }
+  function release() {
+    dragAt();
+    const g = drag;
+    drag = null;
+    if (g.moved < CLICK_PX) return throwYours(-hand.x, MEDIUM); // a click: a medium lob
+    const p = power(g);
+    if (p < DEAD_ZONE) return room?.aim(null); // pulled back, then thought better of it
+    throwYours(-hand.x, p);
+  }
+
+  // a free mouse (or a finger) on the stage
   function onDown(e) {
-    if (phase !== 'you') return;
-    drag = { x0: e.clientX, y0: e.clientY, u: 0, p: 0, id: e.pointerId };
+    if (locked() || !throwing() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    vp.x = e.clientX;
+    vp.y = e.clientY;
+    // a finger: your hand goes where you touched. A mouse: it's there already
+    point(true, e.pointerType !== 'mouse');
+    press(e.pointerId, true);
     e.currentTarget.setPointerCapture?.(e.pointerId);
   }
-  const onMove = (e) => drag?.id === e.pointerId && dragAt(e);
+  function onMove(e) {
+    if (locked()) return;
+    if (drag?.id === e.pointerId) {
+      vp.x = e.clientX;
+      vp.y = e.clientY;
+      point(true, false); // still steering across while you wind up
+      return dragAt();
+    }
+    if (drag || e.pointerType === 'touch' || !throwing()) return;
+    if (kb && Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) < 3) return; // (a nudge doesn't take over from the arrows)
+    kb = null;
+    vp.x = e.clientX;
+    vp.y = e.clientY;
+    point();
+  }
   function onUp(e) {
-    if (drag?.id !== e.pointerId) return;
-    dragAt(e);
-    const { u, p } = drag;
-    drag = null;
-    throwYours(u, p);
+    if (locked() || drag?.id !== e.pointerId) return;
+    vp.x = e.clientX;
+    vp.y = e.clientY;
+    point(true, false);
+    release();
   }
   const onCancel = () => {
     drag = null;
     room?.aim(null);
     if (room) room.pull = 0;
+    setCursor(false);
   };
+
+  // the mouse locked: its movements come to the document, and its clicks are re-sent from the middle
+  // of the screen (fpcontrols.js) to whatever's there: the casino's canvas, or a console (.in-3d)
+  const onLockMove = (e) => {
+    if (!locked() || !throwing()) return;
+    const dx = e.movementX || 0;
+    const dy = e.movementY || 0;
+    if (kb && Math.abs(dx) + Math.abs(dy) < 3) return;
+    kb = null;
+    nudge(dx, dy);
+    point(true, !drag);
+    if (drag) dragAt();
+  };
+  const onLockDown = (e) => {
+    if (!locked() || !throwing() || drag || e.button !== 0) return;
+    if (e.target?.closest?.('.in-3d, button')) return; // (a click on the board is for the board)
+    press('lock', false);
+  };
+  const onLockUp = (e) => {
+    if (!locked() || drag?.id !== 'lock' || e.button !== 0) return;
+    if (phase !== 'you') return (drag = null);
+    release();
+  };
+  // (lost the lock mid-wind-up, Esc or alt-tab: that throw's off)
+  const onLockChange = () => drag?.id === 'lock' && !locked() && onCancel();
 
   /** Keys: ←/→ aim, ↑/↓ power, Space throws (or racks em up), R re-racks, Esc leaves between games. */
   function key(e) {
     if (!el) return;
     if (['phone-on', 'settings-on'].some((c) => document.body.classList.contains(c)) || document.querySelector('dialog[open]')) return;
     const k = e.code;
-    const arrows = { ArrowLeft: [0.1, 0], ArrowRight: [-0.1, 0], ArrowUp: [0, 0.05], ArrowDown: [0, -0.05] }; // slingshot, like the drag
+    const arrows = { ArrowLeft: [0.1, 0], ArrowRight: [-0.1, 0], ArrowUp: [0, 0.05], ArrowDown: [0, -0.05] }; // your hand left / right, harder / softer
     if (arrows[k] && phase === 'you') {
       e.preventDefault();
-      kb ??= { u: 0, p: 0.5 };
+      kb ??= { u: -hand.x, p: MEDIUM }; // (from wherever the mouse left your hand)
       kb.u = clamp(kb.u + arrows[k][0], -1, 1);
       kb.p = clamp(kb.p + arrows[k][1], 0, 1);
     } else if (e.repeat) return;
     else if (k === 'Space' || k === 'Enter') {
       e.preventDefault();
       if (phase === 'bet') start();
-      else if (phase === 'you') throwYours(kb?.u ?? 0, kb?.p ?? 0.5);
+      else if (phase === 'you' && !drag) throwYours(kb?.u ?? -hand.x, kb?.p ?? MEDIUM);
     } else if (k === 'KeyR') rerack();
     else if (k === 'Escape' && phase === 'bet') {
       e.preventDefault();
@@ -428,6 +610,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     onOpen?.();
     room = new PongRoom($('.pg-stage'));
     room.onTick = tick;
+    room.controls = controls; // (the controls card in the corner reads this)
+    room.wantsMouse = throwing; // true: the mouse is your throwing hand, not your head (fpcontrols.js)
     // the chalkboard you bet on: on a stand at your left hand, just off the corner of the table
     const BOARD = [-0.47, room.eye - 0.68, STAND_Z - 0.95];
     view3d = immerse(room, el, {
@@ -441,6 +625,10 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
       },
       canWalk: () => phase === 'bet',
       onExit: () => close(),
+      // F twice mid-game: you step back, and that's a forfeit (world.js standUp)
+      quit: () => forfeit(),
+      quitSay: 'Dave wins by forfeit',
+      state: () => `${phase}|${cups.you.length}|${cups.dave.length}`,
       panels: [
         { sel: '.pg-bottom', at: BOARD, world: true, width: 0.5, px: 560, tilt: 0.7, seated: true, glow: 0x3fe0ff },
         // on the back wall, either side of Dave: the house rules, and the score
@@ -453,6 +641,10 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     st.addEventListener('pointermove', onMove);
     st.addEventListener('pointerup', onUp);
     st.addEventListener('pointercancel', onCancel);
+    document.addEventListener('mousemove', onLockMove);
+    document.addEventListener('pointerdown', onLockDown);
+    document.addEventListener('pointerup', onLockUp);
+    document.addEventListener('pointerlockchange', onLockChange);
     el.addEventListener('click', onClick);
     requestAnimationFrame(() => el?.classList.add('on'));
     cups = { you: rack(1), dave: rack(-1) };
@@ -475,8 +667,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     if (!met)
       later(1200, () =>
         toast(room?.wing
-          ? '🍺 Step up to your end of the table (F), bet on the board, then drag back and let go to throw. Every cup you lose, you drink.'
-          : '🍺 Drag back and let go to throw. Every cup you lose, you drink. Every cup he loses, he drinks.'));
+          ? '🍺 Step up to your end of the table (F) and bet on the board. The mouse moves your hand: hold, pull back, flick and let go to throw. Every cup you lose, you drink.'
+          : '🍺 The mouse moves your hand: hold, pull back, flick and let go to throw. Every cup you lose, you drink. Every cup he loses, he drinks.'));
     met = true;
   }
 
@@ -490,6 +682,11 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     view3d = null;
     phase = 'bet';
     drag = kb = null;
+    cursor = '';
+    document.removeEventListener('mousemove', onLockMove);
+    document.removeEventListener('pointerdown', onLockDown);
+    document.removeEventListener('pointerup', onLockUp);
+    document.removeEventListener('pointerlockchange', onLockChange);
     timers.forEach(clearTimeout);
     timers = [];
     removeEventListener('resize', fitTop);

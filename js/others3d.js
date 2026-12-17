@@ -13,6 +13,11 @@
 // A room that has more stools than yours lends them one (room.guestSeat(id) → { at, face, behind,
 // free } in the room's units, or null; room.guestGone(id): they got up. blackjack.js does), and
 // anywhere else, if you're both on the one spot, they're drawn a step to the side: never inside you.
+//
+// 👯 One seat, one person: a room with the one seat (Dragon Rush's stool, the end of the pong table,
+// the bull) is a friend's while they're on it, so yours says so (wing.takenBy: their name; world.js
+// sitDown and the games won't let you on). Both on it at once (F in the same breath): it's whoever
+// walked into the 👯 room first (the lower id), the same answer in every browser.
 
 import * as THREE from 'three';
 import { disposeAvatar } from './avatar.js';
@@ -39,6 +44,8 @@ export function whereAmI(look) {
     // you're where you were stood when it took you
     p = W.fp.pos;
     yaw = W.fp.yaw;
+    // (but you're at its game all the same: on the bull, nobody else climbs on. Not an event, though)
+    if (w.seat > 0.5 && !w.forceSeat?.()) how = AT_SPOT;
   } else if (w && w.seat > 0.5) how = w.seatStand ? AT_SPOT : SAT;
   const r1 = (n) => Math.round(n * 10) / 10;
   return { pos: [r1(p.x), r1(p.y), r1(p.z), Math.round(Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 100) / 100, how], look };
@@ -73,8 +80,8 @@ function nameTag(name, color) {
   return s;
 }
 
-/** others(): online.js's other players. colorOf(id): their colour. */
-export function startOthers({ others, colorOf }) {
+/** others(): online.js's other players. colorOf(id): their colour. myId(): which player is you. */
+export function startOthers({ others, colorOf, myId = () => 0 }) {
   const W = world();
   const people = new Map(); // id → { a, tag, lookKey, lookRef, name, at, rot, phase, sit, guest }
   const fwd = new THREE.Vector3();
@@ -106,6 +113,8 @@ export function startOthers({ others, colorOf }) {
     const cam = W.camera.position;
     // am I sat (or stood) at a game myself? (then nobody else gets drawn on my spot)
     const myGame = allWings().find((x) => x.seatSpot && x.seat > 0.5);
+    const taken = new Map(); // wing → the friend on its one seat
+    const me = myId();
     for (const o of others()) {
       if (!Array.isArray(o.pos)) continue;
       seen.add(o.id);
@@ -127,7 +136,12 @@ export function startOthers({ others, colorOf }) {
 
       // where their body goes (root: the hips), which way it faces, and whether it's sat
       eye.set(x, y, z);
-      const wing = how === SAT ? wingAt(eye) : null;
+      const at = how ? wingAt(eye) : null; // the room whose game they're at
+      // its one seat is theirs (a table that lends stools has room for you too). Unless you're on it
+      // too and got to the 👯 room first
+      const mineToo = at && (at.sitting || at.seat > 0.5);
+      if (at?.room && !at.room.guestSeat && (!mineToo || o.id < me) && !taken.has(at)) taken.set(at, o.name || 'Somebody');
+      const wing = how === SAT ? at : null;
       const lent = wing?.room?.guestSeat?.(o.id) ?? null;
       if (p.guest && p.guest !== (lent ? wing.room : null)) unseat(p, o.id);
       let rot;
@@ -176,6 +190,7 @@ export function startOthers({ others, colorOf }) {
       p.tag.position.set(r.position.x, r.position.y + (AV_EYE + 1.3) * AV_K + 1.75 * k * 0.5, r.position.z);
     }
     for (const id of [...people.keys()]) if (!seen.has(id)) drop(id);
+    for (const w of allWings()) w.takenBy = taken.get(w) ?? null;
   });
 
   return { count: () => people.size };

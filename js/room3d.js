@@ -33,10 +33,20 @@ const UP = new THREE.Vector3(0, 1, 0);
  *                  colliders: [{ circle: [x, z, r] } | { rect: [x0, z0, x1, z1] }] }
  * @param canWalk () => false while a game is on: you're sat in the room's game view till it ends
  * @param onExit  you walked out through the door
+ * In the casino you can always get up mid-round (world.js standUp): what that costs you is the game's
+ * @param quit    () => you got up mid-round: forfeit it, or let it play itself out (fairly)
+ * @param quitSay what quit() means, for the "F again to leave" hint ('you stand on your hand')
+ * @param state   () => anything that changes while the game's going (the watchdog: if it hasn't
+ *                changed in a long while, the game's stuck and F lets you up straight away)
+ * And in the casino, set on the room itself (the casino reads them off wing.room):
+ *   room.controls = () => [[key, what], …]  what your keys and mouse do right now, for the controls
+ *                                           card bottom right (controls.js); may change by phase
+ *   room.wantsMouse = () => true            while the grabbed mouse is the game's (pong's throwing
+ *                                           hand, the bull's lean), not your head (fpcontrols.js)
  */
-export function immerse(room, root, { panels = [], walk = null, canWalk = () => true, onExit = null } = {}) {
+export function immerse(room, root, { panels = [], walk = null, canWalk = () => true, onExit = null, quit = null, quitSay = '', state = null } = {}) {
   // built into a wing of the casino (world.js): you're already walking, the hall's way
-  if (room.wing) return immerseWorld(room, root, { panels, walk, canWalk });
+  if (room.wing) return immerseWorld(room, root, { panels, walk, canWalk, quit, quitSay, state });
   const cam = room.camera;
   room.afterUpdate ??= [];
   room.afterRender ??= [];
@@ -600,9 +610,13 @@ function pinPanels(room, root, panels, base, walk = null) {
 // You walk in from the hall with the hall's controls, so there's no walker or door here: the
 // room tells the casino what's in your way and when a game has you sat down, and its consoles
 // are pinned into it the same as ever.
-function immerseWorld(room, root, { panels, walk, canWalk }) {
+function immerseWorld(room, root, { panels, walk, canWalk, quit, quitSay, state }) {
   const wing = room.wing;
   wing.canWalk = canWalk;
+  wing.quit = quit;
+  wing.quitSay = quitSay;
+  wing.state = state;
+  wing.letGo = false;
   wing.root = root;
   root.classList.add('world-room');
   root.classList.toggle('world-away', !wing.inside);

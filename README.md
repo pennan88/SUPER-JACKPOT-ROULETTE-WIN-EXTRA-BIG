@@ -243,7 +243,8 @@ Open **👯 Friends** on your phone, pick a name, open a room and send the invit
 - **📣 What's going on**: who just lost $5,000 on 17.
 - **🧑 Faces**: everyone in the list is their own 3D character, so your crown and your gold suit finally get seen.
 - **💬 Room chat**: **💬 Messages** gets a thread for your room. Type, and everyone in it gets it (with a buzz and a little pop-up if their phone is away). The room server only remembers the last 30 messages, in memory: when everybody leaves, the chat is gone.
-- **🎡 The shared wheel**: everyone's chips are on your table as little coloured markers. Press **SPIN** when you're ready: the rest get 15 seconds, or less once everyone's ready, and the same number lands for all of you. Prefer your own wheel? Switch it off and stay on the leaderboard.
+- **🎡 One wheel**: there's one roulette wheel in the hall, so in a room it's everybody's. Everyone's chips are on your table as little coloured markers. Press **SPIN** when you're ready: that starts the room's countdown (or joins the one that's on, `✓ Ready · spins in 9s`), the rest get 15 seconds, or less once everyone's ready, and the same ball lands on the same number for all of you. Chips down at the table when the ball goes ride it; once it's rolling it's **no more bets** till it drops. Walking round the hall, or in another room? You still see it spin (your chips wait for you).
+- **🪑 One seat, one person**: Dragon Rush's stool, your end of the pong table and the bull take one at a time. If a friend's on it, it says **Taken** and whose it is until they get up. Blackjack has stools for everybody.
 
 Nothing about you is sent anywhere until you join a room (looking at the open rooms only sends the secret code). Everyone's money is still kept in their own browser, so yes, your friends can cheat. They're your friends.
 
@@ -257,7 +258,7 @@ Your face is the **Style** app on your phone. Style, Store and Goals all open wi
 ### 🃏 BLACKJACK
 Open the **🗺️ Map** on your phone and walk to **🃏 Blackjack** for a 3D blackjack room, dealt by a very smug dealer in a tux (built with the same character creator as you). Six decks, **blackjack pays 3 to 2**, the dealer **stands on all 17s**, double down on any two cards, split once, and insurance when the dealer shows an ace ("insurance against *what*, exactly?").
 
-Pick your chips, press **DEAL**, then **Hit**, **Stand**, **Double**, **Split** or **Surrender** (or **H**, **S**, **D**, **X**, **R** on the keyboard; **Space** deals). The top bar stays, so your phone works at the table too: walk back out on the map (or press **Esc** between hands).
+Pick your chips, press **DEAL**, then **Hit**, **Stand**, **Double**, **Split** or **Surrender** (or **H**, **S**, **D**, **X**, **R** on the keyboard; **Space** deals). The top bar stays, so your phone works at the table too. **F** (or **Esc**) gets you up off your stool; mid-hand, press it twice and you stand on what you have while the dealer plays it out. Then walk back out through the archway (or on the map).
 
 - **✋ Up to three hands at once**, dealt in turn (and split up to three hands in total).
 - **🎲 Side bets**: **Perfect Pairs** (mixed 5×, coloured 12×, perfect 25×) and **21+3**, your two cards plus the dealer's up card as a poker hand (flush 5×, straight 10×, three of a kind 30×, straight flush 40×, suited trips 100×).
@@ -288,7 +289,7 @@ Already Wasted and you take one more? You pass out face-down on the felt and wak
 Every so often the lights drop, a spotlight finds you and the **ON AIR** sign comes on. Congratulations: you're on live TV. Buy in (or chicken out in front of a cardboard audience), then yank the giant wheel and pray it doesn't say **BANKRUPT**. Win a goat? Trade it in **DEAL OR DAVE**: three Daves, three briefcases, one IOU. Your host, Chip Chipperson, has never been sorry about anything.
 
 ### 🍺 BEER PONG VS DAVE
-Open 🍾 Drinks → **🍺 Bar games** and Dave is waiting in the back room, six red cups at each end. Drag back and let go to lob. A bounce shot counts as two cups (house rules), and you get one re-rack at three cups. Lose a cup and you drink. The drunker you get, the more your aim sways in a figure-8. Dave drinks too: a few beers make him better (*"I'm in the zone…"*), a few more don't (*"…what zone"*). Win pays 2×.
+Open 🍾 Drinks → **🍺 Bar games** and Dave is waiting in the back room, six red cups at each end. Step up to your end of the table and your throwing hand follows the mouse: steer it across to aim, hold the button and pull back to wind up, then flick and let go to lob (a plain click is a medium lob). A bounce shot counts as two cups (house rules), and you get one re-rack at three cups. Lose a cup and you drink. The drunker you get, the more your aim sways in a figure-8. Dave drinks too: a few beers make him better (*"I'm in the zone…"*), a few more don't (*"…what zone"*). Win pays 2×.
 
 ### 📱 DRUNK DIALING
 Get Drunk 🥴 and your phone starts texting people by itself. Mom. Grandma. Your boss. *"I love Yoghurt."* Wasted 🤪 and it calls them, with a hang-up button the size of a crumb. Everyone at the table gets weirdly attractive (*"Grandma looking kinda 🔥 tonight"*). The next morning you see everything you sent, and Unsend fails a new way every time. Big nights end in a tattoo. **No Ragrets.**
@@ -401,6 +402,7 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 | **Click** the table | Grab the mouse: you're in first person now |
 | `W` `A` `S` `D` (`Shift` to run) | Walk round the casino floor |
 | **Mouse**, or **drag**, or `←` `→` / `Q` `E` | Look around |
+| The **controls card**, top right | What your keys and mouse do right now: the floor's, or the game you're at (it changes with the game). `?` or its button folds it away |
 | **Click** a spot or line on the felt | Place the selected chip (the crosshair shows what it is and what it pays) |
 | **Right-click** a spot | Take those chips back |
 | **Click a chip stack** in your rack, `1`–`6` or **scroll** | Choose your chip value |
@@ -408,9 +410,11 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 | **☢️ ALL IN** (or `G`), then a spot | Bet everything. EVERYTHING. |
 | Walk through a **neon archway**, or click a slot machine | Blackjack, Ol' Payout, Beer Pong, Dragon Rush. They're real rooms off the floor: no doors, no loading, you see in from the hall |
 | In a room: `W` `A` `S` `D` (`Shift` to run), **drag** or `Q` `E` to look | Walk round it. Its controls are consoles in the room |
-| Walk up to your **gold-trimmed stool** (🃏 blackjack, 🐉 Dragon Rush) or **your end of the 🍺 pong table**, then **click it** or press `F` | Sit down / step up: you play from your own eyes, the controls built into the table rail, the machine's button deck or a stand beside you. `F` again (between games) gets you up |
-| 🐂 Ol' Payout: pay at the **booth**, then **CLIMB ON** | Ride the bull from its back: lean against the bucks, `Space` jumps off |
-| Friends in your 👯 room | Walk round the casino too: you see them, name tag and all, sitting at the tables beside you |
+| Walk up to your **gold-trimmed stool** (🃏 blackjack, 🐉 Dragon Rush) or **your end of the 🍺 pong table**, then **click it** or press `F` | Sit down / step up: you play from your own eyes, the controls built into the table rail, the machine's button deck or a stand beside you. The mouse stays grabbed: it turns your head, and the crosshair clicks the buttons (the one it's on lights up). `F` (or `Esc`) again gets you up; after `Esc`, one click grabs the mouse again |
+| `F` **twice** mid-round (or `Esc` twice) | Get up and walk away anyway, like at a real table: 🃏 you stand on your hand and the dealer plays it out, 🍺 Dave wins by forfeit, 🐂 you jump off, 🐉 AUTO stops (free spins play on without you). The way out's always on the controls card while a game has you, and if a game ever goes quiet on you for 20 seconds, one `F` does it |
+| 🐂 Ol' Payout: pay at the **booth**, then **CLIMB ON** | Ride the bull from its back: lean against the bucks (move the mouse sideways, or `A` `D` / `←` `→`), `Space` jumps off |
+| 🍺 Beer pong, your throw: **move the mouse**, then **hold, pull back, flick and let go** | Your hand (and your aim) follows the mouse across your end of the table, up and down. Pull back further for a harder throw; a plain click is a medium lob. Or `←` `→` `↑` `↓` to aim and `Space` to throw, `R` re-racks. Drunk, your hand lags, overshoots and sways |
+| Friends in your 👯 room | Walk round the casino too: you see them, name tag and all, sitting at the tables beside you. One wheel for all of you (**SPIN** joins the room's round), and a stool, the pong spot or the bull a friend's on says **Taken** |
 | **Look down** | That's you: your body, in whatever you're wearing |
 | Start a game in a room (DEAL, CLIMB ON, RACK EM UP) | You glide into the game's view, and back onto your feet when it's done |
 | Walk back out through the archway | You're on the casino floor again |
@@ -425,7 +429,7 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 | **📱 Phone** | Map, bank, your style, the store, goals, settings |
 | **👛 Wallet** / **level ring** | Open the bank / your goals |
 | **💧 Water $5** | Sober up a little (overpriced, as is tradition) |
-| `Esc` | Let go of the mouse |
+| `Esc` | Walking: let go of the mouse. Sat at a game: get up (and the mouse is let go). Click to grab it again: if the browser says "too soon", the next click does it |
 | **Touch** | Drag to look, the stick bottom-left to walk, tap to bet |
 
 ---
@@ -438,15 +442,18 @@ style.css             the drip
 js/main.js            the game: bets, chips, rack, ALL IN, sounds; wires up the phone apps
 js/wheel.js           the 3D wheel and the room's camera, and plays the ball back
 js/fpcontrols.js      first person: grabbing the mouse, walking, looking, what the crosshair is on
+js/controls.js        the controls card, top right: what your keys and mouse do right now, game by game
 js/layout.js          the betting layout on the felt: where every bet is, and which one you're aiming at
 js/table3d.js         the table up close: chips on the felt, your rack, the table's buttons, flying chips
 js/world.js           one casino: every room drawn into the hall by one renderer, the seat you glide into, stools
 js/you3d.js           your own body under the camera: walks when you walk, sits when you sit
-js/others3d.js        👯 everybody else in your Friends room, walking round the casino with their name over their head
-js/hall3d.js          the hall: walls, ceiling, the archways and the rooms' shells
+js/others3d.js        👯 everybody else in your Friends room, walking round the casino with their name over their head (and whose seat is taken)
+js/hall3d.js          the hall: walls, ceiling, archways and the rooms' shells; the table-games pit (tables, hoods, croupier and dealers, the pit boss), slot-bank end caps with progressive meters, the cage, the bar
+js/floorplan.js       where everything on the casino floor stands, what you can't walk through, and the way down the aisles to every archway
+js/decor3d.js         the casino's furnishings: carpet, panelling, damask, coffers, brass, marble, chairs, tables, hoods, columns, merged into a few draws
 js/room3d.js          every room in first person: walking about, the way out, the room's panels pinned into it in 3D
 js/ballphysics.js     the ball: simulated up front with real collisions, then played back
-js/scenery.js         the casino: table, carpet, slot machines, lights, haze
+js/scenery.js         your roulette table (cabinet, rail, felt, chips), the carpet, the slot machines (instanced), lights, haze
 js/fx.js              WIN / MEGA WIN / JACKPOT! celebrations and YOU DIED
 js/drinks.js          the free-drinks waiter (never stops at your table): his lines, the 2D one
 js/waiter3d.js        the waiter on the casino floor, in 3D
@@ -494,7 +501,7 @@ js/heist.js           DAVE'S BIG SCORE: the group chat, the crew, the three stag
 js/house.js           the 🏛️ The House app: shares, dividends, owner powers, takeovers (+ house-math.js)
 js/dream.js           the blackout dream: you are the ball (+ dream3d.js, dream-math.js)
 js/gameshow.js        WHEEL OF MISFORTUNE and DEAL OR DAVE (+ gameshow3d.js, gameshow-math.js)
-js/online.js          👯 Friends: rooms, the live leaderboard, the shared wheel
+js/online.js          👯 Friends: rooms, the live leaderboard, the room's one wheel
 server/rooms.mjs      the room server behind it (zero dependencies, hosted separately: see Deploying)
 js/pong.js            beer pong vs Dave in the back room (+ pong3d.js, pong-math.js)
 js/drunkdial.js       drunk texts and calls, beer goggles, the regrets, tattoos (+ drunkdial-math.js)

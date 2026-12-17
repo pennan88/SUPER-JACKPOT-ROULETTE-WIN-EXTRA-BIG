@@ -79,11 +79,27 @@ for (const [pos, want] of [
 await a.post('spin');
 await until('countdown', () => b.room.phase === 'bets');
 assert.equal(b.room.n, null); // nobody learns the number while bets are open
+// how far along the phase is: what's gone and what's left add up to the whole of it
+const along = (r, ms) => r.ago >= 0 && r.left >= 0 && Math.abs(r.ago + r.left - ms) <= 5;
+assert.ok(along(b.room, 400), JSON.stringify([b.room.ago, b.room.left]));
 await until('spin', () => a.room.phase === 'spin' && b.room.phase === 'spin');
 assert.ok(Number.isInteger(a.room.n) && a.room.n >= 0 && a.room.n <= 36);
 assert.equal(a.room.n, b.room.n);
+assert.ok(along(a.room, 300), JSON.stringify([a.room.ago, a.room.left]));
 const first = a.room.round;
+// one wheel: SPIN while the ball's rolling starts nothing (no second round, no new number, nothing queued)
+const rolling = { n: a.room.n, round: a.room.round };
+n = a.seen.length;
+assert.equal(await b.post('spin'), 204);
+await b.post('state', { name: 'Bo', ...seat }); // (a change, so a fresh snapshot goes out)
+await sent(n);
+assert.equal(a.room.round, rolling.round);
+if (a.room.phase === 'spin') assert.equal(a.room.n, rolling.n);
+assert.ok(!a.room.players.some((p) => p.ready));
 await until('idle again', () => a.room.phase === 'idle');
+assert.equal(a.room.ago, 0);
+await new Promise((r) => setTimeout(r, 250));
+assert.equal(a.room.phase, 'idle'); // the SPIN that came too late didn't start the next one
 
 // everyone ready: no waiting for the clock
 await a.post('spin');

@@ -161,6 +161,7 @@ function renderDaveWallpaper() {
 export function createPhone({ button, store, sound, toast, booze, dave, gf, hangover, settings, courier, getBalance, spend, pause3d, resume3d, canOpen, roomVisible, bannersOn = () => true, room = () => null }) {
   const apps = new Map(); // the plug-in apps, by id
   let layer = null;
+  let grabbed = null; // the canvas that had the mouse when you took the phone out
   let overlay = null;
   let screen = null;
   let view = 'home';
@@ -204,6 +205,11 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   function open(app = 'home') {
     if (layer) return show(app);
     if (!canOpen()) return toast('📱 Not now, you have your hands full.');
+    // the mouse is your finger now: let it go first. (Pressing P while walking round, it's grabbed by
+    // the casino, and pause3d() stops the frames that would have let it go: your finger sat dead still
+    // in the middle and every tap went to the casino behind the phone)
+    grabbed = document.pointerLockElement; // (and you'll get it back when you put the phone away)
+    if (grabbed) document.exitPointerLock?.();
     layer = document.createElement('div');
     layer.className = 'phone-layer';
     layer.innerHTML = `<div class="ph-dim"></div><div class="ph-stage"></div>`;
@@ -221,7 +227,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     screen.addEventListener('click', onClick);
     screen.addEventListener('input', (e) => apps.get(view)?.input?.(e.target));
     screen.addEventListener('change', (e) => apps.get(view)?.change?.(e.target));
-    layer.querySelector('.ph-dim').addEventListener('click', close);
+    layer.querySelector('.ph-dim').addEventListener('click', () => close());
     layer.addEventListener('wheel', (e) => e.preventDefault(), { passive: false }); // the page stays put behind the phone
     pause3d();
     overlay = new PhoneOverlay(layer.querySelector('.ph-stage'), screen, {
@@ -237,8 +243,18 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     sound.blip(1600, 0.05, 'triangle', 0.06, 0.05);
   }
 
-  function close() {
+  function close(regrab = true) {
     if (!layer) return;
+    // phone away, eyes up: the mouse is the casino's again, in the same click (no second click to look
+    // round). Not after Esc: the browser won't hand the mouse back on that one
+    const was = grabbed;
+    grabbed = null;
+    if (regrab && was?.isConnected && !document.pointerLockElement) {
+      document.body.classList.remove('phone-on'); // (or the casino would let go of it again straight away)
+      try {
+        was.requestPointerLock()?.catch?.(() => {});
+      } catch {}
+    }
     const dying = layer;
     const o = overlay;
     stopCamera();
@@ -251,6 +267,8 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     o.close(() => {
       o.dispose();
       dying.remove();
+      // (put away and straight back out again: the new one's still in your hand)
+      if (layer) return;
       document.body.classList.remove('phone-on');
       resume3d();
     });
@@ -260,7 +278,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
 
   const onKey = (e) => {
     if (e.code === 'Escape') {
-      viewing ? ((viewing = null), render()) : view !== 'home' ? show('home') : close();
+      viewing ? ((viewing = null), render()) : view !== 'home' ? show('home') : close(false);
     }
     if (e.code === 'Space' || e.code === 'Escape') {
       e.stopPropagation(); // not a spin, not the slots
