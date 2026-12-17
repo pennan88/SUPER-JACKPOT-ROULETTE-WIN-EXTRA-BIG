@@ -238,12 +238,12 @@ Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into y
 - **📸 Camera**: selfies of **your character**, in the casino, with Dave photobombing if he's around, and a wobbly double-vision filter when you're drunk.
 
 ### 👯 PLAY WITH FRIENDS
-Open **👯 Friends** on your phone, pick a name, open a room and send the invite link, plus the **secret code** you need to play online (the link doesn't contain it). Then everyone sees:
+Open **👯 Friends** on your phone, pick a name, open a room and send the invite link, plus the **secret code** you need to play online (the link doesn't contain it). Already have the secret code? **🚪 Open rooms** shows who's playing, and one tap gets you in (so everyone with the code can see your room too). Once you're in, everyone sees:
 - **🏆 Who's winning**: ranked by what they've won or lost since they walked in (not by balance, because the fake card exists), with everyone's chips, wallet and where in the casino they are.
 - **📣 What's going on**: who just lost $5,000 on 17.
 - **🎡 The shared wheel**: everyone's chips are on your table as little coloured markers. Press **SPIN** when you're ready: the rest get 15 seconds, or less once everyone's ready, and the same number lands for all of you. Prefer your own wheel? Switch it off and stay on the leaderboard.
 
-Nothing is sent anywhere until you join a room. Everyone's money is still kept in their own browser, so yes, your friends can cheat. They're your friends.
+Nothing about you is sent anywhere until you join a room (looking at the open rooms only sends the secret code). Everyone's money is still kept in their own browser, so yes, your friends can cheat. They're your friends.
 
 ### 👤 YOUR CHARACTER, THE STORE & SETTINGS
 Your face is the **Style** app on your phone. Style, Store and Goals all open with your 3D character on a spotlit turntable at the top (drag to spin):

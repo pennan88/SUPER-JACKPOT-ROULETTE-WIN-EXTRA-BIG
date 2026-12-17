@@ -1,6 +1,6 @@
 // 👯 FRIENDS, an app on your phone: play in a room with other people. See how everyone's doing and how
 // much money they have, live, and (if you want) share one roulette wheel: same countdown, same number.
-// The other half is server/rooms.mjs. Nothing is sent anywhere until you join a room.
+// The other half is server/rooms.mjs. Until you join a room, all that is ever sent is the secret code, to see which rooms are open.
 
 import { on } from './events.js';
 
@@ -11,6 +11,8 @@ const LANDS = 12500; // ms: by now the ball has stopped in everybody's browser
 const COLORS = ['#ff5a8c', '#4cc9f0', '#ffd23f', '#9b5de5', '#5ee08f', '#ff924c', '#c0f36b', '#f4a3ff'];
 const PLACES = { roulette: '🎡 Roulette', slots: '🐉 Dragon Rush', blackjack: '🃏 Blackjack', rodeo: "🐂 Ol' Payout", pong: '🍺 Beer pong', heist: '🦹 "Out"', show: '📺 On live TV' };
 const GAMES = { roulette: 'the wheel', slots: 'Dragon Rush', blackjack: 'blackjack', rodeo: "Ol' Payout", pong: 'beer pong', arcade: 'the arcade', show: 'live TV' };
+
+const WAKING = 'If nobody has played for a while, the casino needs about 15 seconds to wake up.';
 
 const money = (n) => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US');
 const signed = (n) => (n > 0 ? '+' : '') + money(n);
@@ -44,6 +46,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   let news = []; // results to tell the room about
   let holdUntil = 0; // keep a shared result to ourselves until everybody's ball has landed
   let error = '';
+  let looking = 0; // the latest look at which rooms are open
 
   const inRoom = () => !!(me.room && room);
   const shared = () => inRoom() && me.shared;
@@ -57,6 +60,8 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
     phone()?.refresh('online');
   }
 
+  const enter = (code, secret) => fetch(`${BASE}/rooms/${code}/enter`, { method: 'POST', body: JSON.stringify({ t: me.token, secret }) });
+
   async function connect(first = false) {
     clearTimeout(retry);
     es?.close();
@@ -65,7 +70,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
     // the secret code gets us a pass; the pass opens the door
     let pass;
     try {
-      const r = await fetch(`${BASE}/rooms/${me.room}/enter`, { method: 'POST', body: JSON.stringify({ t: me.token, secret: me.secret }) });
+      const r = await enter(me.room, me.secret);
       if (my !== attempt) return; // left, or tried again, in the meantime
       if (r.status === 401) return giveUp(me.secret ? "That's not the secret code." : 'You need the secret code to play online.');
       if (!r.ok) throw Error(r.status);
@@ -123,6 +128,30 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
     }
   }
 
+  // which rooms are open. Only when you look (or ask again): polling would keep an idle server awake
+  async function look(asked = false) {
+    const my = ++looking;
+    const say = (text, rooms = []) => {
+      if (my !== looking || !view || me.room) return; // walked off, or asked again, in the meantime
+      view.querySelector('.on-rooms').innerHTML = roomsHtml(rooms);
+      view.querySelector('.on-look').textContent = text;
+    };
+    const secret = view.querySelector('[name=secret]').value.trim();
+    if (!secret && !asked) return say("Fill in the secret code to see who's playing.");
+    view.querySelector('.on-look').textContent = `📡 Peeking through the doors… ${WAKING}`;
+    try {
+      let r = await enter('LOBBY', secret); // a pass is good for any room, and getting one doesn't open any
+      if (r.ok) r = await fetch(`${BASE}/rooms/list`, { method: 'POST', body: JSON.stringify({ t: me.token, pass: (await r.json()).pass }) });
+      if (r.status === 401) return say(secret ? "That's not the secret code." : "You need the secret code to see who's playing.");
+      if (r.status === 404) return say("Can't see the rooms from here yet. A room code still gets you in."); // an older server
+      if (!r.ok) throw Error(r.status);
+      const { rooms } = await r.json();
+      say(rooms.length ? '' : 'Nobody is losing money right now. Open a room and be the first.', rooms);
+    } catch {
+      say("The casino's online desk isn't answering. Try again in a bit.");
+    }
+  }
+
   // tell the room what changed, if anything did
   async function tick() {
     if (!inRoom()) return;
@@ -169,7 +198,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   const dot = (p) => `<i class="on-dot" style="--c:${color(p.id)}">${esc([...p.name][0])}</i>`;
 
   function listHtml() {
-    if (!room) return '<p class="st-note">📡 Connecting… If nobody has played for a while, the casino needs about 15 seconds to wake up.</p>';
+    if (!room) return `<p class="st-note">📡 Connecting… ${WAKING}</p>`;
     return `<ol class="on-list">${ranked()
       .map(
         (p, i) => `<li class="${p.id === id ? 'me' : ''}"><b class="on-rank">${['🥇', '🥈', '🥉'][i] || i + 1}</b>${dot(p)}
@@ -179,6 +208,13 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
       )
       .join('')}</ol>`;
   }
+  const roomsHtml = (rooms) =>
+    rooms
+      .map(
+        (r) => `<li><div class="on-who"><b>${r.code}</b><small>${r.names.length} playing: ${r.names.map(esc).join(', ')}</small></div>
+          <button type="button" class="btn" data-on="room" data-code="${r.code}" aria-label="${r.full ? `Room ${r.code} is full` : `Join room ${r.code}`}"${r.full ? ' disabled' : ''}>${r.full ? 'Full' : 'Join'}</button></li>`
+      )
+      .join('');
   const newsText = (f) =>
     f.type === 'joined' ? `${esc(f.name)} walked in` :
     f.type === 'left' ? `${esc(f.name)} went home` :
@@ -205,7 +241,10 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
           <p class="form-error" role="alert">${error}</p>
           <p class="on-or">or</p>
           <button type="button" class="btn wide" data-on="create">✨ Open a new room</button>
-          <p class="st-note">People in your room see your name, chips, wallet, bets and results. The invite link has the room in it, never the secret code: tell people that yourself.</p>
+          <h4>🚪 Open rooms <button type="button" class="linkbtn" data-on="look">↻ Refresh</button></h4>
+          <p class="st-note on-look" role="status"></p>
+          <ul class="on-list on-rooms"></ul>
+          <p class="st-note">People in your room see your name, chips, wallet, bets and results. Everyone with the secret code can see that your room is open and who's in it. The invite link has the room in it, never the secret code: tell people that yourself.</p>
         </div>`;
 
   // in place, so the buttons stay put under your thumb
@@ -259,7 +298,11 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   function submit(code) {
     const name = view.querySelector('[name=who]').value.trim();
     error = !name ? 'Enter a name first' : !/^[A-Z0-9]{4,8}$/.test(code) ? 'A room code is 4 to 8 letters and numbers' : '';
-    if (error) return (view.querySelector('.form-error').textContent = error);
+    if (error) {
+      const el = view.querySelector('.form-error');
+      el.textContent = error;
+      return el.scrollIntoView({ block: 'nearest' }); // the open rooms are further down
+    }
     me.name = name;
     me.secret = view.querySelector('[name=secret]').value.trim();
     join(code);
@@ -306,6 +349,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
       mount(v) {
         view = v;
         paintApp();
+        if (!me.room) look();
         v.querySelector('.on-join')?.addEventListener('keydown', (e) => e.key === 'Enter' && e.target.tagName === 'INPUT' && submit(v.querySelector('[name=code]').value));
       },
       unmount() {
@@ -314,11 +358,16 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
       input(el) {
         if (el.name === 'code') el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
       },
+      change(el) {
+        if (el.name === 'secret') look();
+      },
       click(t) {
         const what = t.dataset.on;
         if (!what) return false;
         if (what === 'join') submit(view.querySelector('[name=code]').value);
         else if (what === 'create') submit(newCode());
+        else if (what === 'room') submit(t.dataset.code);
+        else if (what === 'look') look(true);
         else if (what === 'copy') copy();
         else if (what === 'shared') {
           me.shared = !me.shared;
