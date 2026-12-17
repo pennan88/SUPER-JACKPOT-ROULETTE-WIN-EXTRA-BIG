@@ -5,6 +5,7 @@
 //   GET  /rooms/CODE/events?t=TOKEN&pass=PASS   server-sent events: `hello` { id }, then a `room` snapshot on every change
 //   POST /rooms/CODE/state            { t, name, chips, wallet, won, place, seat, bets, news }
 //   POST /rooms/CODE/spin             { t }  "I'm ready": starts the countdown, or spins if everyone is
+//   POST /rooms/list                  { t, pass } → { rooms: [{ code, names, full }] }, newest first (the pass from any /enter)
 //   GET  /healthz
 //
 // Money is whatever each browser says it is (it's fake, and it lives in their localStorage anyway).
@@ -18,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 
 const MAX_ROOMS = 500;
 const MAX_PLAYERS = 20;
+const MAX_LISTED = 50; // note: the newest 50 rooms, no paging. Add it if there are ever more
 const MAX_BODY = 16 * 1024;
 const FEED = 20;
 const PLACES = new Set(['roulette', 'slots', 'blackjack', 'rodeo', 'pong', 'heist', 'show']);
@@ -182,14 +184,31 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ pass: passFor(b.t) }));
   }
 
+  // only rooms with somebody in them right now, not the ones held for a player who dropped
+  function list(res, b) {
+    if (!okToken(b?.t)) return reply(res, 400);
+    if (secret && !same(typeof b.pass === 'string' ? b.pass : '', passFor(b.t))) return reply(res, 401);
+    const open = [...rooms]
+      .map(([code, r]) => ({
+        code,
+        names: [...r.players.values()].filter((p) => p.res && p.state).map((p) => p.state.name),
+        full: r.players.size >= MAX_PLAYERS,
+      }))
+      .filter((r) => r.names.length)
+      .slice(-MAX_LISTED)
+      .reverse();
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ rooms: open }));
+  }
+
   const okToken = (t) => typeof t === 'string' && /^[\w-]{16,64}$/.test(t);
   const reply = (res, status) => res.writeHead(status).end();
 
-  return async function handle(req, res) {
-    res.setHeader('Access-Control-Allow-Origin', '*'); // no cookies, nothing private: any page may play
+  async function handle(req, res) {
+    res.setHeader('Access-Control-Allow-Origin', '*'); // no cookies, and the rest needs the code: any page may play
     const url = new URL(req.url, 'http://x');
+    const listing = url.pathname === '/rooms/list';
     const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin)$/.exec(url.pathname) || [];
-    if (!code) return reply(res, 404);
+    if (!code && !listing) return reply(res, 404);
 
     if (what === 'events') {
       const t = url.searchParams.get('t');
@@ -209,6 +228,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     } catch {
       return res.headersSent || reply(res, 400);
     }
+    if (listing) return list(res, body);
     if (what === 'enter') return enter(res, body);
     const r = rooms.get(code);
     const p = okToken(body?.t) && r?.players.get(body.t);
@@ -216,7 +236,9 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     if (what === 'state') update(r, p, body);
     else ready(r, p);
     reply(res, 204);
-  };
+  }
+  // whatever a request manages to break, it only breaks itself: an uncaught error would end every room
+  return (req, res) => handle(req, res).catch(() => (res.headersSent ? res.destroy() : reply(res, 400)));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

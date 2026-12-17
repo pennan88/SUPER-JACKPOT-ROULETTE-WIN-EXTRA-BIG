@@ -36,6 +36,7 @@ const UPDATES = [
   { v: '2.2', name: 'Losing Together', date: 'Dec 17, 2026', items: [
     ['👯', 'Friends: open a room on your phone and send the invite. See who is winning, how much money they have and what they just lost.'],
     ['🎡', "The shared wheel: everyone bets on the same table, sees each other's chips and gets the same number."],
+    ['🚪', 'Open rooms: see who is already losing money, and join them with one tap.'],
   ] },
   { v: '2.1', name: 'Bad Decisions', date: 'Dec 15, 2026', items: [
     ['🦹', "Dave's Big Score: Dave has a plan. Recruit Grandma and Marco by text, then dodge lasers, crack the vault and flee on a mobility scooter."],

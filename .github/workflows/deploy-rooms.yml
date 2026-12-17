@@ -1,0 +1,70 @@
+# 👯 Puts server/ on Azure whenever it changes on master. No secrets: Azure trusts this repo's
+# master branch (OIDC) and a policy there refuses any change except the image.
+name: Deploy room server
+on:
+  push:
+    branches: [master]
+    paths: [server/**, .github/workflows/deploy-rooms.yml]
+  workflow_dispatch:
+permissions: {}
+concurrency: deploy-rooms
+
+jobs:
+  build:
+    if: github.repository_id == 1384796303 && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node scripts/check-rooms.mjs
+      - id: push
+        env:
+          TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/pennan88/sjr-rooms
+        run: |
+          docker build -t "$IMAGE:$GITHUB_SHA" server
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker logout ghcr.io
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          echo "digest=${ref#*@}" >> "$GITHUB_OUTPUT"
+          docker pull -q "$ref" || { echo "::error::Azure can't read the image. Make the sjr-rooms package public, then re-run."; exit 1; }
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+    env:
+      IMAGE: ghcr.io/pennan88/sjr-rooms@${{ needs.build.outputs.digest }}
+      APP: https://management.azure.com/subscriptions/409ac5df-140d-4711-8ef3-bc06f4b1143b/resourceGroups/sjr-rooms/providers/Microsoft.App/containerApps/sjr-rooms?api-version=2024-03-01
+    steps:
+      - name: Sign in to Azure
+        run: |
+          token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)
+          echo "::add-mask::$token"
+          az login --service-principal -u 776008f2-9ae1-49a9-a7f0-9714c490b8db -t 2deec1e3-66f9-4280-bd2c-087b56576622 --federated-token "$token" --allow-no-subscriptions -o none
+      - name: Change the image
+        run: |
+          before=$(az rest --url "$APP")
+          jq --arg image "$IMAGE" '{properties: {template: (.properties.template | .containers[0].image = $image | .revisionSuffix = null)}}' <<< "$before" > patch.json
+          az rest --method patch --url "$APP" --body @patch.json -o none
+      - name: Wait for it to start
+        run: |
+          for _ in $(seq 60); do
+            sleep 10
+            app=$(az rest --url "$APP")
+            jq -e --arg image "$IMAGE" '.properties | .provisioningState == "Succeeded" and .template.containers[0].image == $image and .latestRevisionName == .latestReadyRevisionName' <<< "$app" > /dev/null || continue
+            curl -sSf --retry 5 --retry-all-errors -m 60 "https://$(jq -r .properties.configuration.ingress.fqdn <<< "$app")/healthz"
+            exit 0
+          done
+          echo "::error::The new version never became ready. The old one keeps running."
+          exit 1
