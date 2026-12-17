@@ -1,5 +1,6 @@
 // 👯 FRIENDS, an app on your phone: play in a room with other people. See how everyone's doing and how
-// much money they have, live, and (if you want) share one roulette wheel: same countdown, same number.
+// much money they have, live, and share the one roulette wheel: same countdown, same ball, same number.
+// (There's one wheel in the hall, so in a room nobody gets a private one: SPIN joins the room's round.)
 // The other half is server/rooms.mjs. Until you join a room, all that is ever sent is the secret code, to see which rooms are open.
 
 import { on, emit } from './events.js';
@@ -9,6 +10,7 @@ import { portrait, publicLook } from './avatar.js';
 const BASE = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? '' : document.querySelector('meta[name="sjr-rooms"]')?.content.replace(/\/$/, '') || '';
 const TICK = 500; // ms between looks at what changed (and so, at most, between updates sent)
 const LANDS = 12500; // ms: by now the ball has stopped in everybody's browser
+const SPIN_MS = 14000; // how long the server gives a spin (rooms.mjs spinMs: for a server too old to say `ago`)
 const COLORS = ['#ff5a8c', '#4cc9f0', '#ffd23f', '#9b5de5', '#5ee08f', '#ff924c', '#c0f36b', '#f4a3ff'];
 const PLACES = { roulette: '🎡 Roulette', slots: '🐉 Dragon Rush', blackjack: '🃏 Blackjack', rodeo: "🐂 Ol' Payout", pong: '🍺 Beer pong', heist: '🦹 "Out"', show: '📺 On live TV' };
 const GAMES = { roulette: 'the wheel', slots: 'Dragon Rush', blackjack: 'blackjack', rodeo: "Ol' Payout", pong: 'beer pong', arcade: 'the arcade', show: 'live TV' };
@@ -28,13 +30,15 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
  * @param look     () => your character's look (people in the room see it, in the list and walking round the 3D casino)
  * @param state    () => { chips, wallet, place, here (at the roulette table, looking at it), bets: [[key, amount]],
  *                  pos (in the 3D casino: others3d.js whereAmI()), gun, down (💥 brawl.js) }
- * @param onRound  (n) => the shared wheel is spinning, and it lands on n
+ * @param onRound  (n, { late, ride }) => the shared wheel is spinning, and it lands on n. late: ms since the
+ *                 ball went (catch up); ride: you were in the room before it went (your chips can be on it)
  * @param onTick   () => repaint the SPIN button
  * @param cellOf   (key) => the betting spot's element, if there is one
  * @param onDerby  (derby, id) => the room's 🏁 goat derby (as sent: check it), and which entrant is you; null: no room
  */
 export function createOnline({ bar, store, sound, toast, phone, look: myLook, state, onRound, onTick, cellOf, onDerby }) {
-  const me = { name: '', secret: '', token: newToken(), room: null, won: 0, shared: true, ...store.get('fr.online', {}) };
+  const me = { name: '', secret: '', token: newToken(), room: null, won: 0, ...store.get('fr.online', {}) };
+  delete me.shared; // (there used to be a private-wheel switch: one wheel, one ball, now)
   const save = () => store.set('fr.online', me);
   const invited = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   let view = null;
@@ -55,7 +59,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
   let unread = 0;
 
   const inRoom = () => !!(me.room && room);
-  const shared = () => inRoom() && me.shared;
+  const shared = inRoom; // in a room, the wheel is the room's
   const mine = () => room?.players.find((p) => p.id === id);
   const left = () => Math.max(0, Math.ceil((endsAt - performance.now()) / 1000));
 
@@ -184,7 +188,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     paintBar();
     if (posting || performance.now() < holdUntil) return;
     const s = state();
-    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, down: !!s.down };
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: !!s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, down: !!s.down };
     const now = JSON.stringify(body);
     if (now === sent && !news.length) return;
     const telling = news.splice(0, 5);
@@ -198,18 +202,20 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
 
   let feedSeen = null; // the newest feed id we've shown; null until the first snapshot (no toasts for old news)
   function got(r) {
+    const before = room; // (null: this is the first we've heard of the room, on this connection)
     room = r;
     const fresh = (r.feed || []).filter((f) => feedSeen !== null && f.id > feedSeen && (f.type === 'joined' || f.type === 'left'));
     feedSeen = Math.max(feedSeen ?? 0, ...(r.feed || []).map((f) => f.id || 0));
     for (const f of fresh.reverse()) if (f.name !== me.name) toast(f.type === 'joined' ? `👋 ${f.name} walked into the room` : `🚪 ${f.name} went home`);
     endsAt = performance.now() + r.left;
-    // a round we haven't seen, that only just started (not one we walked in on)
+    // a round we haven't seen: everybody sees the ball, however late the news got here (a slow
+    // connection, or you walked in mid-spin): it just catches up. Exactly once a round (seen)
     if (r.phase === 'spin' && r.round !== seen) {
       seen = r.round;
-      if (me.shared && r.left > 11000) {
-        holdUntil = performance.now() + LANDS;
-        onRound(r.n);
-      }
+      const late = Math.max(0, Number.isFinite(r.ago) ? r.ago : SPIN_MS - r.left);
+      holdUntil = performance.now() + Math.max(0, LANDS - late);
+      // only chips that were down before the ball went ride it: walk in on a spin and you watch this one
+      onRound(r.n, { late, ride: !!before && before.round !== r.round });
     }
     onDerby(r.derby, id);
     paint();
@@ -277,7 +283,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
           <div class="on-code"><div><small>Room code</small><b>${me.room}</b></div><button type="button" class="btn gold" data-on="copy">🔗 Copy invite</button></div>
           <h4>🏆 Who's winning <span>since they walked in</span></h4>
           <div class="on-players">${listHtml()}</div>
-          <button type="button" class="on-toggle" data-on="shared" role="switch" aria-checked="${me.shared}"><span><b>🎡 Shared wheel</b><small>Everyone bets together and gets the same number</small></span><i></i></button>
+          <p class="st-note">🎡 One wheel, one ball: everybody in the room bets on the same spin and gets the same number. SPIN joins the round (or starts the countdown).</p>
           <h4>📣 What's going on</h4>
           <ul class="on-feed"></ul>
           <button type="button" class="linkbtn bk-reset" data-on="leave">Leave the room</button>
@@ -304,14 +310,13 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     const now = listHtml();
     if (now !== listDrawn) view.querySelector('.on-players').innerHTML = listDrawn = now; // no new buttons under your mouse when nothing changed
     view.querySelector('.on-feed').innerHTML = (room?.feed || []).map((f) => `<li>${newsText(f)}</li>`).join('');
-    view.querySelector('[data-on=shared]').setAttribute('aria-checked', me.shared);
   }
 
   let barDrawn = '';
   function paintBar() {
     bar.hidden = !me.room;
     if (!me.room) return;
-    const waiting = room?.phase === 'bets' && me.shared ? `<b class="on-clock">🎡 ${left()}s</b>` : '';
+    const waiting = room?.phase === 'bets' ? `<b class="on-clock">🎡 ${left()}s</b>` : room?.phase === 'spin' ? '<b class="on-clock">🎡 rolling</b>' : '';
     const last = room?.feed[0];
     const out = room
       ? `${waiting}<span class="on-top">${ranked().map((p, i) => `<span class="${p.id === id ? 'me' : ''}">${['🥇', '🥈', '🥉'][i] || ''}${dot(p)}${esc(p.name)} <b>${money(p.chips)}</b>${p.ready ? ' ✓' : ''}</span>`).join('')}</span>${last ? `<small>${newsText(last)}</small>` : ''}`
@@ -451,7 +456,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
   }
 
   return {
-    /** SPIN means "I'm ready": the shared wheel is on */
+    /** in a room: the wheel is the room's, and SPIN means "I'm ready" */
     shared,
     /** 🏁 the room's goat derby: enter, pep talk, leave, or just start the countdown. false: no */
     derby: (body) => (inRoom() ? post('derby', body) : Promise.resolve(false)),
@@ -478,16 +483,21 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     /** everybody else in your room (others3d.js walks them round the casino), and their colour */
     others: () => (inRoom() ? room.players.filter((p) => p.id !== id) : []),
     colorOf: color,
+    /** which player in the room is you (0: not in one) */
+    myId: () => (inRoom() ? id : 0),
+    /** SPIN at the room's table: you're in. Starts the countdown, or joins the one that's on;
+     *  while the ball's rolling it does nothing (the next round's the next round) */
     ready() {
-      if (room.phase === 'spin' || mine()?.ready) return;
+      if (!room || room.phase === 'spin' || mine()?.ready) return;
       post('spin');
       sound.blip(880, 0.08, 'triangle', 0.1);
     },
-    /** what the SPIN button says at the shared table: { text, off } */
+    /** what the SPIN button says at the shared table: { text, label (the one built into the table), off } */
     button() {
-      if (room.phase === 'spin') return { text: 'Next round soon…', off: true };
-      if (mine()?.ready) return { text: room.phase === 'bets' ? `✓ Spins in ${left()}s` : '✓ Ready', off: true };
-      return { text: room.phase === 'bets' ? `SPIN · ${left()}s` : 'SPIN', off: false };
+      const s = left();
+      if (room.phase === 'spin') return { text: 'Next round in a moment…', label: 'NEXT ROUND…', off: true };
+      if (mine()?.ready) return room.phase === 'bets' ? { text: `✓ Ready · spins in ${s}s`, label: `✓ READY · ${s}`, off: true } : { text: '✓ Ready', label: '✓ READY', off: true };
+      return room.phase === 'bets' ? { text: `SPIN · ${s}s`, label: `SPIN · ${s}`, off: false } : { text: 'SPIN', label: 'SPIN', off: false };
     },
     app: {
       id: 'online',
@@ -518,12 +528,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
         else if (what === 'room') submit(t.dataset.code);
         else if (what === 'look') look(true);
         else if (what === 'copy') copy();
-        else if (what === 'shared') {
-          me.shared = !me.shared;
-          save();
-          paint();
-          tick();
-        } else if (what === 'kick' || what === 'ban') banned(what, t.dataset.who);
+        else if (what === 'kick' || what === 'ban') banned(what, t.dataset.who);
         else if (what === 'leave') {
           leave();
           phone().refresh('online');

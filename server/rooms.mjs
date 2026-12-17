@@ -4,7 +4,10 @@
 //   POST /rooms/CODE/enter            { t, secret } → { pass }, if the secret code is right (401 if not)
 //   GET  /rooms/CODE/events?t=TOKEN&pass=PASS   server-sent events: `hello` { id }, then a `room` snapshot on every change,
 //                                     and `chat` [messages]: the room's last 30 on connect, then each new one
-//   POST /rooms/CODE/state            { t, name, chips, wallet, won, place, seat, bets, news, goat, look, pos }
+//                                     (a snapshot: { phase, left, ago, round, n, players, feed, derby }; left and ago
+//                                     are the ms to go and the ms gone in this phase, so a browser that's late to a
+//                                     spin knows how far along the ball is)
+//   POST /rooms/CODE/state           { t, name, chips, wallet, won, place, seat, bets, news, goat, look, pos }
 //                                     (pos [x, y, z, yaw, 0 walking | 1 sat | 2 at a spot]: you, in the 3D casino)
 //   POST /rooms/CODE/spin             { t }  "I'm ready": starts the countdown, or spins if everyone is
 //   POST /rooms/CODE/derby            { t, goat: { name, speed, stamina, stub, hat, coat, pep } } enter (or update) your goat;
@@ -132,6 +135,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     return {
       phase: r.phase,
       left: r.phase === 'idle' ? 0 : Math.max(0, r.endsAt - Date.now()),
+      ago: r.phase === 'idle' ? 0 : Math.max(0, Date.now() - r.since),
       round: r.round,
       n: r.n,
       players: [...r.players.values()].filter((p) => p.state).map((p) => ({ id: p.id, ready: p.ready, ...p.state })),
@@ -167,7 +171,8 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
   function phase(r, name, ms, then) {
     clearTimeout(r.timer);
     r.phase = name;
-    r.endsAt = Date.now() + ms;
+    r.since = Date.now();
+    r.endsAt = r.since + ms;
     if (then) r.timer = setTimeout(then, ms);
     changed(r);
   }
@@ -305,7 +310,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
 
   // ---------- http ----------
   function open(code) {
-    const r = { players: new Map(), feed: [], chat: [], typing: false, phase: 'idle', endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } };
+    const r = { players: new Map(), feed: [], chat: [], typing: false, phase: 'idle', since: 0, endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } };
     rooms.set(code, r);
     return r;
   }

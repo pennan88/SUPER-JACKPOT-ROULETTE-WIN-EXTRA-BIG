@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import { Stage3D, texFrom } from './kitchen3d.js';
 import { buildAvatar, animateAvatar, DEFAULT_LOOK } from './avatar.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Kit, materialSet } from './decor3d.js';
 
 const lerp = THREE.MathUtils.lerp;
 const clamp = THREE.MathUtils.clamp;
@@ -49,8 +51,15 @@ export const booth = (x, y, z) => new THREE.Vector3(x, y, z).applyAxisAngle(UP, 
 export const BOOTH_EYE = booth(0, EYE, 0.95);
 const OP_AT = booth(1.05, 0, -0.1); // the operator, at his controls beside it
 
-/** What you can't walk through: the bull, the hay, the booth, the operator. */
+// 🛢️ the saloon's barrels, in the corners (out of the way of the ring and the booth)
+const BARRELS = [[-7.4, -7.3], [-6.6, -7.5], [-7.5, -6.5], [7.4, -7.3], [7.5, -6.4], [7.4, 7.0], [6.6, 7.4]];
+const WHEEL_AT = [8.25, 0.68, -2.6]; // a wagon wheel, leant against the right-hand wall
+const ROOF = 46 / (14.8 / EYE); // the ceiling (main.js: the room's 46 of the hall's units tall)
+
+/** What you can't walk through: the bull, the hay, the booth, the operator, the barrels. */
 export const RING_COLLIDERS = [
+  ...BARRELS.map(([x, z]) => ({ circle: [x, z, 0.5] })),
+  { circle: [WHEEL_AT[0], WHEEL_AT[2], 0.35] },
   { circle: [0, 0, 1.3] },
   { circle: [-HAY_X, 0.6, 1] },
   { circle: [HAY_X, 0.6, 1] },
@@ -88,6 +97,11 @@ export class RodeoRing extends Stage3D {
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
     s.add(key, key.target);
+    // a warm lamp hung low over the ring, so the bull's lit from above from the door (the one
+    // light the saloon's lanterns share)
+    const over = new THREE.PointLight(0xffb060, 9, 7, 1.5);
+    over.position.set(0, 4.3, 0);
+    s.add(over);
     // party lights round the ring: warm for BUCK MODE, pink and cyan for SPIN CYCLE, everything for DISCO
     this.party = LIGHTS.map((c, i) => {
       const l = new THREE.PointLight(c, 10, 12, 1.5);
@@ -99,6 +113,7 @@ export class RodeoRing extends Stage3D {
     this.buildRing();
     this.buildBull();
     this.buildBooth();
+    this.buildSaloon();
     // you: on the bull, seen from inside your own head (so there's no head, just the hat on it)
     this.me = buildAvatar({ ...look, hat: look.hat || 'cowboy' }); // a loaner hat, if you came without one
     this.me.root.scale.setScalar(SCALE);
@@ -186,6 +201,43 @@ export class RodeoRing extends Stage3D {
     s.add(this.ball);
   }
 
+  /**
+   * The saloon round the ring (its walls, boards and rafters are the building's: hall3d.js): oil
+   * lanterns hung from the rafters over the ring, barrels in the corners, a wagon wheel by the wall.
+   * Merged by material (decor3d.js), and the lanterns are just glowing glass: the party lights light it.
+   */
+  buildSaloon() {
+    const s = this.scene;
+    const kit = new Kit();
+    const mats = materialSet();
+    for (let i = 0; i < 6; i++) {
+      const a = ((i + 0.5) / 6) * Math.PI * 2;
+      const x = Math.sin(a) * 3.6;
+      const z = Math.cos(a) * 3.6 - 0.4;
+      const y = 4.75;
+      kit.add('iron', new THREE.CylinderGeometry(0.008, 0.008, ROOF - y - 0.3, 4).translate(x, (ROOF + y + 0.3) / 2, z)); // the chain
+      kit.add('iron', new THREE.ConeGeometry(0.17, 0.14, 8).translate(x, y + 0.24, z)); // the cap
+      kit.add('lamp', new THREE.CylinderGeometry(0.1, 0.12, 0.3, 8).translate(x, y, z), 0xffa040); // the glass, lit
+      kit.add('iron', new THREE.CylinderGeometry(0.14, 0.14, 0.04, 8).translate(x, y - 0.17, z)); // the base
+      for (const k of [0, 1, 2, 3]) {
+        const b = (k / 4) * Math.PI * 2 + 0.4;
+        kit.add('iron', new THREE.CylinderGeometry(0.008, 0.008, 0.34, 3).translate(x + Math.cos(b) * 0.125, y, z + Math.sin(b) * 0.125));
+      }
+    }
+    // barrels: staves and two iron hoops each, a few with a lid of hay on top
+    for (const [x, z] of BARRELS) {
+      kit.add('barrel', new THREE.CylinderGeometry(0.4, 0.36, 1.05, 14).translate(x, 0.525, z));
+      kit.add('barrel', new THREE.CylinderGeometry(0.46, 0.46, 0.5, 14).translate(x, 0.525, z)); // (the belly)
+      for (const y of [0.2, 0.85]) kit.add('iron', new THREE.TorusGeometry(0.405, 0.022, 4, 18).rotateX(Math.PI / 2).translate(x, y, z));
+    }
+    // the wagon wheel: rim, hub, spokes, standing on its edge against the wall
+    const [wx, wy, wz] = WHEEL_AT;
+    const wheel = [new THREE.TorusGeometry(0.62, 0.05, 6, 28), new THREE.CylinderGeometry(0.1, 0.1, 0.16, 10).rotateX(Math.PI / 2)];
+    for (let k = 0; k < 10; k++) wheel.push(new THREE.CylinderGeometry(0.022, 0.026, 0.6, 5).translate(0, 0.31, 0).rotateZ((k / 10) * Math.PI * 2));
+    for (const g of wheel) kit.add('barrel', g.rotateY(Math.PI / 2).rotateZ(-0.12).translate(wx, wy, wz));
+    kit.build(s, mats);
+  }
+
   buildBull() {
     const s = this.scene;
     const chrome = std(0xdddddd, { metalness: 1, roughness: 0.2 });
@@ -195,7 +247,15 @@ export class RodeoRing extends Stage3D {
     const b = (this.bull = new THREE.Group());
     b.position.y = PIVOT_Y;
     s.add(b);
-    b.add(box(0.9, 0.75, 1.9, std(0x2a1640, { metalness: 0.6, roughness: 0.35 }), 0, 0.2, 0)); // the cabinet, on its side
+    // the cabinet, on its side: candy purple, so it reads against the sawdust from the door
+    const cab = (this.cabMat = std(0x6a34a8, { metalness: 0.45, roughness: 0.3, emissive: 0x2a0c44 }));
+    b.add(box(0.9, 0.75, 1.9, cab, 0, 0.2, 0));
+    // gold marquee strips along its long edges, lit (one mesh, it moves with the bull)
+    const trim = [];
+    for (const x of [-0.455, 0.455]) for (const y of [-0.18, 0.58]) trim.push(new THREE.BoxGeometry(0.03, 0.03, 1.92).translate(x, y, 0));
+    for (const z of [-0.955, 0.955]) for (const y of [-0.18, 0.58]) trim.push(new THREE.BoxGeometry(0.93, 0.03, 0.03).translate(0, y, z));
+    this.trim = new THREE.Mesh(mergeGeometries(trim), new THREE.MeshBasicMaterial({ color: 0xffc04a, toneMapped: false }));
+    b.add(this.trim);
     // the reels, down both flanks, still lit
     const reels = texFrom(paint(256, 96, (g) => {
       g.fillStyle = '#fff8e6';
@@ -210,7 +270,7 @@ export class RodeoRing extends Stage3D {
         if (i) g.fillRect(i * 85, 0, 3, 96);
       });
     }), this.renderer);
-    const reelMat = new THREE.MeshStandardMaterial({ map: reels, emissive: 0xffffff, emissiveMap: reels, emissiveIntensity: 0.35 });
+    const reelMat = new THREE.MeshStandardMaterial({ map: reels, emissive: 0xffffff, emissiveMap: reels, emissiveIntensity: 0.8 });
     for (const side of [-1, 1]) {
       const p = mesh(new THREE.PlaneGeometry(1.35, 0.5), reelMat, side * 0.452, 0.2, 0);
       p.rotation.y = (side * Math.PI) / 2;
@@ -229,7 +289,7 @@ export class RodeoRing extends Stage3D {
       g.fillText("OL'", 128, 62);
       g.fillText('PAYOUT', 128, 118);
     }), this.renderer);
-    const topper = std(0x2a1640, { metalness: 0.6, roughness: 0.35 });
+    const topper = cab;
     head.add(mesh(new THREE.BoxGeometry(0.8, 0.55, 0.5), [topper, topper, topper, topper, new THREE.MeshBasicMaterial({ map: sign }), topper], 0, 0, 0.1));
     this.eyes = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0x801010 });
     for (const side of [-1, 1]) {

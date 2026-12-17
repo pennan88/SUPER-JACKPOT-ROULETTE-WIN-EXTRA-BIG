@@ -196,6 +196,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   let suspicion = 0;
   let bannedUntil = 0;
   let visitors = []; // the waiter, the pit boss: { kind, name, t3, bubble, tag, offer }
+  let walkedAway = false; // you got up mid-hand: you stand on what you've got, and the dealer plays it out
   const seats = SEAT_ANGLES.map((deg) => ({ deg, bot: null }));
 
   const $ = (s) => el.querySelector(s);
@@ -430,6 +431,21 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     }
     renderHeat();
     renderLabels();
+    playItOut();
+  }
+
+  // ---------- you got up mid-hand (world.js standUp): you stand, no insurance, the round plays out ----------
+  function walkAway() {
+    if (!el || phase === 'bet' || phase === 'escort') return;
+    walkedAway = true;
+    toast('🃏 You got up mid-hand: you stand on what you have, and the dealer plays it out.');
+    playItOut();
+  }
+  function playItOut() {
+    if (!walkedAway) return;
+    // (a beat later, so the dealer's not dealing round you at the speed of light)
+    if (phase === 'play') setTimeout(() => walkedAway && phase === 'play' && stand(), 350);
+    else if (phase === 'insurance') setTimeout(() => walkedAway && phase === 'insurance' && afterInsurance(), 350);
   }
 
   function renderHeat() {
@@ -1038,6 +1054,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     onRound?.({ net, staked, multiple: returned / staked, mult: (hot() ? 1.5 : 1) * (T === TABLES.highlimit ? 1.5 : 1) });
 
     phase = 'bet';
+    walkedAway = false;
     bet = Math.max(0, Math.min(lastBet, Math.floor((getBalance() - side.pairs - side.trips) / nHands)));
     if (bet) table?.setStack('pending', bet, SPOTS.bet(0, 1));
     render();
@@ -1134,6 +1151,36 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     }
   }
 
+  /** What your keys and mouse do at the table right now, for the controls card in the corner (controls.js). */
+  function controls() {
+    const w = table?.wing;
+    if (!el) return [];
+    if (w && !(w.inside && w.seat > 0.5))
+      return [
+        ['WASD', 'walk round the table · Shift runs'],
+        ['Click / F', 'sit on the gold stool'],
+        ['Mouse', 'look around'],
+      ];
+    if (phase === 'bet')
+      return [
+        ['Click', 'a chip on the rail: add it to your bet'],
+        ['Click', 'hands · side bets · tip · Clear · Rebet'],
+        ['Space', 'DEAL'],
+        ['Mouse', 'look along the rail'],
+      ];
+    if (phase === 'insurance') return [['Click', 'Insure, or No thanks'], ['Mouse', 'look along the rail']];
+    if (phase === 'play')
+      return [
+        ['H', 'hit'],
+        ['S / Space', 'stand'],
+        ['D', 'double'],
+        ['X', 'split'],
+        ['R', 'surrender'],
+        ['Click', 'or the buttons on the rail'],
+      ];
+    return [['Wait', phase === 'dealer' ? "the dealer's turn" : phase === 'bots' ? 'the others are playing' : 'the cards are coming'], ['Mouse', 'look around the table']];
+  }
+
   /** Keys at the table: H hit, S stand, D double, X split, R surrender, Space/Enter deal, Esc leave. (P is your phone.) */
   function key(e) {
     if (!el || e.repeat) return;
@@ -1189,12 +1236,17 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     // 👯 a friend sat at this table in their own game: which stool they're on in yours (others3d.js)
     table.guestSeat = guestSeat;
     table.guestGone = (key) => guests.delete(key);
+    table.controls = controls; // (the controls card in the corner reads this)
     view3d = immerse(table, el, {
       // 🚶 walk up to the table and sit on the free stool (the gold one): the game's view is you, sat
       // there, and the table's controls are built into the rail in front of you
       walk: { floor: -1.34, eye: 4.3, speed: 5, run: 10.5, back: 3, bounds: { circle: [0, 0, 10.8] }, colliders: [{ circle: [0, -1.9, 3.95] }], seat: MY_STOOL.toArray() },
       canWalk: () => phase === 'bet',
       onExit: () => close(),
+      // F twice mid-hand: you get up, standing on your hand (world.js standUp)
+      quit: () => walkAway(),
+      quitSay: 'you stand on your hand',
+      state: () => `${phase}|${active}|${hands.map((h) => h.cards.length)}|${dealer.cards.length}`,
       panels: [
         // (in the casino: a touch screen set into the rail, there once you're sat down)
         table.wing
@@ -1208,6 +1260,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     el.addEventListener('click', onClick);
     requestAnimationFrame(() => el?.classList.add('on'));
     phase = 'bet';
+    walkedAway = false;
     hands = [];
     dealer = { cards: [], entries: [], hole: null };
     visitors = [];
@@ -1238,6 +1291,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     view3d?.dispose();
     view3d = null;
     phase = 'bet';
+    walkedAway = false;
     clearInterval(churnTimer);
     clearTimeout(waiterTimer);
     visitors.forEach((v) => clearTimeout(v.leaveTimer));

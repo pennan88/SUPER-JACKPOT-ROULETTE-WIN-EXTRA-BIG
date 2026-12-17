@@ -103,6 +103,7 @@ export function startBrawl({ store, sound, toast, look, people, knock, onDie, ha
   const marble = new THREE.MeshStandardMaterial({ color: 0xece6dc, roughness: 0.28, metalness: 0.05 });
   const column = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2, 9, 24), marble);
   column.position.set(STAND.x, FLOOR + 4.5, STAND.z);
+  fp.colliders.push({ circle: [STAND.x, STAND.z, 2] }); // (a marble column: you walk round it)
   const cushion = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.7, 3.2), new THREE.MeshStandardMaterial({ color: 0x8a0f24, roughness: 0.9 }));
   cushion.position.set(STAND.x, FLOOR + 9.35, STAND.z);
   const onStand = buildRevolver();

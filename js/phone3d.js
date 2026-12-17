@@ -725,6 +725,9 @@ export class PhoneOverlay {
     this.topScene.traverse((o) => o.geometry?.dispose());
     Object.values(this.handMats).forEach((m) => m?.isMaterial && m.dispose());
     this.topGl.dispose();
+    // (give its WebGL context back now, not whenever it's collected: a few phone checks later Chrome
+    // runs out and starts dropping the oldest ones, the casino's or your hand's)
+    this.topGl.forceContextLoss?.();
     this.ro.disconnect();
     this.scene.traverse((o) => {
       o.geometry?.dispose();

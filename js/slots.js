@@ -167,6 +167,18 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     // reels going, free spins, autoplay: you're sat at it till it's done
     canWalk: () => !(busy || free > 0 || inBonus || autoOn),
     onExit: () => hide(),
+    // F twice: you get up anyway (world.js standUp). AUTO stops; a spin in the air lands, and free
+    // spins play on by themselves: they're yours whether you watch or not
+    quit: () => {
+      leverUp();
+      if (autoOn) {
+        autoOn = false;
+        toast(`Autoplay stopped after ${autoCount} spins.`);
+      }
+      renderDisplay();
+    },
+    quitSay: 'AUTO stops, the reels finish without you',
+    state: () => `${busy}|${free}|${inBonus}|${autoOn}|${autoCount}`,
     panels: [
       // the console set into the button deck: there once you're sat down
       { sel: '.dr-bar', at: R.deck.at, world: true, width: R.deck.width, px: 1180, tilt: R.deck.tilt, stand: false, seated: true, glow: 0xffc83d },
@@ -176,6 +188,24 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     ],
   });
   addEventListener('resize', () => view3d.reanchor());
+  // ⌨️ what your keys and mouse do at the machine right now, for the controls card (controls.js)
+  machine.controls = () => {
+    const w = machine.wing;
+    if (w && !(w.inside && w.seat > 0.5))
+      return [
+        ['WASD', 'walk · Shift runs'],
+        ['Click / F', 'sit at Dragon Rush'],
+        ['Space', 'by the stool: sit down and spin'],
+        ['Mouse', 'look around'],
+      ];
+    if (free > 0 || inBonus) return [['Wait', `free spins play themselves (${free} left)`], ['Mouse', 'look round the cabinet']];
+    return [
+      ['Space', autoOn ? 'spin (AUTO is on: click AUTO to stop)' : 'spin'],
+      ['Click', 'SPIN · − + bet · AUTO · TURBO on the deck'],
+      ['Click', 'the lever: pull it (hold: turbo)'],
+      ['Mouse', 'look round the cabinet'],
+    ];
+  };
 
   let betIdx = 1;
   let busy = false;
@@ -617,6 +647,8 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     // in the casino you play it sat on its stool: near enough, Space sits you down and spins;
     // from across the room, walk up first (free spins just carry on, the bonus has you sat anyway)
     const w = machine.wing;
+    // 👯 a friend on the stool: it's their machine till they get up (others3d.js)
+    if (w?.takenBy && !isFree) return toast(`🪑 Taken: ${w.takenBy} is playing Dragon Rush. Wait for them to get up.`);
     if (w && !isFree && !w.sitting && w.seat < 0.5 && !sitDown(w)) {
       toast('🪑 Walk up to Dragon Rush and take a seat (F) to play.');
       return;
