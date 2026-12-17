@@ -199,6 +199,34 @@ function carpetTexture(renderer) {
   return tex(c, renderer, { repeat: [28, 28] });
 }
 
+/**
+ * Draws everything in `groups` (things that never move) as one InstancedMesh per geometry and
+ * material, and hides the originals, which stay put for clicking on (a raycast doesn't mind hidden).
+ */
+function batchInstances(scene, groups) {
+  const buckets = new Map();
+  for (const g of groups) {
+    g.updateMatrixWorld(true);
+    g.traverse((m) => {
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const key = m.geometry.uuid + ':' + mats.map((x) => x.uuid).join(',');
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = { m, list: [] }));
+      b.list.push(m.matrixWorld.clone());
+      m.visible = false;
+    });
+  }
+  for (const { m, list } of buckets.values()) {
+    const im = new THREE.InstancedMesh(m.geometry, m.material, list.length);
+    list.forEach((mx, i) => im.setMatrixAt(i, mx));
+    im.castShadow = m.castShadow;
+    im.receiveShadow = m.receiveShadow;
+    im.computeBoundingSphere();
+    scene.add(im);
+  }
+}
+
 function softDot() {
   const [c, g] = canvas(64, 64);
   const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -410,22 +438,30 @@ export function buildScenery(scene, renderer, opts = {}) {
   }
 
   // --- carpet ---
+  // (on the roulette floor: just the hall's, wall to wall; the rooms off it have their own)
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(240, 240),
+    fp ? new THREE.PlaneGeometry(202, 128) : new THREE.PlaneGeometry(240, 240), // (hall3d.js: HALL, wall to wall)
     new THREE.MeshStandardMaterial({ map: carpetTexture(renderer), roughness: 1 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = FLOOR_Y;
+  if (fp) floor.position.z = -3;
   floor.receiveShadow = true;
   scene.add(floor);
 
-  // coloured light pools on the carpet
+  // coloured light pools on the carpet: glows painted on it, not lights (a point light is paid for
+  // by every surface in the hall, every frame)
+  const poolDot = softDot();
   [[0xff2d9a, -14, -10], [0x2de0ff, 14, -10], [0xffb020, 0, -18], [0xa040ff, -20, 4], [0xff4030, 20, 4]].forEach(
     ([col, x, z]) => {
       const f = fp ? 2.4 : 1;
-      const l = new THREE.PointLight(col, 90 * f, 26 * f, 1.6);
-      l.position.set(x * f, FLOOR_Y + 3 * f, z * f);
-      scene.add(l);
+      const pool = new THREE.Mesh(
+        new THREE.PlaneGeometry(40 * f, 40 * f),
+        new THREE.MeshBasicMaterial({ map: poolDot, color: col, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(x * f, FLOOR_Y + 0.04, z * f);
+      scene.add(pool);
     }
   );
   // coloured rim lights on the table
@@ -458,6 +494,7 @@ export function buildScenery(scene, renderer, opts = {}) {
   const ROW_CZ = fp ? TABLE_CZ : 1;
   const slotMachines = [];
   const colliders = [];
+  const screenMats = screens.map((map) => new THREE.MeshBasicMaterial({ map }));
   const slot = (x, z, rotY) => {
     const g = new THREE.Group();
     g.scale.setScalar(S);
@@ -466,7 +503,7 @@ export function buildScenery(scene, renderer, opts = {}) {
     const body = new THREE.Mesh(bodyGeo, pick(bodyMats));
     body.position.y = 2.2;
     g.add(body);
-    const screen = new THREE.Mesh(screenGeo, new THREE.MeshBasicMaterial({ map: pick(screens) }));
+    const screen = new THREE.Mesh(screenGeo, pick(screenMats));
     screen.position.set(0, 3.15, 1.01);
     g.add(screen);
     const ti = (Math.random() * topperMats.length) | 0;
@@ -508,6 +545,8 @@ export function buildScenery(scene, renderer, opts = {}) {
     row(27, -96, 96, 7);
   }
   animated.toppers = topperMats;
+  // ~70 machines of 6 parts each were ~400 draw calls: each part is drawn as one batch instead
+  batchInstances(scene, slotMachines);
   if (fp) {
     // you can't walk through the table (rail and all)
     colliders.push({ rect: [0, TABLE_CZ, TABLE_W / 2 + 1.25, TABLE_D / 2 + 1.25, 4.2] });
@@ -530,6 +569,8 @@ export function buildScenery(scene, renderer, opts = {}) {
     const a = fp ? rand(-Math.PI, Math.PI) : rand(-Math.PI * 0.95, Math.PI * 0.95);
     const R = fp ? rand(62, 100) : rand(14, 40);
     s.position.set(R * Math.sin(a), fp ? rand(4, 34) : rand(FLOOR_Y + 1, 5), -R * Math.cos(a) + (fp ? TABLE_CZ : 0));
+    // up under the hall's ceiling, inside its walls
+    if (fp) s.position.set(rand(-96, 96), rand(16, 36), rand(-62, 56));
     const size = rand(0.8, 3.2) * (fp ? 2.5 : 1);
     s.scale.set(size, size, 1);
     s.userData = { base: mat.opacity, speed: rand(0.5, 2), phase: rand(0, 6) };
@@ -557,6 +598,8 @@ export function buildScenery(scene, renderer, opts = {}) {
     })
   );
   beam.position.y = 7.6;
+  // (the spotlight's on the roulette wheel: no wheel, no beam. In the blackjack room you'd walk into it)
+  beam.visible = opts.table !== false;
   scene.add(beam);
   animated.beam = beam;
 
@@ -582,6 +625,7 @@ export function buildScenery(scene, renderer, opts = {}) {
       depthWrite: false,
     })
   );
+  motes.visible = beam.visible; // (its dust goes with it)
   scene.add(motes);
   animated.motes = motes;
 

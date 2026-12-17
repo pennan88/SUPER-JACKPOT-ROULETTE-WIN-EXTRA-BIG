@@ -6,7 +6,7 @@
 // House rules: a bounce shot counts double, one re-rack at three cups, and if you sink his last cup
 // while he's properly gone he might offer double or nothing. Win pays 2×. The maths: pong-math.js.
 
-import { PongRoom } from './pong3d.js';
+import { PongRoom, STAND_SPOT, STAND_Z } from './pong3d.js';
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
 import { immerse } from './room3d.js';
@@ -59,6 +59,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   let thrown = store.get('fr.pong', { throws: 0 }).throws;
   let timers = [];
   let met = false;
+  let wasInside = false; // (in the casino: Dave says hello when you walk in, not when the room's built)
 
   const $ = (s) => el.querySelector(s);
   const drunk = () => booze?.level?.() || 0;
@@ -153,10 +154,17 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     return { x: a.x + w.x, dist: a.dist + w.dist };
   }
 
-  // every frame (from the room), while you aim
+  // every frame (from the room): you walking in, and your aim
   function tick() {
+    if (!room) return; // (closing: the room's still fading out)
+    if (room.wing) {
+      const inside = !!room.wing.inside;
+      if (inside && !wasInside) greet();
+      wasInside = inside;
+    }
     if (phase !== 'you') return;
     const g = drag || kb;
+    room.pull = g && g.p >= DEAD_ZONE ? g.p : 0; // your arm draws back with the power
     if (!g || g.p < DEAD_ZONE) return room.aim(null);
     const a = aimNow(g.u, g.p);
     room.aim(landing(1, a.x, a.dist), thrown < HINT_THROWS ? simulate(launchTo(1, a.x, a.dist), cups.dave).path : null);
@@ -358,7 +366,11 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     drag = null;
     throwYours(u, p);
   }
-  const onCancel = () => ((drag = null), room?.aim(null));
+  const onCancel = () => {
+    drag = null;
+    room?.aim(null);
+    if (room) room.pull = 0;
+  };
 
   /** Keys: ←/→ aim, ↑/↓ power, Space throws (or racks em up), R re-racks, Esc leaves between games. */
   function key(e) {
@@ -416,15 +428,24 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     onOpen?.();
     room = new PongRoom($('.pg-stage'));
     room.onTick = tick;
+    // the chalkboard you bet on: on a stand at your left hand, just off the corner of the table
+    const BOARD = [-0.47, room.eye - 0.68, STAND_Z - 0.95];
     view3d = immerse(room, el, {
-      // 🚶 walk round the back room between games (say hi to Dave); a game puts you at your end of the table
-      walk: { floor: 0, eye: 1.6, speed: 1.5, run: 3.2, back: 1.3, bounds: { rect: [-1.7, -2.4, 1.7, 5] }, colliders: [{ rect: [-0.36, -1.27, 0.36, 1.27] }, { circle: [0, -1.64, 0.3] }] },
+      // 🚶 walk round the back room between games (say hi to Dave). To play you step up to your end
+      // of the table (click it, or F) and stand there: the game's view is your own eyes, and F again
+      // steps you back, once the game's over
+      walk: {
+        floor: 0, eye: room.eye, speed: 1.5, run: 3.2, back: 1.3, bounds: { rect: [-1.7, -2.4, 1.7, 5] },
+        colliders: [{ rect: [-0.36, -1.27, 0.36, 1.27] }, { circle: [0, -1.64, 0.3] }, { circle: [BOARD[0], BOARD[2], 0.12] }],
+        seat: { at: STAND_SPOT, stand: true, label: '🍺 <b>Step up to the table</b>', busy: '🍺 Finish the game. Dave is watching your cups.' },
+      },
       canWalk: () => phase === 'bet',
       onExit: () => close(),
       panels: [
-        { sel: '.pg-bottom', at: [-0.66, -0.36, 1.1], width: 0.62, px: 640, tilt: 0.5, turn: 0.55, glow: 0x3fe0ff },
-        { sel: '.pg-title', at: [0.95, 0.42, 2.4], width: 0.75, px: 320, tilt: -0.05, turn: -0.3, stand: false, glow: 0xff3fa8 },
-        { sel: '.pg-score', at: [-0.95, 0.42, 2.4], width: 0.5, px: 200, tilt: -0.05, turn: 0.3, stand: false, glow: 0x3fe0ff },
+        { sel: '.pg-bottom', at: BOARD, world: true, width: 0.5, px: 560, tilt: 0.7, seated: true, glow: 0x3fe0ff },
+        // on the back wall, either side of Dave: the house rules, and the score
+        { sel: '.pg-title', at: [-0.95, 1.85, -2.33], world: true, width: 1, px: 320, tilt: 0, turn: -0.2, stand: false, glow: 0xff3fa8 },
+        { sel: '.pg-score', at: [0.95, 1.85, -2.33], world: true, width: 0.8, px: 200, tilt: 0, turn: 0.2, stand: false, glow: 0x3fe0ff },
       ],
     });
     const st = $('.pg-stage');
@@ -441,10 +462,21 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     phase = 'bet';
     bet = Math.min(lastBet, Math.floor(getBalance()));
     render();
+    // (in the casino the room's built before you get there: he waits till you walk in)
+    wasInside = false;
+    if (!room.wing) greet();
+  }
+
+  function greet() {
+    if (!el || phase !== 'bet') return;
     sound.blip(330, 0.1, 'triangle', 0.08);
     sound.blip(440, 0.12, 'triangle', 0.08, 0.1);
     later(600, () => say(met ? 'back for more? I respect that. I also need $20.' : 'oh it is ON. loser drinks. winner also drinks.'));
-    if (!met) later(1200, () => toast('🍺 Drag back and let go to throw. Every cup you lose, you drink. Every cup he loses, he drinks.'));
+    if (!met)
+      later(1200, () =>
+        toast(room?.wing
+          ? '🍺 Step up to your end of the table (F), bet on the board, then drag back and let go to throw. Every cup you lose, you drink.'
+          : '🍺 Drag back and let go to throw. Every cup you lose, you drink. Every cup he loses, he drinks.'));
     met = true;
   }
 

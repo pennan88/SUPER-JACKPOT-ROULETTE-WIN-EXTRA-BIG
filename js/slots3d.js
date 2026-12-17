@@ -1,12 +1,64 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { COLS, ROWS } from './rush-math.js';
+import { take, attach, canvas as worldCanvas, getRenderer, roomEnv } from './world.js';
 
 // 🐉 DRAGON RUSH WIN BIG, in 3D: a 7×7 grid of chunky 3D gems inside a pagoda gate,
 // in front of a sunset sky with mountains, drifting clouds, rising lanterns and a
 // serpent dragon looping through the clouds. Symbols fall, bounce, explode and tumble.
-// The camera is fixed (a gentle parallax follows the mouse); the grid is fitted into
-// whatever rectangle the HTML layout leaves for it (`slotEl`).
+// The pagoda gate is the screen of a real cabinet on a casino floor of other machines:
+// you walk up, sit on its stool, and the game's camera is your own eyes, the reels at
+// eye level and the button deck under your hands (room3d.js / world.js do the walking).
+
+// ---------------------------------------------------------------- 🎰 the slot room
+// All in the room's own units: a person's eyes are 7 up from the floor (main.js), so 1 unit ≈ 24 cm.
+export const FLOOR_Y = -4.6;
+const PERSON = 7 / 3.53; // an avatar in room units (you3d.js: eyes 2.0 over the hips, soles 1.53 under)
+// the reels and their pagoda frame: built at 1 unit a cell, shown at half that, centred at this height
+const RIG = { k: 0.5, y: 0.9 };
+/** The top of your stool, in front of the cabinet. */
+export const STOOL = new THREE.Vector3(0, FLOOR_Y + 2.1, 5.6);
+// your eyes, sat on it (over the front of your chest, so a little ahead of the seat): you3d.js sits
+// your body's hips right on the stool from here
+const SEAT_EYE = new THREE.Vector3(0, STOOL.y + 2.0 * PERSON, STOOL.z - 0.3 * PERSON);
+const SEAT_LOOK = new THREE.Vector3(0, 0.2, 0); // a touch down: the reels, and the deck at the bottom of your view
+// the button deck: slopes down towards you from under the reels
+const DECK_A = 0.42;
+const DECK_D = 1.9;
+const DECK_BACK = new THREE.Vector3(0, -1.5, 0.35);
+const DECK_N = new THREE.Vector3(0, Math.cos(DECK_A), Math.sin(DECK_A));
+const DECK_TOP = DECK_BACK.clone().add(new THREE.Vector3(0, -Math.sin(DECK_A), Math.cos(DECK_A)).multiplyScalar(DECK_D / 2));
+// the other machines: [x, z, which way they face], back row either side of Dragon Rush, then the side walls
+const BANK = [
+  ...[8.4, 11.8, 15.2].flatMap((x, i) => [[-x, -0.4, 0.22 - i * 0.05], [x, -0.4, -(0.22 - i * 0.05)]]),
+  ...[9.5, 13.3, 17.1].flatMap((z) => [[-18.2, z, Math.PI / 2], [18.2, z, -Math.PI / 2]]),
+];
+const BANK_STOOL = 2.7; // how far in front of its machine a stool stands
+// a cabinet's footprint, turned and placed, as the box round it (room3d.js colliders are upright boxes)
+function footprint(x, z, yaw, [x0, z0, x1, z1]) {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const pts = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([a, b]) => [x + a * c + b * s, z - a * s + b * c]);
+  const xs = pts.map((p) => p[0]);
+  const zs = pts.map((p) => p[1]);
+  return { rect: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)] };
+}
+/** Where things are in the slot room: the stool, the consoles built into the cabinet, what's in your way. */
+export const SLOT_ROOM = {
+  floor: FLOOR_Y,
+  stool: STOOL,
+  // the bet / spin console, set into the button deck (tilt: lying back along its slope)
+  deck: { at: DECK_TOP.clone().addScaledVector(DECK_N, 0.03).toArray(), tilt: Math.PI / 2 - DECK_A, width: 6.6 },
+  // the side screens either side of the reels (buy bonus + wins, the logo)
+  left: { at: [-3.2, 0.95, 0.75], width: 1.15 },
+  right: { at: [3.75, 1.05, 0.75], width: 1.3 },
+  colliders: [
+    { rect: [-4.4, -1.4, 4.4, 2.3] }, // Dragon Rush, button deck and all
+    { circle: [STOOL.x, STOOL.z, 0.8] },
+    ...BANK.flatMap(([x, z, yaw]) => [footprint(x, z, yaw, [-1.6, -1.8, 1.6, 1.3]), { circle: [x + Math.sin(yaw) * BANK_STOOL, z + Math.cos(yaw) * BANK_STOOL, 0.75] }]),
+  ],
+};
 
 const CELL = 1;
 const TOP = (ROWS / 2) * CELL;
@@ -86,6 +138,119 @@ const glowTexture = (inner, outer = 'rgba(0,0,0,0)', size = 128) => {
   g.fillRect(0, 0, size, size);
   return tex(c);
 };
+
+// ---------------------------------------------------------------- the room's pictures
+const REEL_THEMES = [
+  { bg: ['#2a0838', '#8a1a6a'], syms: ['🍒', '🔔', '💎', '🍋', '⭐', '🍀', '💰', '🍉'] },
+  { bg: ['#05302a', '#0c7a5a'], syms: ['🐼', '🎋', '🏮', '🧧', '🐉', '🪙', '🌸', '🍊'] },
+  { bg: ['#2a1400', '#a0480a'], syms: ['🐯', '🔥', '💰', '👑', '🐅', '💎', '⚡', '🎰'] },
+];
+const BANK_NAMES = ['LUCKY 7s', 'FORTUNE PANDA', 'TIGER CASH', 'JADE EMPEROR', 'MOON CAT', 'GOLDEN KOI', 'CHERRY BOMB', 'FIRE OX', 'PEARL PALACE', '88 FORTUNES', 'DIAMOND DAVE', 'LOTUS GOLD'];
+// a machine's reels: 3 columns of 8 symbols, looped; its screen shows 3 rows and scrolls to spin
+function reelStrip({ bg, syms }) {
+  const [c, g] = canvas(384, 1024);
+  const gr = g.createLinearGradient(0, 0, 384, 0);
+  gr.addColorStop(0, bg[0]);
+  gr.addColorStop(0.5, bg[1]);
+  gr.addColorStop(1, bg[0]);
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 384, 1024);
+  g.font = `92px ${EMOJI}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (let col = 0; col < 3; col++) for (let r = 0; r < 8; r++) g.fillText(syms[(r + col * 3) % 8], 64 + col * 128, 68 + r * 128);
+  g.fillStyle = 'rgba(255,200,90,0.6)';
+  g.fillRect(126, 0, 4, 1024);
+  g.fillRect(254, 0, 4, 1024);
+  const t = tex(c);
+  t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1, 3 / 8);
+  return t;
+}
+// the lit sign on top of a machine
+function signTexture(name, color) {
+  const [c, g] = canvas(512, 192);
+  const gr = g.createLinearGradient(0, 0, 0, 192);
+  gr.addColorStop(0, '#2a0a24');
+  gr.addColorStop(1, '#0c0410');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 512, 192);
+  g.lineWidth = 8;
+  g.strokeStyle = '#ffc53a';
+  roundRect(g, 8, 8, 496, 176, 24);
+  g.stroke();
+  g.font = '900 64px Cinzel, Georgia, serif';
+  const size = Math.min(64, (64 * 450) / g.measureText(name).width);
+  g.font = `900 ${size}px Cinzel, Georgia, serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.shadowColor = color;
+  g.shadowBlur = 22;
+  g.fillStyle = '#fff6e0';
+  g.fillText(name, 256, 100);
+  g.shadowBlur = 0;
+  g.lineWidth = 2;
+  g.strokeStyle = color;
+  g.strokeText(name, 256, 100);
+  return tex(c);
+}
+// Dragon Rush's belly glass, under the deck
+function bellyTexture() {
+  const [c, g] = canvas(512, 192);
+  const gr = g.createRadialGradient(256, 96, 10, 256, 96, 300);
+  gr.addColorStop(0, '#e3261c');
+  gr.addColorStop(0.6, '#7a0a14');
+  gr.addColorStop(1, '#2a0208');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 512, 192);
+  g.lineWidth = 8;
+  g.strokeStyle = '#ffc53a';
+  roundRect(g, 8, 8, 496, 176, 20);
+  g.stroke();
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `84px ${EMOJI}`;
+  g.fillText('🐉', 70, 100);
+  g.fillText('🐲', 442, 100);
+  g.font = '900 52px Cinzel, Georgia, serif';
+  g.fillStyle = '#ffd55a';
+  g.shadowColor = '#ff8a00';
+  g.shadowBlur = 16;
+  g.fillText('DRAGON RUSH', 256, 78);
+  g.font = '900 34px Cinzel, Georgia, serif';
+  g.fillStyle = '#fff6c0';
+  g.fillText('★ WIN BIG ★', 256, 132);
+  return tex(c);
+}
+// casino carpet: gold lattice, pink medallions
+function carpetTexture() {
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = '#3a0a2c';
+  g.fillRect(0, 0, 256, 256);
+  g.strokeStyle = 'rgba(255,200,90,0.55)';
+  g.lineWidth = 4;
+  g.beginPath();
+  g.moveTo(128, 8);
+  g.lineTo(248, 128);
+  g.lineTo(128, 248);
+  g.lineTo(8, 128);
+  g.closePath();
+  g.stroke();
+  const dot = (x, y, r, col) => {
+    g.fillStyle = col;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  };
+  dot(128, 128, 26, 'rgba(255,61,138,0.55)');
+  dot(128, 128, 10, 'rgba(255,200,90,0.8)');
+  for (const [x, y] of [[0, 0], [256, 0], [0, 256], [256, 256]]) dot(x, y, 30, 'rgba(255,200,90,0.35)');
+  for (const [x, y] of [[128, 40], [216, 128], [128, 216], [40, 128]]) dot(x, y, 5, 'rgba(61,214,255,0.7)');
+  const t = tex(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(9, 9.5);
+  return t;
+}
 
 // ---------------------------------------------------------------- symbols
 function buildSymbols(clip) {
@@ -648,31 +813,39 @@ function buildMarkers(T, { clip, phys, gold, group, label }) {
 
 // ---------------------------------------------------------------- the machine
 export class DragonRush3D {
-  constructor(container, { slotEl, onLeverDown, onLeverUp }) {
+  /** free: you're in the room in first person (room3d.js), and the game's view is your eyes on the stool */
+  constructor(container, { slotEl, onLeverDown, onLeverUp, free = false }) {
     this.container = container;
     this.slotEl = slotEl;
     this.onLeverDown = onLeverDown;
     this.onLeverUp = onLeverUp;
+    this.free = free;
     this.speed = 1;
 
-    const renderer = (this.renderer = new THREE.WebGLRenderer({ antialias: true }));
+    // built into the casino (world.js): its renderer, no canvas of our own
+    const wing = take();
+    const renderer = (this.renderer = wing ? getRenderer() : new THREE.WebGLRenderer({ antialias: true }));
     // resolution drops a notch while frames are slow (huge wins) and comes back once it's calm
     this.maxRatio = Math.min(window.devicePixelRatio, 2);
     this.ratio = this.maxRatio;
     this.perf = { t: 0, n: 0, best: Infinity, calm: 0 };
-    renderer.setPixelRatio(this.ratio);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-    renderer.localClippingEnabled = true;
-    container.appendChild(renderer.domElement);
+    if (!wing) {
+      renderer.setPixelRatio(this.ratio);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      renderer.localClippingEnabled = true;
+      container.appendChild(renderer.domElement);
+    }
 
     this.scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = wing ? roomEnv(renderer, () => new RoomEnvironment()) : new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
-    this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 400);
+    // sat at the machine it's a person's field of view; framed round the old 2D layout, a long lens
+    this.camera = new THREE.PerspectiveCamera(free ? 62 : 30, 1, 0.1, 400);
     this.target = new THREE.Vector3(FIT.cx, FIT.cy, 0);
     this.dist = 26;
+    this.camera.position.copy(SEAT_EYE);
+    this.camera.lookAt(SEAT_LOOK);
 
     this.scene.add(new THREE.HemisphereLight(0xfff0f4, 0x301030, 0.9));
     const key = new THREE.DirectionalLight(0xffffff, 2.3);
@@ -685,8 +858,16 @@ export class DragonRush3D {
     pink.position.set(7, -2, 6);
     this.scene.add(pink);
 
+    // the machine itself (reels, pagoda frame, lever, sparks): built in its own units, then shrunk
+    // into the cabinet's screen, person-sized
+    this.rig = new THREE.Group();
+    this.rig.scale.setScalar(RIG.k);
+    this.rig.position.set(0, RIG.y, 0);
+    this.scene.add(this.rig);
+    this.rig.updateMatrixWorld();
     // symbols are clipped to the window, so they fall in from the top edge like real tumbles
-    this.clip = [new THREE.Plane(new THREE.Vector3(0, -1, 0), TOP), new THREE.Plane(new THREE.Vector3(0, 1, 0), TOP)];
+    // (clipping planes are in the scene's units: the window's edges, where the rig put them)
+    this.clip = [new THREE.Plane(new THREE.Vector3(0, -1, 0), TOP), new THREE.Plane(new THREE.Vector3(0, 1, 0), TOP)].map((p) => p.applyMatrix4(this.rig.matrixWorld));
     this.kinds = buildSymbols(this.clip);
 
     this.buildSky();
@@ -695,9 +876,10 @@ export class DragonRush3D {
     this.buildSpots();
     this.buildSparks();
     this.buildLever();
+    this.buildRoom();
 
     this.board = new THREE.Group();
-    this.scene.add(this.board);
+    this.rig.add(this.board);
     this.cells = Array.from({ length: COLS }, () => Array(ROWS).fill(null));
 
     this.anims = [];
@@ -734,8 +916,16 @@ export class DragonRush3D {
 
     this.clock = new THREE.Clock();
     this.running = false;
-    new ResizeObserver(() => this.resize()).observe(container);
+    if (wing) {
+      attach(wing, this);
+      this.paused = true; // till start()
+    }
+    new ResizeObserver(() => this.resize()).observe(wing ? worldCanvas() : container);
     this.resize();
+  }
+  /** One frame, drawn by the casino (world.js). */
+  tick() {
+    this.frame(true);
   }
 
   // ---------- scenery ----------
@@ -946,7 +1136,7 @@ export class DragonRush3D {
   }
 
   buildGate() {
-    const s = this.scene;
+    const s = this.rig; // (the cabinet's screen and frame: shrunk to size with the reels)
     const gold = new THREE.MeshPhysicalMaterial({ color: 0xffc53a, metalness: 1, roughness: 0.22, clearcoat: 0.5 });
     const red = new THREE.MeshPhysicalMaterial({ color: 0xb3121f, roughness: 0.35, clearcoat: 0.9, clearcoatRoughness: 0.15 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x8e0f1f, roughness: 0.45, metalness: 0.2 });
@@ -1061,6 +1251,144 @@ export class DragonRush3D {
     s.add(baseTrim);
   }
 
+  // ---------- 🎰 the room: Dragon Rush's cabinet and its stool, and a floor of other machines ----------
+  buildRoom() {
+    const s = this.scene;
+    const F = FLOOR_Y;
+    const lacquer = new THREE.MeshPhysicalMaterial({ color: 0xa50f1d, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.15 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xffc53a, metalness: 1, roughness: 0.25 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1c0a18, roughness: 0.35, metalness: 0.55 });
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xd8d8de, metalness: 1, roughness: 0.25 });
+    const leather = new THREE.MeshStandardMaterial({ color: 0x5a0f1c, roughness: 0.55 });
+    const NEON = ['#ff3da0', '#3dd6ff', '#ffc83d'];
+    const neons = NEON.map((c) => new THREE.MeshBasicMaterial({ color: c, toneMapped: false }));
+    // the canvases go up to the GPU now, while the room's being built, not on the first frame you see them
+    const up = (t) => {
+      try {
+        this.renderer.initTexture?.(t);
+      } catch {}
+      return t;
+    };
+
+    // everything that just stands there is gathered per material and merged: a whole floor of
+    // machines in a handful of draws
+    const parts = new Map();
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    const v = new THREE.Vector3();
+    const one = new THREE.Vector3(1, 1, 1);
+    const put = (mat, geo, [x, y, z], [rx = 0, ry = 0] = [], parent = null) => {
+      m4.compose(v.set(x, y, z), q.setFromEuler(e.set(rx, ry, 0)), one);
+      if (parent) m4.premultiply(parent);
+      if (!parts.has(mat)) parts.set(mat, []);
+      parts.get(mat).push(geo.applyMatrix4(m4));
+    };
+    const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+    // a stool: a leather seat on a chrome post, a ring for your feet (top: the seat, off the floor)
+    const stool = (x, z, top, r, parent, mine = false) => {
+      put(leather, new THREE.CylinderGeometry(r, r * 0.94, 0.3, 28), [x, top - 0.15, z], [], parent);
+      put(chrome, new THREE.CylinderGeometry(0.12, 0.12, top - 0.3, 12), [x, (top - 0.3) / 2, z], [], parent);
+      put(chrome, new THREE.CylinderGeometry(r * 0.82, r * 0.88, 0.12, 28), [x, 0.06, z], [], parent);
+      put(chrome, new THREE.TorusGeometry(r * 0.72, 0.05, 8, 28), [x, top * 0.42, z], [Math.PI / 2], parent);
+      // Dragon Rush's: a gold trim round the seat, so you can see which one's yours
+      if (mine) put(gold, new THREE.TorusGeometry(r, 0.06, 8, 32), [x, top, z], [Math.PI / 2], parent);
+    };
+
+    // ---- Dragon Rush: the pagoda gate (the rig) is its screen, on a lacquered base
+    const top = DECK_BACK.y; // the base's top, right under the gate's plinth
+    put(lacquer, box(8.6, top - F, 1.8), [0, (top + F) / 2, -0.1]);
+    put(gold, box(8.8, 0.28, 2.0), [0, F + 0.14, -0.1]);
+    put(gold, box(8.7, 0.14, 1.2), [0, top, -0.4]);
+    // the button deck, sloping down towards your hands, with a gold lip on its front edge
+    put(dark, box(7.2, 0.24, DECK_D), DECK_TOP.clone().addScaledVector(DECK_N, -0.12).toArray(), [DECK_A]);
+    const lip = DECK_BACK.clone().add(new THREE.Vector3(0, -Math.sin(DECK_A), Math.cos(DECK_A)).multiplyScalar(DECK_D)).addScaledVector(DECK_N, -0.1);
+    put(gold, box(7.3, 0.16, 0.16), lip.toArray(), [DECK_A]);
+    // a solid back behind the screen (walk round it and it's a cabinet, not a stage set)
+    put(dark, box(5.2, 4.8, 0.35), [0, 0.9, -0.85]);
+    // the cheeks either side of the reels: the side screens (room3d.js pins them on) face your stool
+    for (const side of [SLOT_ROOM.left, SLOT_ROOM.right]) {
+      const [x, , z] = side.at;
+      const yaw = Math.atan2(SEAT_EYE.x - x, SEAT_EYE.z - z);
+      const at = (d) => [x - Math.sin(yaw) * d, 0.85, z - Math.cos(yaw) * d];
+      put(lacquer, box(side.width + 0.45, 4.7, 0.3), at(0.2), [0, yaw]);
+      put(gold, box(side.width + 0.65, 4.9, 0.2), at(0.33), [0, yaw]);
+    }
+    // the belly glass under the deck
+    const belly = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 2.4), new THREE.MeshBasicMaterial({ map: up(bellyTexture()), toneMapped: false }));
+    belly.position.set(0, (top + F) / 2 - 0.1, 0.81);
+    s.add(belly);
+    stool(0, STOOL.z, STOOL.y - F, 0.85, new THREE.Matrix4().makeTranslation(0, F, 0), true);
+
+    // ---- the other machines: a cabinet, a screen of spinning reels, a sign on top, a stool
+    const strips = REEL_THEMES.map((th) => up(reelStrip(th)));
+    const screenGeo = new THREE.PlaneGeometry(2.5, 2.6);
+    const signGeo = new THREE.PlaneGeometry(3.0, 1.1);
+    this.bank = [];
+    BANK.forEach(([x, z, yaw], i) => {
+      const P = new THREE.Matrix4().makeRotationY(yaw).setPosition(x, F, z);
+      put(dark, box(3.0, 3.3, 2.2), [0, 1.65, -0.6], [], P);
+      put(dark, box(3.0, 3.6, 1.6), [0, 5.1, -0.9], [], P);
+      put(dark, box(3.0, 0.22, 1.0), [0, 3.35, 0.65], [0.35], P);
+      put(gold, box(2.8, 2.9, 0.06), [0, 5.0, -0.08], [], P);
+      put(lacquer, box(3.2, 1.3, 1.7), [0, 7.55, -0.9], [], P);
+      put(gold, box(3.25, 0.1, 1.75), [0, 6.9, -0.9], [], P);
+      for (const sx of [-1.5, 1.5]) {
+        put(neons[i % 3], box(0.09, 3.2, 0.09), [sx, 1.65, 0.5], [], P);
+        put(neons[i % 3], box(0.09, 3.6, 0.09), [sx, 5.1, -0.1], [], P);
+      }
+      stool(0, BANK_STOOL, 2.1, 0.8, P);
+      const g = new THREE.Group();
+      g.position.set(x, F, z);
+      g.rotation.y = yaw;
+      const reels = strips[i % strips.length].clone();
+      reels.offset.y = ((Math.random() * 8) | 0) / 8;
+      const screen = new THREE.Mesh(screenGeo, new THREE.MeshBasicMaterial({ map: reels, toneMapped: false }));
+      screen.position.set(0, 5.0, -0.04);
+      const signMat = new THREE.MeshBasicMaterial({ map: up(signTexture(BANK_NAMES[i % BANK_NAMES.length], NEON[i % 3])), toneMapped: false });
+      const sign = new THREE.Mesh(signGeo, signMat);
+      sign.position.set(0, 7.6, -0.03);
+      g.add(screen, sign);
+      s.add(g);
+      this.bank.push({ reels, sign: signMat, next: performance.now() + 500 + Math.random() * 6000, until: 0, win: 0 });
+    });
+
+    for (const [mat, geos] of parts) {
+      s.add(new THREE.Mesh(mergeGeometries(geos), mat));
+      for (const g of geos) g.dispose();
+    }
+
+    // casino carpet, loud on purpose
+    const carpet = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 42),
+      new THREE.MeshStandardMaterial({ map: up(carpetTexture()), roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+    );
+    carpet.rotation.x = -Math.PI / 2;
+    carpet.position.set(0, F + 0.01, 11);
+    s.add(carpet);
+    // a warm light over your shoulder on the deck and the stool, and a pink wash over the floor
+    const over = new THREE.PointLight(0xffd8b0, 16, 18, 1.5);
+    over.position.set(0, 5.5, 8);
+    const wash = new THREE.PointLight(0xff5ab4, 14, 36, 1.3);
+    wash.position.set(0, 10, 18);
+    s.add(over, wash);
+  }
+  // the other machines: now and then somebody's reels spin, and sometimes they even win
+  updateBank(dt, now) {
+    for (const m of this.bank) {
+      if (m.until) {
+        m.reels.offset.y = (m.reels.offset.y + dt * 4.5) % 1;
+        if (now > m.until) {
+          m.reels.offset.y = (Math.round(m.reels.offset.y * 8) / 8) % 1; // stopped on a symbol
+          m.until = 0;
+          m.next = now + 2500 + Math.random() * 7000;
+          if (Math.random() < 0.25) m.win = now + 1800;
+        }
+      } else if (now > m.next) m.until = now + 900 + Math.random() * 1400;
+      m.sign.color.setScalar(m.win > now ? 1 + 0.6 * Math.abs(Math.sin(now * 0.018)) : 1);
+    }
+  }
+
   // ---------- the lever (right of the gate) ----------
   buildLever() {
     const gold = new THREE.MeshPhysicalMaterial({ color: 0xffc53a, metalness: 1, roughness: 0.2, clearcoat: 0.6 });
@@ -1071,7 +1399,7 @@ export class DragonRush3D {
     const lever = (this.lever = new THREE.Group());
     lever.position.set(x, y, -0.1);
     lever.scale.setScalar(1.35);
-    this.scene.add(lever);
+    this.rig.add(lever);
     // the housing bolted to the pillar
     const plate = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.3, 0.5), new THREE.MeshPhysicalMaterial({ color: 0x8e0f1f, roughness: 0.35, clearcoat: 0.9 }));
     plate.position.set(-0.3, 0, -0.1);
@@ -1100,13 +1428,15 @@ export class DragonRush3D {
     this.ray = new THREE.Raycaster();
   }
   hitsLever(e) {
+    // in the casino: it's across the room from you, or you're walking about (sit down to pull it)
+    if (this.wing && !(this.wing.inside && this.wing.seat > 0.5)) return false;
     const r = this.renderer.domElement.getBoundingClientRect();
     const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(v, this.camera);
     // a fat hit zone around the ball so it's easy to grab on phones
     if (this.ray.intersectObjects(this.leverParts, false).length) return true;
     const p = this.leverBall.getWorldPosition(new THREE.Vector3());
-    return this.ray.ray.distanceToPoint(p) < 0.75;
+    return this.ray.ray.distanceToPoint(p) < 0.75 * RIG.k;
   }
   // true while the held lever makes everything go turbo
   setLeverTurbo(on) {
@@ -1124,7 +1454,9 @@ export class DragonRush3D {
     this.leverGlow.material.opacity = pulse;
     this.leverGlow.scale.setScalar(1.4 + pulse * (this.leverTurbo ? 1.8 : 0.6));
     if (this.leverTurbo && Math.random() < dt * 30) {
-      this.burst(this.leverBall.getWorldPosition(new THREE.Vector3()), Math.random() < 0.5 ? '#ffd23f' : '#ff3d6a', 2, 0.5);
+      // (the sparks live in the machine's own units)
+      const at = this.rig.worldToLocal(this.leverBall.getWorldPosition(new THREE.Vector3()));
+      this.burst(at, Math.random() < 0.5 ? '#ffd23f' : '#ff3d6a', 2, 0.5);
     }
   }
 
@@ -1143,9 +1475,9 @@ export class DragonRush3D {
         const glow = new THREE.Mesh(glowPlane, new THREE.MeshBasicMaterial({ map: glowMap, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
         glow.position.set(xOf(c), yOf(r), -0.55);
         glow.visible = false;
-        this.scene.add(glow);
+        this.rig.add(glow);
         m.userData = { v: 0, glow, ph: Math.random() * 6.28 };
-        this.scene.add(m);
+        this.rig.add(m);
         return m;
       }),
     );
@@ -1302,20 +1634,20 @@ export class DragonRush3D {
       mesh.setMatrixAt(i, zero);
       mesh.setColorAt(i, new THREE.Color(1, 1, 1));
     }
-    this.scene.add(mesh);
+    this.rig.add(mesh);
     this.sparkNext = 0;
     this.flashTex = glowTexture('rgba(255,255,255,1)');
     this.flashes = Array.from({ length: 16 }, () => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: this.flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
       m.visible = false;
-      this.scene.add(m);
+      this.rig.add(m);
       return m;
     });
     this.flashNext = 0;
     this.orbs = Array.from({ length: 24 }, () => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), new THREE.MeshBasicMaterial({ map: this.flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
       m.visible = false;
-      this.scene.add(m);
+      this.rig.add(m);
       return m;
     });
     this.orbNext = 0;
@@ -1652,7 +1984,8 @@ export class DragonRush3D {
   screenOf(cells) {
     const v = new THREE.Vector3();
     for (const [c, r] of cells) v.add(new THREE.Vector3(xOf(c), yOf(r), 0.4));
-    v.divideScalar(Math.max(1, cells.length)).project(this.camera);
+    v.divideScalar(Math.max(1, cells.length));
+    this.rig.localToWorld(v).project(this.camera);
     return { x: ((v.x + 1) / 2) * this.W, y: ((1 - v.y) / 2) * this.H };
   }
 
@@ -1702,20 +2035,25 @@ export class DragonRush3D {
     this.running = true;
     this.clock.getDelta();
     this.resize();
-    this.renderer.setAnimationLoop(() => this.frame());
+    if (this.wing) this.paused = false;
+    else this.renderer.setAnimationLoop(() => this.frame());
   }
   stop() {
     this.running = false;
-    this.renderer.setAnimationLoop(null);
+    if (this.wing) this.paused = true;
+    else this.renderer.setAnimationLoop(null);
   }
   resize() {
-    const w = this.container.clientWidth || 1;
-    const h = this.container.clientHeight || 1;
+    const box = this.wing ? worldCanvas() : this.container;
+    const w = box.clientWidth || 1;
+    const h = box.clientHeight || 1;
     this.W = w;
     this.H = h;
-    this.renderer.setSize(w, h, false);
-    this.renderer.domElement.style.width = '100%';
-    this.renderer.domElement.style.height = '100%';
+    if (!this.wing) {
+      this.renderer.setSize(w, h, false);
+      this.renderer.domElement.style.width = '100%';
+      this.renderer.domElement.style.height = '100%';
+    }
     const cr = this.container.getBoundingClientRect();
     const sr = this.slotEl.getBoundingClientRect();
     const rw = sr.width > 40 ? sr.width : w;
@@ -1723,7 +2061,7 @@ export class DragonRush3D {
     const cx = sr.width > 40 ? sr.left - cr.left + sr.width / 2 : w / 2;
     const cy = sr.height > 40 ? sr.top - cr.top + sr.height / 2 : h / 2;
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    this.dist = Math.max((FIT.h * h) / (2 * tan * rh), (FIT.w * h) / (2 * tan * rw));
+    this.dist = RIG.k * Math.max((FIT.h * h) / (2 * tan * rh), (FIT.w * h) / (2 * tan * rw));
     this.camera.aspect = w / h;
     if (this.free) this.camera.clearViewOffset(); // room3d.js: you walk about, the view isn't framed round a layout
     else this.camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
@@ -1731,6 +2069,7 @@ export class DragonRush3D {
   }
   // watch the frame rate in half-second windows: slow → render fewer pixels, calm for a while → back up
   adapt(raw) {
+    if (this.wing) return; // the casino's resolution isn't ours to change
     const p = this.perf;
     if (raw > 0.25) return; // a hitch or a hidden tab, not a trend
     p.t += raw;
@@ -1754,7 +2093,7 @@ export class DragonRush3D {
       this.renderer.setSize(this.W, this.H, false);
     }
   }
-  frame() {
+  frame(inWorld = false) {
     const raw = this.clock.getDelta();
     const dt = Math.min(raw, 0.05);
     const t = this.clock.elapsedTime;
@@ -1772,14 +2111,22 @@ export class DragonRush3D {
       }
     }
 
-    // camera: parallax + shake
-    const p = this.pointer;
-    p.sx += (p.x - p.sx) * 0.04;
-    p.sy += (p.y - p.sy) * 0.04;
     this.shake *= 0.9;
     const sh = this.shake;
-    this.camera.position.set(FIT.cx + p.sx * 1.2 + (Math.random() - 0.5) * sh, FIT.cy - p.sy * 0.7 + (Math.random() - 0.5) * sh, this.dist);
-    this.camera.lookAt(this.target.x + p.sx * 0.3, this.target.y, 0);
+    if (this.free) {
+      // your own eyes, sat on the stool: a slow breath, and a jolt when something big lands
+      const j = sh * 0.3;
+      this.camera.position.set(SEAT_EYE.x + (Math.random() - 0.5) * j, SEAT_EYE.y + Math.sin(t * 0.4) * 0.012 + (Math.random() - 0.5) * j, SEAT_EYE.z);
+      this.camera.lookAt(SEAT_LOOK);
+    } else {
+      // framed round the 2D layout: parallax + shake (the machine's units, shrunk by the rig)
+      const p = this.pointer;
+      p.sx += (p.x - p.sx) * 0.04;
+      p.sy += (p.y - p.sy) * 0.04;
+      const k = RIG.k;
+      this.camera.position.set(k * (FIT.cx + p.sx * 1.2 + (Math.random() - 0.5) * sh), RIG.y + k * (FIT.cy - p.sy * 0.7 + (Math.random() - 0.5) * sh), this.dist);
+      this.camera.lookAt(k * (this.target.x + p.sx * 0.3), RIG.y + k * this.target.y, 0);
+    }
 
     // idle symbol life
     for (const o of this.board.children) {
@@ -1832,10 +2179,12 @@ export class DragonRush3D {
     }
     this.dust.rotation.y = Math.sin(t * 0.05) * 0.1;
     this.updateDragon(dt);
+    this.updateBank(dt, now);
     this.updateLever(dt, t);
     this.pulseSpots(t);
 
     for (const f of this.afterUpdate || []) f(dt, t); // room3d.js: your head
+    if (inWorld) return; // the casino draws us, with everything else
     this.renderer.render(this.scene, this.camera);
     for (const f of this.afterRender || []) f(); // room3d.js: the panels, pinned into the hall
   }

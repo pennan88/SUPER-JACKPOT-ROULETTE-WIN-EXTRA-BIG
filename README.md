@@ -383,7 +383,7 @@ Then open **http://localhost:5173** and lose responsibly.
 ### 🌍 Deploying
 It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder as-is (no framework, no build). Any static host works: Vercel, Netlify, GitHub Pages, a potato with nginx.
 
-**👯 Friends** needs the room server ([server/rooms.mjs](server/rooms.mjs)) running somewhere too. It's one small container, with no database:
+**👯 Friends** needs the room server ([server/rooms.mjs](server/rooms.mjs)) running somewhere too (redeploy it along with the site: it now also passes on where everybody is in the 3D casino and what they're wearing). It's one small container, with no database:
 - Build it: `docker build -t sjr-rooms server`
 - Run **exactly one** instance (rooms live in memory), with HTTPS in front and `SECRET_CODE` set: the code people need to play online. It won't start without one. Changing it locks out everyone with the old one.
 - Put its address in the `sjr-rooms` meta tag in [index.html](index.html). On localhost the game uses the dev server's own rooms instead.
@@ -403,17 +403,22 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 | **Click a chip stack** in your rack, `1`–`6` or **scroll** | Choose your chip value |
 | The buttons on the table, or `Z` `C` `R` `X` | Undo / Clear / Rebet / ×2 |
 | **☢️ ALL IN** (or `G`), then a spot | Bet everything. EVERYTHING. |
-| Walk through a **neon doorway**, or click a slot machine | Blackjack, Ol' Payout, Beer Pong, Dragon Rush |
-| In a room: `W` `A` `S` `D` (`Shift` to run), **drag** or `Q` `E` to look | Walk round it. Every room is 3D, its controls are consoles in the room |
+| Walk through a **neon archway**, or click a slot machine | Blackjack, Ol' Payout, Beer Pong, Dragon Rush. They're real rooms off the floor: no doors, no loading, you see in from the hall |
+| In a room: `W` `A` `S` `D` (`Shift` to run), **drag** or `Q` `E` to look | Walk round it. Its controls are consoles in the room |
+| Walk up to your **gold-trimmed stool** (🃏 blackjack, 🐉 Dragon Rush) or **your end of the 🍺 pong table**, then **click it** or press `F` | Sit down / step up: you play from your own eyes, the controls built into the table rail, the machine's button deck or a stand beside you. `F` again (between games) gets you up |
+| 🐂 Ol' Payout: pay at the **booth**, then **CLIMB ON** | Ride the bull from its back: lean against the bucks, `Space` jumps off |
+| Friends in your 👯 room | Walk round the casino too: you see them, name tag and all, sitting at the tables beside you |
+| **Look down** | That's you: your body, in whatever you're wearing |
 | Start a game in a room (DEAL, CLIMB ON, RACK EM UP) | You glide into the game's view, and back onto your feet when it's done |
-| Walk out through the **🎰 CASINO FLOOR** door behind you | Back on the floor, outside the door you came in by |
+| Walk back out through the archway | You're on the casino floor again |
+| Picked for the show, Dave's heist, a tab you can't pay | You're walked to the 🎡 studio, the 🚫 STAFF ONLY door or the 🍽️ kitchen; afterwards you're standing in it |
 | `Space` | SPIN (or skip a win/death screen) |
 | `Esc` | Disarm ALL IN / skip a screen |
-| **Click the waiter** | Snatch a free drink 🍸 |
+| **Click the waiter** (he walks the floor, out of the kitchen and back) | Snatch a free drink 🍸 |
 | **🍾 Drinks** | Open the menu. Big bottles bring bottle girls and your song 💃 |
 | `T` (during a party) | Tap the beat to sync the dancers |
 | **Click Dave** | Ask for your money back (he will not give it back) |
-| `P` | Take your phone out / put it away |
+| `P` | Take your phone out / put it away. You hold it in your left hand and tap with your right index finger, which follows the mouse. Drunk, the phone sways, your finger lags, and you tap whatever it's actually over |
 | **📱 Phone** | Map, bank, your style, the store, goals, settings |
 | **👛 Wallet** / **level ring** | Open the bank / your goals |
 | **💧 Water $5** | Sober up a little (overpriced, as is tradition) |
@@ -432,12 +437,16 @@ js/wheel.js           the 3D wheel and the room's camera, and plays the ball bac
 js/fpcontrols.js      first person: grabbing the mouse, walking, looking, what the crosshair is on
 js/layout.js          the betting layout on the felt: where every bet is, and which one you're aiming at
 js/table3d.js         the table up close: chips on the felt, your rack, the table's buttons, flying chips
-js/doors3d.js         the neon doorways to the other rooms
+js/world.js           one casino: every room drawn into the hall by one renderer, the seat you glide into, stools
+js/you3d.js           your own body under the camera: walks when you walk, sits when you sit
+js/others3d.js        👯 everybody else in your Friends room, walking round the casino with their name over their head
+js/hall3d.js          the hall: walls, ceiling, the archways and the rooms' shells
 js/room3d.js          every room in first person: walking about, the way out, the room's panels pinned into it in 3D
 js/ballphysics.js     the ball: simulated up front with real collisions, then played back
 js/scenery.js         the casino: table, carpet, slot machines, lights, haze
 js/fx.js              WIN / MEGA WIN / JACKPOT! celebrations and YOU DIED
-js/drinks.js          the free-drinks waiter (never stops at your table)
+js/drinks.js          the free-drinks waiter (never stops at your table): his lines, the 2D one
+js/waiter3d.js        the waiter on the casino floor, in 3D
 js/booze.js           the drink stack, the Tipsy-meter and the consequences
 js/vip.js             the paper drinks menu, bottle girls and the YouTube DJ booth
 js/tab.js             the bar tab: fees, the waiter, paying up or washing it off
@@ -446,7 +455,7 @@ js/dave.js            Dave: in 3D on your table, borrowing chips, texting you
 js/hangover.js        noticing you left drunk, the morning after, being hungover
 js/hangover3d.js      the 3D hotel room: blinds, sunbeams, buzzing phone, the cone
 js/phone.js           the phone: home screen, Messages, CabCab, GrubGrab, Camera, plug-in apps
-js/phone3d.js         the 3D handset (CSS3D screen) and the selfie camera scene
+js/phone3d.js         the 3D handset (CSS3D screen) in your left hand, your right hand tapping it, and the selfie camera scene
 js/courier.js         Marco the food courier, walking across your table in 3D
 js/tablelife.js       Grandma, being on fire, and the UFO: life around the roulette table
 js/happenings.js      the PA ding-dong: fire drills, DJ Mild Sauce, blackouts, happy hour, the pigeon

@@ -145,6 +145,9 @@ export class FirstPerson {
           e.stopImmediatePropagation();
           if (type === 'contextmenu') return e.preventDefault();
           const r = dom.getBoundingClientRect();
+          // a room's console (DOM, pinned into the 3D room) under the crosshair gets the click
+          const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const target = under && under !== dom && under.closest?.('.in-3d') ? under : dom;
           const Ctor = typeof PointerEvent !== 'undefined' && e instanceof PointerEvent ? PointerEvent : MouseEvent;
           const ev = new Ctor(type, {
             bubbles: true,
@@ -158,7 +161,7 @@ export class FirstPerson {
             isPrimary: true,
           });
           ev.fpCentred = true;
-          dom.dispatchEvent(ev);
+          target.dispatchEvent(ev);
         },
         true
       );
@@ -250,7 +253,7 @@ export class FirstPerson {
   collide() {
     const p = this.pos;
     for (let pass = 0; pass < 2; pass++) {
-      for (const c of this.colliders) {
+      for (const c of this.extra ? [...this.colliders, ...this.extra()] : this.colliders) {
         if (c.circle) {
           const [x, z, r] = c.circle;
           const dx = p.x - x;
@@ -282,7 +285,7 @@ export class FirstPerson {
       }
     }
     const d = Math.hypot(p.x, p.z);
-    if (d > this.bounds) {
+    if (this.bounds && d > this.bounds) {
       p.x *= this.bounds / d;
       p.z *= this.bounds / d;
     }
@@ -302,7 +305,11 @@ export class FirstPerson {
     const k = this.keys;
     let fx = 0;
     let fz = 0;
-    if (!blocked) {
+    if (!blocked && this.frozen) {
+      // sat at a game (world.js): no walking off, and the arrows are the game's; Q / E turn your head
+      this.route = null;
+      this.yaw += ((k.has('KeyQ') ? 1 : 0) - (k.has('KeyE') ? 1 : 0)) * 1.6 * dt;
+    } else if (!blocked) {
       if (k.has('KeyW') || k.has('ArrowUp')) fz += 1;
       if (k.has('KeyS') || k.has('ArrowDown')) fz -= 1;
       if (k.has('KeyA')) fx -= 1;
@@ -312,6 +319,33 @@ export class FirstPerson {
       this.yaw += turnKeys * 2.2 * dt;
       fx += this.stick.x;
       fz -= this.stick.y;
+      // you took over (unless you're being walked somewhere: the producers have you by the elbow)
+      if (this.route && this.routeLock) fx = fz = 0;
+      else if (fx || fz || turnKeys) this.route = null;
+    }
+    // walking somewhere by itself (the Map): head for the next point, turning to face the way
+    let auto = false;
+    if (this.route?.length && !blocked && !this.frozen) {
+      const p = this.route[0];
+      const dx = p.x - this.pos.x;
+      const dz = p.z - this.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 2.5) {
+        this.route.shift();
+        if (!this.route.length) {
+          this.route = null;
+          this.routeLock = false;
+          this.onArrive?.();
+        }
+      } else {
+        const want = Math.atan2(-dx, -dz);
+        let d = want - this.yaw;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        this.yaw += d * Math.min(1, dt * 6);
+        this.pitch += (-0.12 - this.pitch) * Math.min(1, dt * 3);
+        fz = Math.max(0.2, Math.cos(d));
+        auto = true;
+      }
     }
     const len = Math.hypot(fx, fz);
     if (len > 1) {
@@ -319,7 +353,7 @@ export class FirstPerson {
       fz /= len;
     }
     if (len > 0.05 && this.touch) this.hint.classList.add('gone');
-    const speed = k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK;
+    const speed = auto || k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     // forward is -z when yaw is 0

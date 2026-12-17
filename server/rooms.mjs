@@ -4,7 +4,8 @@
 //   POST /rooms/CODE/enter            { t, secret } → { pass }, if the secret code is right (401 if not)
 //   GET  /rooms/CODE/events?t=TOKEN&pass=PASS   server-sent events: `hello` { id }, then a `room` snapshot on every change,
 //                                     and `chat` [messages]: the room's last 30 on connect, then each new one
-//   POST /rooms/CODE/state            { t, name, chips, wallet, won, place, seat, bets, news }
+//   POST /rooms/CODE/state            { t, name, chips, wallet, won, place, seat, bets, news, goat, look, pos }
+//                                     (pos [x, y, z, yaw, 0 walking | 1 sat | 2 at a spot]: you, in the 3D casino)
 //   POST /rooms/CODE/spin             { t }  "I'm ready": starts the countdown, or spins if everyone is
 //   POST /rooms/CODE/derby            { t, goat: { name, speed, stamina, stub, hat, coat, pep } } enter (or update) your goat;
 //                                     { t } just open the countdown (to bet); { t, leave: true } out of the queue
@@ -39,6 +40,14 @@ const HATS = new Set(['party', 'shades', 'bell', 'tophat', 'cape', 'crown']); //
 const num = (v) => (Number.isFinite(v) ? Math.max(-1e15, Math.min(1e15, Math.round(v))) : 0);
 const pocket = (v) => (Number.isInteger(v) && v >= 0 && v <= 36 ? v : null);
 const cleanName = (v) => [...String(v ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 16).join('') || 'Nobody';
+// 🚶 where you are in the 3D casino: [x, y, z, yaw, how] (the eyes, in the hall's units)
+// how: 0 on your feet, 1 sat on a game's stool, 2 stood at a game's spot (the pong table's end)
+const cleanPos = (v) => {
+  if (!Array.isArray(v) || v.length !== 5 || !v.every(Number.isFinite)) return null;
+  const [x, y, z, yaw, sit] = v;
+  const r1 = (n, lim) => Math.round(Math.max(-lim, Math.min(lim, n)) * 10) / 10;
+  return [r1(x, 2000), r1(y, 500), r1(z, 2000), Math.round(Math.max(-50, Math.min(50, yaw)) * 100) / 100, sit === 2 ? 2 : sit ? 1 : 0];
+};
 const cleanBets = (v) =>
   (Array.isArray(v) ? v : [])
     .slice(0, 160)
@@ -339,6 +348,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       seat: b.seat === true,
       bets: cleanBets(b.bets),
       goat: b.goat === true, // has one: the derby waits for them
+      pos: cleanPos(b.pos),
       look: cleanLook(b.look),
     };
     if (fresh) news(r, p, { type: 'joined' });

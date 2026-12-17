@@ -15,6 +15,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { roomColliders } from './world.js';
 
 const LOOK_YAW = 1.15; // how far your head turns (radians) while you're sat at a game
 const LOOK_PITCH = 0.55;
@@ -34,6 +35,8 @@ const UP = new THREE.Vector3(0, 1, 0);
  * @param onExit  you walked out through the door
  */
 export function immerse(room, root, { panels = [], walk = null, canWalk = () => true, onExit = null } = {}) {
+  // built into a wing of the casino (world.js): you're already walking, the hall's way
+  if (room.wing) return immerseWorld(room, root, { panels, walk, canWalk });
   const cam = room.camera;
   room.afterUpdate ??= [];
   room.afterRender ??= [];
@@ -352,6 +355,55 @@ export function immerse(room, root, { panels = [], walk = null, canWalk = () => 
     setTimeout(() => hint?.classList.add('gone'), 9000);
   }
 
+  const P = pinPanels(room, root, panels, base, walk);
+
+
+
+  return {
+    head,
+    me,
+    pins: P.pins,
+    /** come in through the door again (a room that stays built between visits) */
+    reset() {
+      me.ready = false;
+      seat = 0;
+      head.ty = head.tp = head.yaw = head.pitch = 0;
+      keys.clear();
+      if (door) {
+        room.scene.remove(door.g);
+        door = null;
+      }
+      if (hint) {
+        hint.classList.remove('gone');
+        setTimeout(() => hint?.classList.add('gone'), 9000);
+      }
+    },
+    /** look straight ahead again */
+    recenter() {
+      head.ty = head.tp = 0;
+    },
+    /** lay the panels out again from where the room's camera is now (the room moved its game view) */
+    reanchor: () => P.reanchor(),
+    dispose() {
+      stage.removeEventListener('pointerdown', onDown, true);
+      stage.removeEventListener('pointermove', onMove);
+      stage.removeEventListener('pointerup', onUp);
+      stage.removeEventListener('pointercancel', onUp);
+      stage.removeEventListener('click', onClick, true);
+      stage.removeEventListener('contextmenu', noMenu);
+      stage.removeEventListener('dblclick', onDbl);
+      removeEventListener('keydown', kd);
+      removeEventListener('keyup', ku);
+      removeEventListener('blur', blur);
+      hint?.remove();
+      hint = null;
+    },
+  };
+}
+
+// ---------- a room's control panels, as 3D objects (plain DOM, transformed in place) ----------
+function pinPanels(room, root, panels, base, walk = null) {
+  const cam = room.camera;
   // ---------- the panels, as 3D objects ----------
   const pins = [];
   for (const p of panels) {
@@ -386,18 +438,53 @@ export function immerse(room, root, { panels = [], walk = null, canWalk = () => 
   const v = new THREE.Vector3();
   const css = (a) => a.map((x) => (Math.abs(x) < 1e-10 ? 0 : +x.toFixed(10))).join(',');
 
-  // where the panels go: fixed in the room, laid out from where your eyes start
+  // where the panels go: fixed in the room, laid out from where your eyes start.
+  // In the casino a game's view is often well above a person (blackjack looks down on its table
+  // from on high): standing, a console comes down to your eyes, and goes up with you as you sit
   function anchor(pin) {
     const [x, y, z] = pin.at;
     // `at` is from your eyes (right, up, forward), or a spot in the room itself with world: true
-    pin.pos = pin.world ? new THREE.Vector3(x, y, z) : new THREE.Vector3(x, y, -z).applyMatrix4(base);
-    // face where you sit (upright, whatever the room's camera is doing), then lean back a little
+    pin.seatPos = pin.world ? new THREE.Vector3(x, y, z) : new THREE.Vector3(x, y, -z).applyMatrix4(base);
     const eye = new THREE.Vector3().setFromMatrixPosition(base);
+    pin.standPos = pin.seatPos.clone();
+    if (room.wing && walk && !pin.world && pin.stand !== false) pin.standPos.y -= Math.max(0, eye.y - (walk.floor + walk.eye));
+    pin.pos = pin.seatPos.clone();
+    // face where you sit (upright, whatever the room's camera is doing), then lean back a little
     const d = new THREE.Vector3().subVectors(eye, pin.pos);
     const yaw = Math.atan2(d.x, d.z) + (pin.turn || 0); // turning +z by yaw about Y points it at you
     pin.quat = new THREE.Quaternion()
       .setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
       .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -(pin.tilt ?? 0.35)));
+  }
+
+  // how far down from `p` to the first solid thing in the room (null: nothing there)
+  const down = new THREE.Raycaster();
+  down.camera = cam; // (sprites want one)
+  function groundBelow(p) {
+    down.set(p, new THREE.Vector3(0, -1, 0));
+    const hit = down.intersectObject(room.scene, true).find((h) => {
+      if (!h.object.isMesh || h.object.isInstancedMesh) return false;
+      for (let o = h.object; o; o = o.parent) if (!o.visible || o.userData.console) return false;
+      return true;
+    });
+    return hit ? hit.distance : null;
+  }
+  // how far into sitting down you are (1 outside the casino: there, you're always sat)
+  const sat = () => {
+    const k = room.wing ? THREE.MathUtils.clamp(room.wing.seat ?? 0, 0, 1) : 1;
+    return k * k * (3 - 2 * k);
+  };
+  const v2 = new THREE.Vector3();
+  // the console (and its stand) where the panel is now
+  function placeBody(pin) {
+    const g = pin.body;
+    g.position.copy(pin.pos);
+    g.updateMatrixWorld(true);
+    if (!pin.leg) return;
+    const top = g.localToWorld(v2.copy(pin.legAt));
+    const len = Math.max(0.02, top.y - pin.groundY);
+    pin.leg.position.set(top.x, top.y - len / 2, top.z);
+    pin.leg.scale.y = len;
   }
 
   // the console's body: a dark slab with a glowing rim, sized to the panel
@@ -416,17 +503,27 @@ export function immerse(room, root, { panels = [], walk = null, canWalk = () => 
     );
     rim.position.z = -0.075 * u;
     g.add(rim, slab);
-    // a stand down to wherever "down" is (a table, the floor): purely for looks
-    const leg = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025 * u, 0.04 * u, 1.2 * u, 12),
-      new THREE.MeshStandardMaterial({ color: 0xd9ab52, metalness: 1, roughness: 0.3 })
-    );
-    leg.position.set(0, -h / 2 - 0.6 * u, -0.08 * u);
-    if (pin.stand !== false) g.add(leg);
-    g.position.copy(pin.pos);
+    g.userData.console = true;
     g.quaternion.copy(pin.quat);
-    room.scene.add(g);
     pin.body = g;
+    pin.leg = null;
+    // a stand straight down to wherever "down" is (a table, the floor), measured from where it
+    // sits highest: it stretches as the console rises with you
+    if (pin.stand !== false) {
+      pin.legAt = new THREE.Vector3(0, -h / 2, -0.08 * u);
+      g.position.copy(pin.seatPos);
+      g.updateMatrixWorld(true);
+      const top = g.localToWorld(pin.legAt.clone());
+      pin.groundY = top.y - (groundBelow(top) ?? 1.2 * u);
+      pin.leg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.025 * u, 0.04 * u, 1, 12),
+        new THREE.MeshStandardMaterial({ color: 0xd9ab52, metalness: 1, roughness: 0.3 })
+      );
+      pin.leg.userData.console = true;
+      room.scene.add(pin.leg);
+    }
+    room.scene.add(g);
+    placeBody(pin);
   }
 
   room.afterRender.push(() => {
@@ -451,24 +548,32 @@ export function immerse(room, root, { panels = [], walk = null, canWalk = () => 
       const { w, h, pr } = sizes[i];
       if (!w || !h) return;
       if (!pin.pos) anchor(pin);
+      pin.pos.lerpVectors(pin.standPos, pin.seatPos, sat());
       const s = pin.width / pin.px; // metres per CSS pixel
       // the console's body follows the panel's size (it grows and shrinks with the game)
       if (pin.body && (Math.abs(w - pin.bw) > pin.bw * 0.06 || Math.abs(h - pin.bh) > pin.bh * 0.06)) {
-        room.scene.remove(pin.body);
-        pin.body.traverse((o) => o.geometry?.dispose());
-        pin.body = null;
+        for (const o of [pin.body, pin.leg]) {
+          if (!o) continue;
+          room.scene.remove(o);
+          o.traverse((m) => m.geometry?.dispose());
+        }
+        pin.body = pin.leg = null;
       }
       if (!pin.body) {
         body(pin, w * s, h * s);
         pin.bw = w;
         pin.bh = h;
-      }
+      } else placeBody(pin);
       tmpM.compose(pin.pos, pin.quat, v.set(s, s, s));
       // hide it when it's behind you
       mv.multiplyMatrices(cam.matrixWorldInverse, tmpM);
       const behind = mv.elements[14] > -0.15;
-      pin.el.style.visibility = behind ? 'hidden' : '';
-      if (behind) return;
+      // (a console built into the table is only yours once you're sat at it)
+      const away = !!(pin.seated && room.wing && sat() < 0.6);
+      if (pin.body) pin.body.visible = !away;
+      if (pin.leg) pin.leg.visible = !away;
+      pin.el.style.visibility = behind || away ? 'hidden' : '';
+      if (behind || away) return;
       const o = tmpM.elements;
       const objCss = `matrix3d(${css([o[0], o[1], o[2], o[3], -o[4], -o[5], -o[6], -o[7], o[8], o[9], o[10], o[11], o[12], o[13], o[14], o[15]])})`;
       // put its centre on the canvas centre: that's where the perspective vanishes
@@ -477,32 +582,8 @@ export function immerse(room, root, { panels = [], walk = null, canWalk = () => 
       pin.el.style.transform = `perspective(${f}px) ${camCss} ${objCss}`;
     });
   });
-
-
   return {
-    head,
-    me,
     pins,
-    /** come in through the door again (a room that stays built between visits) */
-    reset() {
-      me.ready = false;
-      seat = 0;
-      head.ty = head.tp = head.yaw = head.pitch = 0;
-      keys.clear();
-      if (door) {
-        room.scene.remove(door.g);
-        door = null;
-      }
-      if (hint) {
-        hint.classList.remove('gone');
-        setTimeout(() => hint?.classList.add('gone'), 9000);
-      }
-    },
-    /** look straight ahead again */
-    recenter() {
-      head.ty = head.tp = 0;
-    },
-    /** lay the panels out again from where the room's camera is now (the room moved its game view) */
     reanchor() {
       for (const pin of pins) {
         pin.pos = null;
@@ -512,19 +593,47 @@ export function immerse(room, root, { panels = [], walk = null, canWalk = () => 
         }
       }
     },
+  };
+}
+
+// ---------- a room that's a wing of the casino (world.js) ----------
+// You walk in from the hall with the hall's controls, so there's no walker or door here: the
+// room tells the casino what's in your way and when a game has you sat down, and its consoles
+// are pinned into it the same as ever.
+function immerseWorld(room, root, { panels, walk, canWalk }) {
+  const wing = room.wing;
+  wing.canWalk = canWalk;
+  wing.root = root;
+  root.classList.add('world-room');
+  root.classList.toggle('world-away', !wing.inside);
+  wing.colliders = roomColliders(wing, walk?.colliders || []);
+  // a stool to sit on (walk.seat: the top of it, room units): its game view is you, sat there
+  // walk.seat: [x, y, z] (a stool: you sit), or { at: [x, y, z], stand: true, label, busy } (a spot you
+  // stand at: the end of the pong table, the bull's mounting block). label: what the crosshair says;
+  // busy: the toast when you can't step away yet
+  const ss = walk?.seat;
+  wing.seatSpot = ss ? new THREE.Vector3(...(Array.isArray(ss) ? ss : ss.at)) : null;
+  wing.seatStand = !!ss?.stand;
+  wing.seatLabel = ss?.label || null;
+  wing.seatBusy = ss?.busy || null;
+  room.afterUpdate ??= [];
+  room.afterRender ??= [];
+  // the room's game view this frame (its camera, before the casino puts your eyes in it)
+  const base = new THREE.Matrix4();
+  room.afterUpdate.push(() => {
+    room.camera.updateMatrixWorld();
+    base.copy(room.camera.matrixWorld);
+  });
+  const P = pinPanels(room, root, panels, base, walk);
+  return {
+    head: { yaw: 0, pitch: 0 },
+    me: null,
+    pins: P.pins,
+    reset() {},
+    recenter() {},
+    reanchor: () => P.reanchor(),
     dispose() {
-      stage.removeEventListener('pointerdown', onDown, true);
-      stage.removeEventListener('pointermove', onMove);
-      stage.removeEventListener('pointerup', onUp);
-      stage.removeEventListener('pointercancel', onUp);
-      stage.removeEventListener('click', onClick, true);
-      stage.removeEventListener('contextmenu', noMenu);
-      stage.removeEventListener('dblclick', onDbl);
-      removeEventListener('keydown', kd);
-      removeEventListener('keyup', ku);
-      removeEventListener('blur', blur);
-      hint?.remove();
-      hint = null;
+      root.classList.remove('world-room', 'world-away');
     },
   };
 }

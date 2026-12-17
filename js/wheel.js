@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildScenery } from './scenery.js';
 import { FirstPerson } from './fpcontrols.js';
+import { inWorld, renderWorld, setBaseFov } from './world.js';
 import {
   N, STEP, TAU, R_IN, R_POCKET, R_OUT, R_REST, DISC_Y, BALL_R, APRON, surfaceY,
   FRET_H, FRET_T, DIAMONDS, DIAMOND_R, DIAMOND_LONG, DIAMOND_SHORT, DIAMOND_H, DIAMOND_LIFT,
@@ -28,7 +29,8 @@ export class RouletteWheel {
     this.onClack = onClack || (() => {}); // ball hits a deflector on the way down
 
     const renderer = (this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }));
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // (the whole casino goes through this one canvas: past 1.5× the extra pixels cost more than they show)
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -39,7 +41,7 @@ export class RouletteWheel {
     const pmrem = new THREE.PMREMGenerator(renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, 220);
+    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, 700);
 
     this.addLights();
     this.build();
@@ -51,7 +53,7 @@ export class RouletteWheel {
       yaw: 0,
       pitch: -0.62,
       colliders: this.scenery.colliders,
-      bounds: 70,
+      bounds: 0, // the casino's walls (hall3d.js) keep you in
     });
 
     this.phi = 0;            // wheel rotation
@@ -310,6 +312,7 @@ export class RouletteWheel {
     const half = THREE.MathUtils.degToRad(35);
     this.camera.fov = aspect < 1.3 ? Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan((Math.tan(half) * 1.3) / aspect))) : 70;
     this.camera.updateProjectionMatrix();
+    setBaseFov(this.camera.fov);
   }
 
   /** The spot on the felt under a screen point (or just in front of you, if there's no felt there). */
@@ -428,6 +431,8 @@ export class RouletteWheel {
 
     this.fp.update(dt);
     for (const h of this.hooks) h(dt, this.clock.elapsedTime);
-    this.renderer.render(this.scene, this.camera);
+    // the whole casino: this hall, and the rooms off it (world.js)
+    if (inWorld()) renderWorld(dt);
+    else this.renderer.render(this.scene, this.camera);
   }
 }

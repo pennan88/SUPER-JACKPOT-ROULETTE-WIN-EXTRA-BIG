@@ -25,7 +25,8 @@ const CHEF_LINES = [
  * @param pause3d / resume3d  only one 3D room renders at a time
  * @param earn     (v) => void, the chef's tip
  */
-export function createTab({ store, sound, music, toast, booze, getBalance, spend, earn, pause3d, resume3d, isBusy }) {
+// place: the casino's kitchen, a room off the hall (main.js venues): the bouncer walks you to the sink
+export function createTab({ store, sound, music, toast, booze, getBalance, spend, earn, pause3d, resume3d, isBusy, place = null }) {
   let state = store.get('fr.tab', { items: [], banUntil: 0 });
   const save = () => store.set('fr.tab', state);
   let open = false;
@@ -151,10 +152,14 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
     open = true;
   }
 
-  function swapScene(make) {
-    scene?.dispose();
+  // where: build it in that room of the casino instead of a canvas of its own
+  function swapScene(make, where = null) {
+    if (scene && !place?.release(scene)) scene.dispose();
     el.querySelector('.k-ui').innerHTML = '';
-    scene = make(el.querySelector('.k-stage'));
+    const stage = el.querySelector('.k-stage');
+    scene = where ? where.build(() => make(stage)) : make(stage);
+    el.classList.toggle('world-event', !!scene.wing);
+    if (scene.wing) resume3d(); // the receipt had the screen; now the casino does again
   }
 
   function closeOverlay() {
@@ -166,7 +171,7 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
     dying.classList.remove('on');
     removeEventListener('keydown', onKey, true);
     setTimeout(() => {
-      s?.dispose();
+      if (s && !place?.release(s)) s.dispose();
       dying.remove();
       document.body.classList.remove('kitchen-on');
       resume3d();
@@ -255,7 +260,8 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
             hud();
           },
           onScrub: () => sound.blip(180 + Math.random() * 120, 0.05, 'triangle', 0.03),
-        })
+        }),
+      place
     );
     const ui = el.querySelector('.k-ui');
     ui.innerHTML = `
@@ -282,22 +288,27 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
     };
     hud();
     shout('Tab too big? Plates too dirty. Get scrubbing!');
-    el.querySelector('.k-stage').addEventListener('pointerdown', () => ui.querySelector('.k-hint')?.remove(), { once: true });
+    // (in the casino you scrub on the casino's own canvas: the kitchen's drawn there)
+    (scene.wing ? scene.renderer.domElement : el.querySelector('.k-stage')).addEventListener('pointerdown', () => ui.querySelector('.k-hint')?.remove(), { once: true });
     music.duck?.(0.4, SHIFT + 2);
 
-    const started = performance.now();
-    const clock = setInterval(() => {
-      if (!el) return clearInterval(clock);
-      left = Math.max(0, SHIFT - (performance.now() - started) / 1000);
-      ui.querySelector('.k-time').textContent = `${Math.ceil(left)}s`;
-      ui.querySelector('.k-timer i').style.width = `${(left / SHIFT) * 100}%`;
-      ui.querySelector('.k-timer').classList.toggle('late', left < 6);
-      if ((chefT += 0.1) > 4.5) shout(pick(CHEF_LINES));
-      if (left <= 0) {
-        clearInterval(clock);
-        endShift();
-      }
-    }, 100);
+    // the clock starts once you're at the sink (in the casino, you're walked there first)
+    (scene.wing ? place.ready() : Promise.resolve()).then(() => el && shift());
+    function shift() {
+      const started = performance.now();
+      const clock = setInterval(() => {
+        if (!el) return clearInterval(clock);
+        left = Math.max(0, SHIFT - (performance.now() - started) / 1000);
+        ui.querySelector('.k-time').textContent = `${Math.ceil(left)}s`;
+        ui.querySelector('.k-timer i').style.width = `${(left / SHIFT) * 100}%`;
+        ui.querySelector('.k-timer').classList.toggle('late', left < 6);
+        if ((chefT += 0.1) > 4.5) shout(pick(CHEF_LINES));
+        if (left <= 0) {
+          clearInterval(clock);
+          endShift();
+        }
+      }, 100);
+    }
 
     function endShift() {
       scene?.stop();
