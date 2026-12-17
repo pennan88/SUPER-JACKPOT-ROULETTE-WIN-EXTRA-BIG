@@ -10,7 +10,7 @@ let base = `http://localhost:${server.address().port}/rooms/`;
 async function join(code, t) {
   const ctl = new AbortController();
   const res = await fetch(`${base}${code}/events?t=${t}`, { signal: ctl.signal });
-  const me = { status: res.status, room: null, seen: [], leave: () => ctl.abort() };
+  const me = { status: res.status, room: null, seen: [], chat: [], leave: () => ctl.abort() };
   me.post = (what, body = {}) => fetch(`${base}${code}/${what}`, { method: 'POST', body: JSON.stringify({ t, ...body }) }).then((r) => r.status);
   (async () => {
     let buf = '';
@@ -21,6 +21,7 @@ async function join(code, t) {
       for (const p of parts) {
         const [, event, data] = /^event: (\w+)\ndata: (.*)$/.exec(p) || [];
         if (event === 'room') me.seen.push((me.room = JSON.parse(data)));
+        if (event === 'chat') me.chat.push(...JSON.parse(data));
       }
     }
   })().catch(() => {});
@@ -76,6 +77,28 @@ assert.deepEqual(a.room.feed.filter((f) => f.type === 'spin').map((f) => [f.name
 await until('idle', () => a.room.phase === 'idle');
 await b.post('spin');
 await until('countdown for Bo', () => a.room.phase === 'bets' && a.room.players[1].seat);
+
+// 💬 chat: everyone gets it, as text; flooding and junk get turned away; a late joiner gets the history
+assert.equal(await a.post('chat', { text: '  hi\n<b>all</b>  ' }), 204);
+assert.equal(await a.post('chat', { text: 'again' }), 429); // too fast
+assert.equal(await b.post('chat', { text: '   ' }), 400);
+assert.equal(await b.post('chat', { text: { toString: 1 } }), 400);
+assert.equal(await b.post('chat', { text: 'yo' }), 204);
+await until('the message', () => b.chat.length === 2);
+assert.deepEqual(b.chat.map((m) => [m.name, m.text]), [['Al <b>ex</b>', 'hi <b>all</b>'], ['Bo', 'yo']]);
+assert.ok(!JSON.stringify(b.chat).includes(A));
+const late = await join('TEST', 'l'.repeat(16));
+await until('the history', () => late.chat.length === 2);
+late.leave();
+await new Promise((r) => setTimeout(r, 520)); // (the flood gap)
+assert.equal(await a.post('chat', { text: 'x'.repeat(500) }), 204);
+await until('the long one', () => b.chat.length === 3);
+assert.equal(b.chat[2].text.length, 200);
+
+// 🧑 your look: ids and colours only
+await a.post('state', { name: 'Al <b>ex</b>', look: { skin: '#f1c27d', hat: 'tophat', top: '<script>', glasses: 7, extra: 'x' }, ...seat });
+await until('the look', () => b.room.players[0].look?.hat === 'tophat');
+assert.deepEqual(Object.entries(b.room.players[0].look).filter(([, v]) => v), [['skin', '#f1c27d'], ['hat', 'tophat']]);
 
 // 🏁 the goat derby, in the same room: a queue, a countdown, then one seed for everybody
 await until('derby idle', () => a.room.derby?.phase === 'idle' && Number.isInteger(a.room.derby.deal) && a.room.derby.seed === null);
@@ -188,7 +211,7 @@ server.close();
 
 // 🤖 the regulars: every bet they make is a fair one minus the zero, and they play on with nobody watching
 for (const [code, people] of Object.entries(REGULARS))
-  for (const [name, , likes = []] of people)
+  for (const { name, likes = [] } of people)
     for (const key of likes) assert.equal([...Array(37).keys()].reduce((sum, n) => sum + returns(key, n), 0), 36, `${code}: ${name} bets on ${key}`);
 assert.deepEqual([returns('n0', 0), returns('even', 0), returns('low', 0), returns('col3', 0)], [36, 0, 0, 0]);
 assert.deepEqual([returns('black', 17), returns('col2', 17), returns('dozen2', 17), returns('high', 17)], [2, 3, 3, 0]);
@@ -200,7 +223,7 @@ const { rooms: open } = await (await fetch(`${base}list`, { method: 'POST', body
 assert.deepEqual(open.map((r) => r.code).sort(), Object.keys(REGULARS).sort());
 const c = await join('VEGAS', A);
 const bot = (r, name) => r.players.find((p) => p.name === name);
-for (const [name, , likes] of REGULARS.VEGAS) {
+for (const { name, likes } of REGULARS.VEGAS) {
   await until(`${name} to win or lose something`, () => c.seen.some((r) => bot(r, name)?.won), 15000);
   if (likes) await until(`${name} to bet`, () => c.seen.some((r) => bot(r, name)?.bets.length), 15000);
   // nobody's money comes out of nowhere: chips + what's on the table - what they won only moves by a trip to the ATM
@@ -214,5 +237,15 @@ await until('a countdown', () => c.room.phase === 'bets');
 const started = Date.now();
 await until('the spin', () => c.room.phase === 'spin');
 assert.ok(Date.now() - started > 600, "didn't wait for the person at the table");
+// they all have a face, and text back; but the chat still goes when the last real person does
+assert.ok(c.room.players.filter((p) => p.name.endsWith('🤖')).every((p) => p.look?.skin));
+assert.equal(await c.post('chat', { text: 'anybody here?' }), 204);
+await until('an answer', () => c.chat.some((m) => m.name.endsWith('🤖')));
+c.leave();
+await new Promise((r) => setTimeout(r, 400)); // (past the grace)
+const next = await join('VEGAS', B);
+await until('the room', () => next.room);
+await new Promise((r) => setTimeout(r, 50));
+assert.ok(!next.chat.some((m) => m.text === 'anybody here?'));
 console.log('rooms ok');
 process.exit(); // the regulars would go on forever

@@ -2,11 +2,13 @@
 // Plain node, no dependencies: `SECRET_CODE=… node server/rooms.mjs` (PORT, default 8080). The dev server mounts it too.
 //
 //   POST /rooms/CODE/enter            { t, secret } → { pass }, if the secret code is right (401 if not)
-//   GET  /rooms/CODE/events?t=TOKEN&pass=PASS   server-sent events: `hello` { id }, then a `room` snapshot on every change
+//   GET  /rooms/CODE/events?t=TOKEN&pass=PASS   server-sent events: `hello` { id }, then a `room` snapshot on every change,
+//                                     and `chat` [messages]: the room's last 30 on connect, then each new one
 //   POST /rooms/CODE/state            { t, name, chips, wallet, won, place, seat, bets, news }
 //   POST /rooms/CODE/spin             { t }  "I'm ready": starts the countdown, or spins if everyone is
 //   POST /rooms/CODE/derby            { t, goat: { name, speed, stamina, stub, hat, coat, pep } } enter (or update) your goat;
 //                                     { t } just open the countdown (to bet); { t, leave: true } out of the queue
+//   POST /rooms/CODE/chat             { t, text } say something to the room (kept in memory: the last 30, gone when the room empties)
 //   POST /rooms/list                  { t, pass } → { rooms: [{ code, names, full }] }, newest first (the pass from any /enter)
 //   GET  /healthz
 //
@@ -25,6 +27,8 @@ const MAX_PLAYERS = 20;
 const MAX_LISTED = 50; // note: the newest 50 rooms, no paging. Add it if there are ever more
 const MAX_BODY = 16 * 1024;
 const FEED = 20;
+const CHAT = 30;
+const CHAT_GAP = 500; // ms between two messages from one player
 const PLACES = new Set(['roulette', 'slots', 'blackjack', 'rodeo', 'pong', 'heist', 'show']);
 const GAMES = new Set(['roulette', 'slots', 'blackjack', 'rodeo', 'pong', 'arcade', 'show']);
 const LANES = 6; // js/goat-math.js
@@ -53,22 +57,33 @@ const cleanGoat = (g) => ({
   pep: Number.isInteger(g.pep) ? Math.max(0, Math.min(PEP_MAX, g.pep)) : 0,
 });
 const seed = () => randomInt(2 ** 32);
+// 💬 chat: plain text (the browsers never put it in as markup), one line, 200 characters
+const cleanText = (v) => [...String(v ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 200).join('');
+// 🧑 how you look: short ids and colours only; each browser checks them against its own catalog
+const LOOK = ['skin', 'hair', 'hairColor', 'facial', 'face', 'shirt', 'build', 'pants', 'shoes', 'top', 'hat', 'glasses', 'neck', 'held', 'back', 'tattoo'];
+const cleanLook = (v) =>
+  v && typeof v === 'object' ? Object.fromEntries(LOOK.map((k) => [k, typeof v[k] === 'string' && /^#?[\w-]{1,24}$/.test(v[k]) ? v[k] : null])) : null;
 
 // ---------- 🤖 the regulars: computer gamblers who never go home ----------
-// Room code → who's in it: name, where they play, and (at the wheel) what they like to bet on.
+// Room code → who's in it: where they play, what they like to bet on (at the wheel), and their look (js/avatar.js).
 export const REGULARS = {
   VEGAS: [
-    ['Grandma 🤖', 'roulette', ['red', 'n17', 'n7', 'dozen2']],
-    ['Big Tony 🤖', 'roulette', ['black', 'high', 'n22', 'n35']],
-    ['Lucky Linda 🤖', 'roulette', ['odd', 'col1', 'n13', 'n0']],
-    ['Marco 🤖', 'blackjack'],
-    ['Slot Susan 🤖', 'slots'],
+    { name: 'Grandma 🤖', place: 'roulette', likes: ['red', 'n17', 'n7', 'dozen2'], look: { skin: '#ffdbac', hair: 'bun', hairColor: '#d9d9d9', shirt: '#ff9ad0', neck: 'scarf', held: 'martini' } },
+    { name: 'Big Tony 🤖', place: 'roulette', likes: ['black', 'high', 'n22', 'n35'], look: { skin: '#e0ac69', hairColor: '#1c120c', facial: 'stubble', build: 'big', top: 'tracksuit', glasses: 'aviators', neck: 'chain' } },
+    { name: 'Lucky Linda 🤖', place: 'roulette', likes: ['odd', 'col1', 'n13', 'n0'], look: { skin: '#8d5524', hair: 'afro', hairColor: '#1c120c', top: 'sequin', glasses: 'stars', held: 'dice' } },
+    { name: 'Marco 🤖', place: 'blackjack', look: { skin: '#f1c27d', hairColor: '#1c120c', facial: 'goatee', build: 'slim', top: 'tux', neck: 'bowtie' } },
+    { name: 'Slot Susan 🤖', place: 'slots', look: { skin: '#ffdbac', hair: 'long', hairColor: '#c0182a', top: 'bathrobe', glasses: 'hearts' } },
   ],
   DAVES: [
-    ['Dave 🤖', 'roulette', ['n17', 'n17', 'red', 'col3']],
-    ['Cone Guy 🤖', 'roulette', ['even', 'low', 'dozen1', 'n8']],
-    ['Cowboy Carl 🤖', 'rodeo'],
+    { name: 'Dave 🤖', place: 'roulette', likes: ['n17', 'n17', 'red', 'col3'], look: { skin: '#ffdbac', hairColor: '#b5651d', facial: 'beard', top: 'hawaiian', hat: 'davetie', held: 'beer' } },
+    { name: 'Cone Guy 🤖', place: 'roulette', likes: ['even', 'low', 'dozen1', 'n8'], look: { skin: '#c68642', top: 'hoodie', hat: 'cone' } },
+    { name: 'Cowboy Carl 🤖', place: 'rodeo', look: { skin: '#e0ac69', facial: 'mustache', top: 'leather', hat: 'cowboy', shoes: '#8a5a2b' } },
   ],
+};
+const SAYINGS = {
+  won: ['I have a system.', 'DRINKS ARE ON ME (they are free)', 'Nobody tell my accountant.', 'This is basically a job now.', 'I can stop whenever I want. I want to win more first.'],
+  lost: ['The wheel is broken.', 'It is only fake money. It is only fake money.', 'I was due. I AM due.', 'Does anyone have a spare mortgage?', 'That was my lucky number. Was.'],
+  reply: ['Put it all on 17.', "Can't talk, winning it back.", 'Ha! Anyway, red is due.', 'That is what my ex said.', 'Beep boop. I mean: hello, fellow human.', 'Less typing, more betting.', 'Ask Dave. Actually, do not ask Dave.'],
 };
 const RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]); // js/wheel.js
 /** What a chip on `key` comes back as when the ball lands on n (the bets the regulars make; js/main.js has them all). */
@@ -214,6 +229,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       return;
     }
     if (p?.state) news(r, p, { type: 'left' });
+    if ([...r.players.values()].every((q) => q.bot)) r.chat = []; // the regulars never leave, but the chat goes when the people do
     maybeRoll(r);
     maybeRace(r);
     changed(r);
@@ -234,6 +250,16 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     p.bot.chips += back;
     p.bot.won += net;
     update(r, p, { ...p.bot, news: Math.abs(net) >= 100 ? [{ game: p.bot.place, net, n }] : [] }); // small change isn't news
+    if (Math.abs(net) >= 300 && !randomInt(4)) pipeUp(r, p, net > 0 ? SAYINGS.won : SAYINGS.lost);
+  }
+  // one at a time (your phone buzzes), and only if there's somebody to hear it
+  function pipeUp(r, p, lines) {
+    if (r.typing) return;
+    r.typing = true;
+    soon(2, 5, () => {
+      r.typing = false;
+      if ([...r.players.values()].some((q) => q.res)) say(r, p, lines[randomInt(lines.length)]);
+    });
   }
   function bet(r, p) {
     const { likes } = p.bot;
@@ -255,9 +281,9 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
   }
   for (const [code, people] of Object.entries(regulars)) {
     const r = open(code);
-    for (const [name, place, likes] of people) {
+    for (const { name, place, likes, look } of people) {
       const p = seatFor(r, `🤖 ${name}`); // not a token anybody can send
-      p.bot = { name, place, likes, seat: !!likes, chips: randomInt(8, 60) * 50, wallet: randomInt(100) * 25, won: 0, bets: [] };
+      p.bot = { name, place, likes, look, seat: !!likes, chips: randomInt(8, 60) * 50, wallet: randomInt(100) * 25, won: 0, bets: [] };
       update(r, p, p.bot);
       soon(1, 5, () => (likes ? bet : play)(r, p));
     }
@@ -265,7 +291,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
 
   // ---------- http ----------
   function open(code) {
-    const r = { players: new Map(), feed: [], phase: 'idle', endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } };
+    const r = { players: new Map(), feed: [], chat: [], typing: false, phase: 'idle', endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } };
     rooms.set(code, r);
     return r;
   }
@@ -292,6 +318,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     res.write('retry: 2000\n\n');
     send(res, 'hello', { id: p.id });
     send(res, 'room', snapshot(r));
+    send(res, 'chat', r.chat);
     const beat = setInterval(() => res.write(':\n\n'), 20000); // keeps proxies from hanging up
     res.on('close', () => {
       clearInterval(beat);
@@ -312,6 +339,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       seat: b.seat === true,
       bets: cleanBets(b.bets),
       goat: b.goat === true, // has one: the derby waits for them
+      look: cleanLook(b.look),
     };
     if (fresh) news(r, p, { type: 'joined' });
     for (const e of (Array.isArray(b.news) ? b.news : []).slice(0, 5)) {
@@ -321,6 +349,22 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     maybeRoll(r); // the one everybody was waiting for may have walked off
     maybeRace(r);
     changed(r);
+  }
+
+  function chat(r, p, b) {
+    const text = cleanText(b.text);
+    if (!p.state || !text) return 400;
+    if (Date.now() - (p.said || 0) < CHAT_GAP) return 429;
+    p.said = Date.now();
+    say(r, p, text);
+    const bots = [...r.players.values()].filter((q) => q.bot);
+    if (bots.length) pipeUp(r, bots[randomInt(bots.length)], SAYINGS.reply);
+    return 204;
+  }
+  function say(r, p, text) {
+    const m = { id: ++ids, from: p.id, name: p.state.name, text, at: Date.now() };
+    r.chat = [...r.chat, m].slice(-CHAT);
+    for (const q of r.players.values()) if (q.res) send(q.res, 'chat', [m]);
   }
 
   function ready(r, p) {
@@ -369,7 +413,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     res.setHeader('Access-Control-Allow-Origin', '*'); // no cookies, and the rest needs the code: any page may play
     const url = new URL(req.url, 'http://x');
     const listing = url.pathname === '/rooms/list';
-    const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin|derby)$/.exec(url.pathname) || [];
+    const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin|derby|chat)$/.exec(url.pathname) || [];
     if (!code && !listing) return reply(res, 404);
 
     if (what === 'events') {
@@ -396,6 +440,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     const p = okToken(body?.t) && r?.players.get(body.t);
     if (!p) return reply(res, 410); // not listening (any more): the browser reconnects first
     if (what === 'derby') return reply(res, derby(r, p, body));
+    if (what === 'chat') return reply(res, chat(r, p, body));
     if (what === 'state') update(r, p, body);
     else ready(r, p);
     reply(res, 204);

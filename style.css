@@ -4329,3 +4329,24 @@ html:has(> body.in-derby) { overflow: hidden; }
 }
 body.reduce-motion :is(.gt-say, .gt-banner, .gt-stage, .gt-room) { transition: none; }
 body.reduce-motion .v-goat > * { animation: none; }
+
+/* ===== 💬 Room chat (Messages) and faces in the room ===== */
+.on-face { flex: none; width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: radial-gradient(circle at 50% 35%, #3a2a55, #14101f); border: 2px solid var(--c); }
+.msg-who { display: flex; align-items: center; gap: 6px; margin: 4px 0 -2px 4px; font-size: 11.5px; font-weight: 700; opacity: 0.75; }
+.msg-who .on-face { width: 22px; height: 22px; border-width: 1.5px; }
+.msg-who .on-dot { width: 18px; height: 18px; }
+.msg-send { flex: none; display: flex; gap: 8px; padding: 10px 12px 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.msg-input { flex: 1; min-width: 0; padding: 9px 14px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06); color: inherit; font: inherit; font-size: 15px; }
+.msg-input:focus { outline: none; border-color: #0a84ff; }
+.msg-send button { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 0; background: #0a84ff; color: #fff; font-size: 20px; font-weight: 900; cursor: pointer; }
+.on-mod { display: flex; gap: 4px; margin-top: 4px; }
+.on-mod button { padding: 2px 8px; border-radius: 6px; border: 1px solid #ff3b30; background: rgba(255, 59, 48, 0.15); color: #ff8a80; font-size: 11px; font-weight: 800; cursor: pointer; }
+.on-banned { position: fixed; inset: 0; z-index: 99999; display: grid; place-items: center; padding: 20px; background: repeating-linear-gradient(45deg, #2a0000 0 40px, #4a0000 40px 80px); animation: onBanFlash 0.5s steps(2) infinite; }
+@keyframes onBanFlash { 50% { background-color: #000; filter: hue-rotate(20deg) brightness(1.4); } }
+.on-ban-card { max-width: 520px; padding: 28px; border-radius: 18px; background: #120808; border: 4px solid #ff3b30; box-shadow: 0 0 60px #ff3b30; color: #fff; text-align: center; animation: onBanShake 0.4s infinite; }
+@keyframes onBanShake { 25% { translate: -3px 2px; rotate: -0.6deg; } 75% { translate: 3px -2px; rotate: 0.6deg; } }
+.on-ban-big { font-size: clamp(28px, 6vw, 48px); font-weight: 900; line-height: 1.05; color: #ff3b30; text-shadow: 0 0 18px #ff3b30, 3px 3px 0 #000; margin-bottom: 14px; }
+.on-ban-big.small { font-size: 30px; }
+.on-ban-card p { margin: 10px 0; font-size: 16px; }
+.on-ban-card .field { text-align: left; }
+@media (prefers-reduced-motion: reduce) { .on-banned, .on-ban-card { animation: none; } }

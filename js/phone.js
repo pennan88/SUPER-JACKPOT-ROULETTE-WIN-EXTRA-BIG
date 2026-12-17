@@ -158,7 +158,7 @@ function renderDaveWallpaper() {
  *     update?(view) (redraw in place, for apps with a 3D scene in them),
  *     click?(button) → true if it was theirs, input?(el), change?(el) }
  */
-export function createPhone({ button, store, sound, toast, booze, dave, gf, hangover, settings, courier, getBalance, spend, pause3d, resume3d, canOpen, roomVisible, bannersOn = () => true }) {
+export function createPhone({ button, store, sound, toast, booze, dave, gf, hangover, settings, courier, getBalance, spend, pause3d, resume3d, canOpen, roomVisible, bannersOn = () => true, room = () => null }) {
   const apps = new Map(); // the plug-in apps, by id
   let layer = null;
   let overlay = null;
@@ -171,7 +171,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   let order = null; // { item, left }
   let photos = store.get('fr.selfies', []);
   let viewing = null;
-  let chatWith = 'dave'; // whose messages you're reading: 'dave' or 'gf'
+  let chatWith = 'dave'; // whose messages you're reading: 'dave', 'gf' or 'room' (👯 your online room)
   let gfTyping = false;
   let gfChips = null;
   let gfMenu = null; // 'date' | 'gift' | null: the menu open under their thread
@@ -179,7 +179,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
 
   // ---------- the button in the top bar ----------
   const badge = () => {
-    const n = dave.unread() + gf.unread();
+    const n = dave.unread() + gf.unread() + (room()?.unread || 0);
     const other = [...apps.values()].some((a) => a.dot?.());
     button.querySelector('.ph-badge').textContent = n ? (n > 9 ? '9+' : n) : other ? '!' : '';
     button.classList.toggle('has-unread', n > 0 || other);
@@ -265,8 +265,8 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
       chips = null;
       gfChips = null;
       if (!dave.met() && gf.met()) chatWith = 'gf';
-      if (chatWith === 'gf') gf.markRead();
-      else dave.markRead();
+      if (chatWith === 'room' ? !room() : !dave.met() && !gf.met() && room()) chatWith = room() ? 'room' : gf.met() ? 'gf' : 'dave';
+      markRead();
     }
     render();
     if (app === 'camera') startCamera();
@@ -290,6 +290,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     if (view === 'messages') {
       const list = v.querySelector('.msg-list');
       if (list) list.scrollTop = list.scrollHeight;
+      v.querySelector('.msg-input')?.addEventListener('keydown', (e) => e.key === 'Enter' && sendRoom());
     }
   }
 
@@ -313,7 +314,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   }
 
   function homeHtml() {
-    const n = dave.unread() + gf.unread();
+    const n = dave.unread() + gf.unread() + (room()?.unread || 0);
     const app = (id, emoji, label, extra = '') => `<button type="button" class="ph-app" data-app="${id}"><span class="ph-icon i-${id}">${emoji}${extra}</span><small>${label}</small></button>`;
     const dot = (d) => (d ? `<b class="ph-dot">${d === true ? '!' : d}</b>` : '');
     const ext = (a) => app(a.id, a.icon?.() || a.emoji, a.label, dot(a.dot?.()));
@@ -340,9 +341,43 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
 
   // Dave and (if you've met her) Scarlett, a tab each
   function threadTabs() {
-    if (!gf.met() || !dave.met()) return '';
     const tab = (id, label, n) => `<button type="button" class="msg-tab${chatWith === id ? ' on' : ''}" data-thread="${id}">${label}${n ? ` <b>${n}</b>` : ''}</button>`;
-    return `<div class="msg-tabs">${tab('dave', 'Dave 🍺', dave.unread())}${tab('gf', `${gf.name()} ${gf.emoji()}`, gf.unread())}</div>`;
+    const c = room();
+    const tabs = [dave.met() && tab('dave', 'Dave 🍺', dave.unread()), gf.met() && tab('gf', `${gf.name()} ${gf.emoji()}`, gf.unread()), c && tab('room', `👯 ${c.code}`, c.unread)].filter(Boolean);
+    return tabs.length > 1 ? `<div class="msg-tabs">${tabs.join('')}</div>` : '';
+  }
+  function markRead() {
+    if (chatWith === 'gf') gf.markRead();
+    else if (chatWith === 'room') room()?.read();
+    else dave.markRead();
+  }
+
+  // 💬 your online room: everyone in it, in one thread (names and messages are text, never markup)
+  function roomHtml() {
+    const c = room();
+    const bubbles = c.list
+      .map((m, i) => {
+        const prev = c.list[i - 1];
+        const stamp = !prev || m.at - prev.at > 5 * 60000 ? `<div class="msg-stamp">${new Date(m.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</div>` : '';
+        const who = m.from !== c.me && (stamp || prev?.from !== m.from) ? `<div class="msg-who">${c.face(m.from)}${esc(m.name)}</div>` : '';
+        return `${stamp}${who}<div class="msg ${m.from === c.me ? 'me' : 'them'}">${esc(m.text)}</div>`;
+      })
+      .join('');
+    return `
+      ${header(`👯 Room ${c.code}`, `${c.people} in the room`)}
+      ${threadTabs()}
+      <div class="msg-list">${bubbles || '<div class="msg-empty">Nobody has said anything yet.<br><small>Be the first. Make it count.</small></div>'}</div>
+      <div class="msg-send"><input class="msg-input" maxlength="200" placeholder="Message the room" autocomplete="off" aria-label="Message the room"><button type="button" data-rsend aria-label="Send">↑</button></div>`;
+  }
+  function sendRoom() {
+    const input = screen?.querySelector('.msg-input');
+    const text = input?.value.trim();
+    if (!text || !room()) return;
+    input.value = '';
+    sound.blip(1400, 0.04, 'sine', 0.06);
+    room()
+      .send(text)
+      .then((ok) => ok || toast("💬 That didn't send. Slow down a little, or the room isn't answering."));
   }
 
   function bubblesHtml(list, mine) {
@@ -383,9 +418,10 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   }
 
   function messagesHtml() {
+    if (chatWith === 'room' && room()) return roomHtml();
     if (chatWith === 'gf' && gf.met()) return gfHtml();
     if (!dave.met()) {
-      return `${header('Messages')}<div class="msg-empty">No messages yet.<br><small>You don't know anyone called Dave. Yet.</small></div>`;
+      return `${header('Messages')}${threadTabs()}<div class="msg-empty">No messages yet.<br><small>You don't know anyone called Dave. Yet.</small></div>`;
     }
     chips ??= [pick(REPLIES.nice), pick(REPLIES.weird), pick(REPLIES.mean)]
       .map((m, i) => ({ kind: ['nice', 'weird', 'mean'][i], m }))
@@ -569,10 +605,11 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     if (t.classList.contains('ph-homebar')) return show('home');
     if (t.dataset.app) return show(t.dataset.app);
     if (apps.get(view)?.click?.(t)) return;
+    if (t.dataset.rsend != null) return sendRoom();
     if (t.dataset.thread) {
       chatWith = t.dataset.thread;
-      if (chatWith === 'gf') gf.markRead();
-      else dave.markRead();
+      markRead();
+      badge();
       sound.blip(1200, 0.03, 'sine', 0.05);
       return render();
     }
@@ -695,6 +732,30 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     open,
     close,
     isOpen: () => !!layer,
+    /** 💬 the room said something (theirs: other people's new messages, maybe none) */
+    chatIn(theirs) {
+      if (layer && view === 'messages' && chatWith === 'room') {
+        room()?.read();
+        // redraw, but keep what you're halfway through typing
+        const input = screen.querySelector('.msg-input');
+        const [text, typing] = [input?.value || '', document.activeElement === input];
+        render();
+        const again = screen.querySelector('.msg-input');
+        if (again) {
+          again.value = text;
+          if (typing) again.focus();
+        }
+      } else if (theirs.length) {
+        const m = theirs[theirs.length - 1];
+        if (bannersOn()) toast(`💬 ${m.name}: ${m.text}`);
+        playTone();
+        button.classList.remove('buzz');
+        void button.offsetWidth;
+        button.classList.add('buzz');
+        if (layer && view === 'messages') render(); // the tab's count
+      }
+      badge();
+    },
     playTone,
     /** plug in an app (see the top of createPhone) */
     add(app) {
