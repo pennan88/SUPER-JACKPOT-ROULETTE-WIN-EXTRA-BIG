@@ -10,7 +10,7 @@ let base = `http://localhost:${server.address().port}/rooms/`;
 async function join(code, t) {
   const ctl = new AbortController();
   const res = await fetch(`${base}${code}/events?t=${t}`, { signal: ctl.signal });
-  const me = { status: res.status, room: null, seen: [], chat: [], leave: () => ctl.abort() };
+  const me = { status: res.status, room: null, seen: [], chat: [], hits: [], leave: () => ctl.abort() };
   me.post = (what, body = {}) => fetch(`${base}${code}/${what}`, { method: 'POST', body: JSON.stringify({ t, ...body }) }).then((r) => r.status);
   (async () => {
     let buf = '';
@@ -22,6 +22,7 @@ async function join(code, t) {
         const [, event, data] = /^event: (\w+)\ndata: (.*)$/.exec(p) || [];
         if (event === 'room') me.seen.push((me.room = JSON.parse(data)));
         if (event === 'chat') me.chat.push(...JSON.parse(data));
+        if (event === 'hit') me.hits.push(JSON.parse(data));
       }
     }
   })().catch(() => {});
@@ -73,6 +74,34 @@ for (const [pos, want] of [
   await sent(n);
   assert.deepEqual(bo().pos, want, JSON.stringify(pos));
   assert.equal(bo().look, null);
+}
+
+// 💥 a punch and a shot: everybody hears it; four shots in a gun; nobody hits themselves, or a stranger
+{
+  const nb = a.seen.length;
+  await b.post('state', { name: 'Bo', ...seat, gun: 'yes', down: true });
+  await sent(nb);
+  assert.equal(bo().gun, false); // only a real true
+  assert.equal(bo().down, true);
+  await b.post('state', { name: 'Bo', ...seat });
+  const ida = b.room.players.find((p) => p.name !== 'Bo').id;
+  const idb = bo().id;
+  const pause = () => new Promise((r) => setTimeout(r, 260));
+  assert.equal(await b.post('hit', { to: ida, kind: 'punch' }), 204);
+  await until('the punch', () => a.hits.length === 1 && b.hits.length === 1);
+  assert.deepEqual(a.hits[0], { from: idb, to: ida, kind: 'punch' });
+  assert.equal(await b.post('hit', { to: ida, kind: 'punch' }), 429); // one at a time
+  await pause();
+  assert.equal(await b.post('hit', { to: idb, kind: 'punch' }), 400); // yourself
+  assert.equal(await b.post('hit', { to: 99999, kind: 'punch' }), 400); // nobody
+  assert.equal(await b.post('hit', { to: ida, kind: 'kiss' }), 400);
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await b.post('hit', { to: ida, kind: 'shot' }), 204);
+    await pause();
+  }
+  assert.equal(await b.post('hit', { to: ida, kind: 'shot' }), 429); // the gun's empty
+  assert.equal(await b.post('hit', { to: ida, kind: 'punch' }), 204); // fists never run out
+  await until('every hit', () => a.hits.length === 6);
 }
 
 // one ready: a countdown, then the same number for everyone

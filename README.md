@@ -296,6 +296,9 @@ Get Drunk 🥴 and your phone starts texting people by itself. Mom. Grandma. You
 ### 🌀 ROT (THE FEED)
 Open **📱 → 🌀 Rot** and scroll. Forever. An endless feed of very short 3D clips starring everybody in the casino (you included, in your own outfit): storytime ("AITB for bringing my goat to my sister's wedding?", read out loud, a goat running underneath), Dave learning a dance and doing the splits on the drop, a goat headbutting Preston into orbit, Grandma unboxing a crown, you slipping on a chip, and ads for the game you are already playing. Edited like it's 3 AM: captions a word at a time, a 💀 BOOM and a zoom punch on every hit, LIKE AND FOLLOW at the end. Some clips are **your own night** (📸): your worst loss, your goat at the derby under its own name, Dave's last text, your newest selfie falling off the wall, read out loud by a narrator who has seen things. Swipe, scroll or press ↑↓. Like (❤️), read the comments (💬) or send a clip to your 👯 room (↗️). Every new clip costs one 🧠 brain cell; they grow back while you're away (one every 2 minutes). At 0% the feed starts to melt. Watch 100 for the **Smooth Brain** trophy.
 
+### 💥 BAR FIGHT
+Press `V` and you punch whoever's in front of you: a friend from your 👯 room, the waiter, a regular at the blackjack table. Three punches and a friend's out cold. The waiter drops his tray; a regular gets *very* cross. And somewhere in this casino there's a room nobody's meant to find, with **the Golden Persuader** in it: a gold revolver with **four bullets**. Fire the last one and it turns into glitter, gone for **15 minutes**. Shoot a regular at a table and they cash out on the spot. Shoot a friend and they hit the carpet with something stupid to read, then wake up back at the roulette table, with whatever was riding on their hand given back. No blood. Nobody's really hurt. Grandma saw everything.
+
 ### 🐐 RAISE THE GOAT
 Win a goat on live TV, or buy one off Grandma's cousin Earl for $10. Open **📱 → 🐐 Goat**: feed it hay, cookies or a casino chip (it eats the chip), pet it, nap it, train it with a timing drill, put a tiny top hat on it. It can't die. It just gets grumpy and refuses to race. Then take it out back to the **🏁 GOAT DERBY**: six goats, one parking lot, a commentator who has seen things. Bet to win or place, enter your own goat and **scream at it** (Space). Sometimes it stops to eat the finish ribbon. Sometimes Dave runs onto the track.
 
@@ -418,6 +421,8 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 | `Space` | SPIN (or skip a win/death screen) |
 | `Esc` | Disarm ALL IN / skip a screen |
 | **Click the waiter** (he walks the floor, out of the kitchen and back) | Snatch a free drink 🍸 |
+| `V` (or 👊 on a touch screen) | 💥 Punch whoever's in front of you |
+| Found the 🔫 gun? **Click** · `H` | Shoot (four bullets, then it's gone for 15 minutes) · put it away / get it out again |
 | **🍾 Drinks** | Open the menu. Big bottles bring bottle girls and your song 💃 |
 | `T` (during a party) | Tap the beat to sync the dancers |
 | **Click Dave** | Ask for your money back (he will not give it back) |
@@ -443,6 +448,7 @@ js/table3d.js         the table up close: chips on the felt, your rack, the tabl
 js/world.js           one casino: every room drawn into the hall by one renderer, the seat you glide into, stools
 js/you3d.js           your own body under the camera: walks when you walk, sits when you sit
 js/others3d.js        👯 everybody else in your Friends room, walking round the casino with their name over their head
+js/brawl.js           💥 the bar fight: punching, the golden gun and its hidden room, falling over, waking up (+ brawl-math.js)
 js/hall3d.js          the hall: walls, ceiling, the archways and the rooms' shells
 js/room3d.js          every room in first person: walking about, the way out, the room's panels pinned into it in 3D
 js/ballphysics.js     the ball: simulated up front with real collisions, then played back

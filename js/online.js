@@ -2,7 +2,7 @@
 // much money they have, live, and (if you want) share one roulette wheel: same countdown, same number.
 // The other half is server/rooms.mjs. Until you join a room, all that is ever sent is the secret code, to see which rooms are open.
 
-import { on } from './events.js';
+import { on, emit } from './events.js';
 import { portrait, publicLook } from './avatar.js';
 
 // Where the room server lives. Your own machine: the dev server runs one. Otherwise: index.html says.
@@ -27,7 +27,7 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
  * @param phone    () => the phone
  * @param look     () => your character's look (people in the room see it, in the list and walking round the 3D casino)
  * @param state    () => { chips, wallet, place, here (at the roulette table, looking at it), bets: [[key, amount]],
- *                  pos (in the 3D casino: others3d.js whereAmI()) }
+ *                  pos (in the 3D casino: others3d.js whereAmI()), gun, down (💥 brawl.js) }
  * @param onRound  (n) => the shared wheel is spinning, and it lands on n
  * @param onTick   () => repaint the SPIN button
  * @param cellOf   (key) => the betting spot's element, if there is one
@@ -105,6 +105,12 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
       unread += theirs.length;
       phone()?.chatIn?.(theirs);
     });
+    // 💥 somebody hit somebody (brawl.js): from, to, kind, with their names
+    s.addEventListener('hit', (e) => {
+      const h = JSON.parse(e.data);
+      const name = (who) => room?.players.find((p) => p.id === who)?.name;
+      emit('hit', { ...h, me: id, fromName: name(h.from), toName: name(h.to) });
+    });
     s.onerror = () => {
       if (s !== es) return;
       if (first) return giveUp("Can't get into that room right now. It may be full.");
@@ -178,7 +184,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     paintBar();
     if (posting || performance.now() < holdUntil) return;
     const s = state();
-    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null };
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, down: !!s.down };
     const now = JSON.stringify(body);
     if (now === sent && !news.length) return;
     const telling = news.splice(0, 5);
@@ -463,6 +469,8 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
             send: (text) => post('chat', { text }),
           }
         : null,
+    /** 💥 you hit somebody in your room (brawl.js): 'punch' | 'shot' */
+    hit: (to, kind) => (inRoom() ? post('hit', { to, kind }) : Promise.resolve(false)),
     /** news for the room (the derby's result, from one browser) */
     tell(item) {
       news = [...news, item].slice(-5);

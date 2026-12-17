@@ -18,7 +18,7 @@ import { createLevels, itemLevel } from './levels.js';
 import { createWallet, dailyLimit, RATE } from './wallet.js';
 import { CATALOG } from './avatar.js';
 import { createGoals, PERKS, BOOTH_DISCOUNT } from './goals.js';
-import { emit } from './events.js';
+import { emit, on } from './events.js';
 import { createPerkDecor } from './perks3d.js';
 import { createRoadmap } from './roadmap.js';
 import { createMap } from './map.js';
@@ -49,6 +49,7 @@ import { Studio } from './gameshow3d.js';
 import { buildHall, HALL } from './hall3d.js';
 import { startWaiter3d } from './waiter3d.js';
 import { seatPick, sitDown, standUp, sittingIn } from './world.js';
+import { startBrawl, SECRET } from './brawl.js';
 import { startBody } from './you3d.js';
 import { startOthers, whereAmI } from './others3d.js';
 
@@ -95,6 +96,7 @@ let rodeo = null;          // 🐂 the mechanical bull, likewise
 let pong = null;           // 🍺 beer pong in the back room, likewise
 let heist = null;          // 🦹 Dave's big score, likewise
 let online = null;         // 👯 the room you share with friends, likewise
+let brawl = null;          // 💥 V punches; a golden gun somewhere (brawl.js)
 let watching = false;      // the shared wheel is spinning and you have nothing riding on it
 let show = null;           // 🎡 Wheel of Misfortune, the game show that takes over the casino
 let derby = null;          // 🏁 the goat derby out back, a 3D room like the bull
@@ -961,6 +963,8 @@ function venue(id, cfg) {
   };
 }
 
+// 🖼️ and one room with no archway and no sign (brawl.js): the wall's down only once you've found it
+addWing({ ...SECRET, gate: () => brawl?.gate() ?? '🖼️', onBlocked: () => {} });
 const hall = buildHall(wheel.scene, allWings());
 wheel.fp.colliders.push(...hall.colliders);
 wheel.onFrame((dt, t) => hall.update(t));
@@ -1056,7 +1060,7 @@ wheel.onFrame((dt) => {
 
 // something else has the screen: no walking, and the mouse is let go
 // (the rooms off the hall don't: you walk about in them the same as out here)
-const FP_BLOCKERS = ['phone-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-heist', 'in-show', 'dreaming'];
+const FP_BLOCKERS = ['phone-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-heist', 'in-show', 'dreaming', 'bw-dying'];
 wheel.fp.blocked = () =>
   document.documentElement.classList.contains('ld-on') ||
   !!document.querySelector('dialog[open]') ||
@@ -1065,6 +1069,8 @@ wheel.fp.blocked = () =>
 
 /** What a ray hits: a bet, a chip stack, a table button or a slot machine. */
 function pickWorld(ray) {
+  const bw = brawl?.pick(ray); // the crooked painting, the gun on its stand
+  if (bw) return bw;
   if (here()) return seatPick(ray); // in a room: its consoles take the clicks (and there's the stool)
   const wt = waiter.pick?.(ray); // the waiter, if he's walking past (he's in front of the rest)
   if (wt) return wt;
@@ -1091,18 +1097,23 @@ function aimLabel(hit) {
   }
   if (hit.slots) return '🐉 <b>Dragon Rush</b> · through the east archway · click to walk there';
   if (hit.waiter) return '🍸 <b>The waiter</b> · click to snatch a drink off his tray';
+  if (hit.brawl) return hit.label;
   if (hit.sit) return `${hit.sit.seatLabel || (hit.sit.seatStand ? '🧍 <b>Step up</b>' : '🪑 <b>Sit down</b>')} · click, or F`;
   return '';
 }
 wheel.fp.onAim = (ray) => {
+  // 🔫 the gun's out: everything's a target, nothing's a bet
+  if (ray && brawl?.armed()) return table.setAim(null, []), wheel.fp.setLabel(brawl.aimLabel(ray));
   const hit = ray && pickWorld(ray);
   table.setAim(hit && (hit.bet || hit.chip || hit.button) ? hit : null, hit?.bet ? BETS[hit.bet].covers : []);
   wheel.fp.setLabel(aimLabel(hit));
 };
 wheel.fp.onPick = (ray, button) => {
   sound.ensure();
+  if (button === 0 && brawl?.armed()) return brawl.fire(ray);
   const hit = pickWorld(ray);
   if (!hit) return;
+  if (hit.brawl) return button === 0 && brawl.use(hit);
   if (hit.bet) return button === 2 ? removeBet(hit.bet) : button === 0 && betClick(hit.bet);
   if (button !== 0) return;
   if (hit.chip) return selectChip(hit.chip);
@@ -1996,20 +2007,28 @@ slots = buildIn('slots', () => createSlots({
   onOpen: () => setAllIn(false),
   onClose: () => {},
 }));
+// 💥 what's riding on the game you're at, between taking your bet and settling it: if somebody knocks
+// you off your stool mid-hand (brawl.js), knockedOut() gives it back
+const stake = {};
+const atStake = (game, apply) => (delta) => {
+  stake[game] = Math.max(0, (stake[game] || 0) - delta);
+  apply(delta);
+};
 // ---------- 🃏 BLACKJACK, with a very smug dealer ----------
 blackjack = createBlackjack({
   sound,
   toast,
   getBalance: () => balance,
-  adjust: (delta) => {
+  adjust: atStake('blackjack', (delta) => {
     balance += delta;
     render();
-  },
+  }),
   onOpen: () => {},
   onClose: () => {},
   booze,
   highLimit: () => goals.perk('highlimit'),
   onRound: ({ net, staked, multiple, mult }) => {
+    stake.blackjack = 0;
     levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, multiple, mult);
     emit('spin', { game: 'blackjack', net, staked, multiple });
     if (balance < 1) emit('broke');
@@ -2022,13 +2041,14 @@ rodeo = createRodeo({
   booze,
   look: () => settings.look(),
   getBalance: () => balance,
-  adjust: (delta) => {
+  adjust: atStake('rodeo', (delta) => {
     balance += delta;
     render();
-  },
+  }),
   onOpen: () => {},
   onClose: () => {},
   onRide: ({ net, staked, multiple }) => {
+    stake.rodeo = 0;
     levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, multiple);
     emit('spin', { game: 'rodeo', net, staked, multiple });
     if (balance < 1) emit('broke');
@@ -2042,13 +2062,14 @@ pong = createPong({
   store,
   booze,
   getBalance: () => balance,
-  adjust: (delta) => {
+  adjust: atStake('pong', (delta) => {
     balance += delta;
     render();
-  },
+  }),
   onOpen: () => {},
   onClose: () => {},
   onGame: ({ net, staked, multiple }) => {
+    stake.pong = 0;
     levels.bet(net > 0 ? 'win' : 'loss', staked, multiple);
     emit('spin', { game: 'pong', net, staked, multiple });
     if (balance < 1) emit('broke');
@@ -2230,6 +2251,7 @@ online = createOnline({
     goat: goat.has(),
     // 🚶 where you are in the casino (others3d.js, on their screens)
     ...(inWorld() ? whereAmI(settings.look()) : {}),
+    ...(brawl?.state() ?? {}), // 🔫 the gun in your hand, 💀 you on the carpet
   }),
   onRound: sharedRound,
   onTick: renderSpinBtn,
@@ -2237,7 +2259,43 @@ online = createOnline({
   onDerby: (d, id) => derby.sync(d, id),
 });
 // 👯 and everybody else in your room, walking round the casino too
-if (inWorld()) startOthers({ others: online.others, colorOf: online.colorOf });
+const others3d = inWorld() ? startOthers({ others: online.others, colorOf: online.colorOf }) : null;
+
+// ---------- 💥 BAR FIGHT: V punches whoever's in front of you; a golden gun waits behind a painting ----------
+/** You're on the carpet: off whatever you were playing, with what you'd bet on it given back. */
+function knockedOut() {
+  phone?.close?.();
+  const id = here()?.id;
+  if (stake[id] > 0) {
+    balance += stake[id];
+    toast(`💸 Your ${money(stake[id])} bet came back to you. The dealer saw the whole thing.`);
+    stake[id] = 0;
+    render();
+  }
+  const game = WINGS.find((w) => w.id === id);
+  if (game && id !== 'slots' && game.busy()) game.close(); // mid-hand, mid-ride: it's off
+  else if (sittingIn()) standUp();
+  if (!spinning && bets.size) $('clearBtn').click(); // your chips off the felt, back in your pocket
+}
+if (inWorld()) {
+  brawl = startBrawl({
+    store,
+    sound,
+    toast,
+    look: () => settings.look(),
+    hall: hall.secrets.secret,
+    onDie: knockedOut,
+    knock: (id, kind) => others3d?.knock(id, kind),
+    // everybody you could hit: friends in your room, the waiter, the regulars at blackjack
+    people: () => [
+      ...(others3d?.targets() ?? []).map((p) => ({ ...p, hit: (kind) => (others3d.knock(p.id, kind), online.hit(p.id, kind)) })),
+      ...[waiter.target?.()].filter(Boolean),
+      ...(blackjack?.people?.() ?? []),
+    ],
+  });
+  on('hit', (h) => brawl.heard(h));
+  window.casino.brawl = brawl;
+}
 
 // every app on the phone (the grid, in order; dock apps sit along the bottom)
 [

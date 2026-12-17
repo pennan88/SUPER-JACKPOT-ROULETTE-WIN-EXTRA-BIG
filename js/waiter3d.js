@@ -6,6 +6,8 @@
 import * as THREE from 'three';
 import { buildAvatar, disposeAvatar } from './avatar.js';
 import { throwDrink, WAITER_TALK } from './drinks.js';
+import { knockOver } from './you3d.js';
+import { OUCH, say as line } from './brawl-math.js';
 
 const { LINES, CLICK_LINES, SNATCH_LINES, EMPTY_LINES, pickMode } = WAITER_TALK;
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -91,6 +93,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
   let tray = 3;
   let fired = false;
   let boxLap = false;
+  let ko = null; // 💥 { kind, t }: somebody hit him (brawl.js)
   const timers = [];
   const later = (ms, fn) => timers.push(setTimeout(fn, ms));
   const v = new THREE.Vector3();
@@ -191,6 +194,9 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
 
   function done() {
     lap = null;
+    ko = null;
+    w.root.rotation.x = 0;
+    w.root.position.y = FEET;
     w.root.visible = false;
     bubble.classList.remove('pop');
     bubbleT = 0;
@@ -256,6 +262,14 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     // as it goes forward (negative x), like anyone walking
     w.armL.g.rotation.set(w.box.visible ? -1.2 : swing * 0.5, 0, -0.15);
     if (w.box.visible) w.armR.g.rotation.set(-1.2, 0, 0.15);
+    // 💥 punched: a wobble. Shot: flat on his back a while, then up and off to the kitchen
+    if (ko) {
+      ko.t += dt;
+      const fall = ko.kind === 'shot' ? Math.min(1, ko.t * 4) * THREE.MathUtils.clamp((3.4 - ko.t) * 3, 0, 1) : 0;
+      w.root.position.y = FEET;
+      knockOver(w.root, fall, ko.kind === 'punch' ? Math.sin(ko.t * 30) * Math.max(0, 0.5 - ko.t) : 0, S);
+      if (ko.t > (ko.kind === 'shot' ? 3.8 : 0.6)) ko = null;
+    }
     // his speech bubble rides over his head
     const s = screenAt(S * 1.45);
     const far = Math.hypot(p.x - you().x, p.z - you().z);
@@ -270,6 +284,25 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     if (!hit || hit.distance > 60) return null;
     return { waiter: true, distance: hit.distance };
   }
+  /** 💥 brawl.js: him, while he's out on the floor and on his feet */
+  function target() {
+    return lap && !ko ? { name: 'The waiter', root: w.root, k: S, hit } : null;
+  }
+  function hit(kind) {
+    if (!lap) return;
+    ko = { kind, t: 0 };
+    say(line(kind === 'shot' ? OUCH.waiterShot : OUCH.waiterPunch));
+    onClink?.();
+    if (kind !== 'shot') return void (lap.pause = Math.max(lap.pause, 0.6));
+    // the drinks go everywhere; he lies there a bit, then it's straight back to the kitchen, fast
+    tray = 0;
+    w.drinks.forEach((d) => (d.visible = false));
+    const p = w.root.position;
+    const home = new THREE.Vector3(door[0], 0, door[1]);
+    lap.path = [...route(new THREE.Vector3(p.x, 0, p.z), home), home];
+    Object.assign(lap, { i: 0, pause: 3.4, hurry: 2.6, nearAt: -1, threw: true, facing: false });
+  }
+
   /** You grabbed at his tray. */
   function snatch() {
     if (!lap) return;
@@ -288,5 +321,5 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
 
   setTimeout(walk, 8000);
   setInterval(walk, 30000);
-  return { walk, staff, pick: pickAt, snatch, body: w.root, dispose: () => disposeAvatar(w) };
+  return { walk, staff, pick: pickAt, snatch, target, body: w.root, dispose: () => disposeAvatar(w) };
 }

@@ -17,7 +17,9 @@
 import * as THREE from 'three';
 import { disposeAvatar } from './avatar.js';
 import { EYE_H, FLOOR, allWings, frameHooks, toWorld, wingAt, world } from './world.js';
-import { figure, pose, AV_EYE, AV_SOLE, AV_K } from './you3d.js';
+import { figure, pose, knockOver, AV_EYE, AV_SOLE, AV_K } from './you3d.js';
+import { buildRevolver } from './brawl.js';
+import { DEAD_MS } from './brawl-math.js';
 
 const SAT = 1; // pos[4]: on a game's stool
 const AT_SPOT = 2; // pos[4]: stood at a game's spot (the end of the pong table)
@@ -121,7 +123,7 @@ export function startOthers({ others, colorOf }) {
         const a = figure(o.look || undefined);
         const tag = nameTag(o.name || 'Somebody', colorOf(o.id));
         W.scene.add(a.root, tag);
-        p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: yaw + Math.PI, phase: 0, sit: 0, guest: null };
+        p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: yaw + Math.PI, phase: 0, sit: 0, guest: null, fall: 0, knock: null, gun: null };
         people.set(o.id, p);
       }
 
@@ -168,6 +170,22 @@ export function startOthers({ others, colorOf }) {
       r.position.copy(p.at);
       r.rotation.y = p.rot;
       pose(p.a, t + o.id, { walk, phase: p.phase, sit: p.sit });
+      // 🔫 the golden gun in their hand, pointed (brawl.js)
+      if (o.gun && !p.gun) {
+        p.gun = buildRevolver();
+        p.gun.position.set(0, -1.02, 0.08);
+        p.gun.rotation.x = -Math.PI / 2;
+        p.gun.scale.setScalar(0.75);
+        p.a.armR.g.add(p.gun);
+      }
+      if (p.gun) p.gun.visible = !!o.gun;
+      if (o.gun && p.sit < 0.5) p.a.armR.g.rotation.x = -1.45;
+      // 💥 knocked about: a punch rocks them, a bullet (or their own word that they're down) lays them flat
+      const kn = p.knock;
+      if (kn && (kn.t += dt) > 6) p.knock = null;
+      const flat = !!o.down || (kn?.kind === 'shot' && kn.t < DEAD_MS / 1000);
+      p.fall += ((flat ? 1 : 0) - p.fall) * Math.min(1, dt * (flat ? 7 : 3));
+      knockOver(r, p.fall, kn?.kind === 'punch' ? Math.sin(kn.t * 30) * Math.max(0, 0.5 - kn.t) : 0, AV_K);
 
       // their name over their head (clear of the tallest hat): the same size across the hall, a bit
       // smaller across a card table
@@ -178,5 +196,14 @@ export function startOthers({ others, colorOf }) {
     for (const id of [...people.keys()]) if (!seen.has(id)) drop(id);
   });
 
-  return { count: () => people.size };
+  return {
+    count: () => people.size,
+    /** 💥 brawl.js: everybody here you could hit (not the ones already on the carpet) */
+    targets: () => [...people].filter(([, p]) => p.fall < 0.5).map(([id, p]) => ({ id, name: p.name || 'Somebody', root: p.a.root, k: AV_K })),
+    /** …and one of them got hit: show it now, before their own browser says they're down */
+    knock(id, kind) {
+      const p = people.get(id);
+      if (p) p.knock = { kind, t: 0 };
+    },
+  };
 }
