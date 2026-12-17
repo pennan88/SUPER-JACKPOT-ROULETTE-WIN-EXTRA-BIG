@@ -28,8 +28,9 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
  * @param onRound  (n) => the shared wheel is spinning, and it lands on n
  * @param onTick   () => repaint the SPIN button
  * @param cellOf   (key) => the betting spot's element, if there is one
+ * @param onDerby  (derby, id) => the room's 🏁 goat derby (as sent: check it), and which entrant is you; null: no room
  */
-export function createOnline({ bar, store, sound, toast, phone, state, onRound, onTick, cellOf }) {
+export function createOnline({ bar, store, sound, toast, phone, state, onRound, onTick, cellOf, onDerby }) {
   const me = { name: '', secret: '', token: newToken(), room: null, won: 0, shared: true, ...store.get('fr.online', {}) };
   const save = () => store.set('fr.online', me);
   const invited = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
@@ -94,6 +95,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
       if (s !== es) return;
       if (first) return giveUp("Can't get into that room right now. It may be full.");
       room = null;
+      onDerby(null);
       paint();
       // the browser retries by itself, unless it was turned away
       if (s.readyState === EventSource.CLOSED) retry = setTimeout(connect, 5000);
@@ -114,6 +116,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
     es?.close();
     es = room = me.room = null;
     news = [];
+    onDerby(null);
     save();
     paint();
   }
@@ -159,7 +162,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
     paintBar();
     if (posting || performance.now() < holdUntil) return;
     const s = state();
-    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets };
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: me.shared && s.here, bets: s.bets, goat: !!s.goat };
     const now = JSON.stringify(body);
     if (now === sent && !news.length) return;
     const telling = news.splice(0, 5);
@@ -171,8 +174,12 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   setInterval(tick, TICK);
   document.addEventListener('visibilitychange', tick); // don't let the table wait for a hidden tab
 
+  let feedSeen = null; // the newest feed id we've shown; null until the first snapshot (no toasts for old news)
   function got(r) {
     room = r;
+    const fresh = (r.feed || []).filter((f) => feedSeen !== null && f.id > feedSeen && (f.type === 'joined' || f.type === 'left'));
+    feedSeen = Math.max(feedSeen ?? 0, ...(r.feed || []).map((f) => f.id || 0));
+    for (const f of fresh.reverse()) if (f.name !== me.name) toast(f.type === 'joined' ? `👋 ${f.name} walked into the room` : `🚪 ${f.name} went home`);
     endsAt = performance.now() + r.left;
     // a round we haven't seen, that only just started (not one we walked in on)
     if (r.phase === 'spin' && r.round !== seen) {
@@ -182,6 +189,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
         onRound(r.n);
       }
     }
+    onDerby(r.derby, id);
     paint();
   }
 
@@ -218,6 +226,7 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   const newsText = (f) =>
     f.type === 'joined' ? `${esc(f.name)} walked in` :
     f.type === 'left' ? `${esc(f.name)} went home` :
+    f.type === 'derby' ? `${esc(f.name)}'s ${esc(f.goat)} came ${['1st', '2nd', '3rd', '4th', '5th', '6th'][f.place] || 'last'} in the 🏁 goat derby${f.place ? '' : '!'}` :
     `${esc(f.name)} ${f.net > 0 ? 'won' : 'lost'} <b class="${f.net > 0 ? 'pos' : 'neg'}">${money(Math.abs(f.net))}</b> ${f.n != null ? `on ${f.n}` : `at ${GAMES[f.game]}`}`;
 
   const html = (header) =>
@@ -330,6 +339,12 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   return {
     /** SPIN means "I'm ready": the shared wheel is on */
     shared,
+    /** 🏁 the room's goat derby: enter, pep talk, leave, or just start the countdown. false: no */
+    derby: (body) => (inRoom() ? post('derby', body) : Promise.resolve(false)),
+    /** news for the room (the derby's result, from one browser) */
+    tell(item) {
+      news = [...news, item].slice(-5);
+    },
     ready() {
       if (room.phase === 'spin' || mine()?.ready) return;
       post('spin');

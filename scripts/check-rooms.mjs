@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createRooms } from '../server/rooms.mjs';
 
-const server = http.createServer(createRooms({ betMs: 400, spinMs: 300, graceMs: 100 }));
+const server = http.createServer(createRooms({ betMs: 400, spinMs: 300, graceMs: 100, derbyMs: 400, raceMs: 300 }));
 await new Promise((ok) => server.listen(0, ok));
 const base = `http://localhost:${server.address().port}/rooms/`;
 
@@ -76,6 +76,47 @@ assert.deepEqual(a.room.feed.filter((f) => f.type === 'spin').map((f) => [f.name
 await until('idle', () => a.room.phase === 'idle');
 await b.post('spin');
 await until('countdown for Bo', () => a.room.phase === 'bets' && a.room.players[1].seat);
+
+// 🏁 the goat derby, in the same room: a queue, a countdown, then one seed for everybody
+await until('derby idle', () => a.room.derby?.phase === 'idle' && Number.isInteger(a.room.derby.deal) && a.room.derby.seed === null);
+const deal = a.room.derby.deal;
+assert.equal(await a.post('derby', { goat: { name: ' <i>Mr.\nHorns</i> ', speed: 999, stamina: -5, stub: 'x', hat: 'jetpack', coat: 'red', pep: 99 } }), 204);
+await until('queue open', () => b.room.derby.phase === 'open' && b.room.derby.entrants.length === 1);
+const [horns] = b.room.derby.entrants;
+assert.ok(Number.isInteger(horns.lane) && horns.lane >= 0 && horns.lane < 6);
+assert.deepEqual({ ...horns, id: 0, lane: 0 }, { id: 0, lane: 0, owner: 'Al <b>ex</b>', name: 'iMr.Horns/i', speed: 100, stamina: 0, stub: 0, hat: null, coat: '#f2ede0', pep: 4 });
+assert.equal(b.room.derby.seed, null); // nobody knows how it goes yet
+assert.ok(b.room.derby.left > 0 && b.room.derby.left <= 400);
+assert.equal(await a.post('derby', { goat: { name: 'Mr. Horns', pep: 2, hat: 'crown' } }), 204); // a pep talk: same lane
+await until('pep talk', () => b.room.derby.entrants[0]?.pep === 2 && b.room.derby.entrants[0].lane === horns.lane);
+await b.post('derby', { goat: { name: 'Baaad Romance', speed: 50, stamina: 60, stub: 20, hat: 'tophat', coat: '#2b2622' } });
+await until('race (everyone with a goat is in)', () => a.room.derby.phase === 'racing' && b.room.derby.phase === 'racing');
+assert.ok(Number.isInteger(a.room.derby.seed));
+assert.deepEqual(a.room.derby, b.room.derby);
+assert.equal(new Set(a.room.derby.entrants.map((e) => e.lane)).size, 2);
+assert.equal(await b.post('derby', { leave: true }), 409); // too late, it's running
+await until('derby over', () => a.room.derby.phase === 'idle' && !a.room.derby.entrants.length && a.room.derby.deal !== deal);
+await b.post('state', { name: 'Bo', place: 'slots', news: [{ game: 'derby', place: 1, goat: '<Romance>' }, { game: 'derby', place: 9 }] });
+await until('derby news', () => a.room.feed[0]?.type === 'derby');
+assert.deepEqual([a.room.feed[0].goat, a.room.feed[0].place, a.room.feed[1].type], ['Romance', 1, 'spin']);
+
+// up to six lanes; a goat owner who isn't in yet holds the start; leaving the queue
+{
+  const herd = [];
+  for (let i = 0; i < 8; i++) herd.push(await join('HERD', `herd-of-the-goats-${i}`));
+  for (const h of herd) await h.post('state', { name: 'H', goat: true });
+  assert.equal(await herd[0].post('derby', { goat: 'nope' }), 204); // nonsense is no goat (but it opens the countdown)
+  for (let i = 0; i < 6; i++) assert.equal(await herd[i].post('derby', { goat: { name: `G${i}` } }), 204);
+  assert.equal(await herd[6].post('derby', { goat: { name: 'Seven' } }), 409);
+  await until('six lanes', () => herd[7].room?.derby.entrants.length === 6);
+  assert.equal(herd[7].room.derby.phase, 'open'); // 6 and 7 have goats and aren't in: the clock decides
+  assert.deepEqual(herd[7].room.derby.entrants.map((e) => e.lane).sort(), [0, 1, 2, 3, 4, 5]);
+  assert.equal(await herd[5].post('derby', { leave: true }), 204);
+  await until('one left the queue', () => herd[7].room.derby.entrants.length === 5);
+  await until('the clock runs out', () => herd[7].room.derby.phase === 'racing', 1000);
+  assert.equal(herd[7].room.derby.entrants.length, 5);
+  for (const h of herd) h.leave();
+}
 
 // leaving, and things that aren't allowed
 b.leave();

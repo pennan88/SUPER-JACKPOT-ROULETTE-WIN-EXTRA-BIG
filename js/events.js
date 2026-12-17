@@ -22,6 +22,7 @@ export function on(name, fn) {
  *   rival     { type: 'win' | 'lose' | 'decline' | 'dave' | 'flirt' | 'duel-won' | 'duel-lost' | 'busboy' }
  *   crash { pct }, ath { amount }, shame { loss }   (📉 Stonks)
  *   rodeo     { type: 'thrown' | 'eight' }
+ *   goat      { type: 'adopt' | 'feed' | 'pet' | 'train' | 'race' | 'win' }   (spin's game: 'derby')
  */
 export function emit(name, data = {}) {
   subs.get(name)?.forEach((fn) => fn(data));

@@ -291,6 +291,11 @@ Open 🍾 Drinks → **🍺 Bar games** and Dave is waiting in the back room, si
 ### 📱 DRUNK DIALING
 Get Drunk 🥴 and your phone starts texting people by itself. Mom. Grandma. Your boss. *"I love Yoghurt."* Wasted 🤪 and it calls them, with a hang-up button the size of a crumb. Everyone at the table gets weirdly attractive (*"Grandma looking kinda 🔥 tonight"*). The next morning you see everything you sent, and Unsend fails a new way every time. Big nights end in a tattoo. **No Ragrets.**
 
+### 🐐 RAISE THE GOAT
+Win a goat on live TV, or buy one off Grandma's cousin Earl for $10. Open **📱 → 🐐 Goat**: feed it hay, cookies or a casino chip (it eats the chip), pet it, nap it, train it with a timing drill, put a tiny top hat on it. It can't die. It just gets grumpy and refuses to race. Then take it out back to the **🏁 GOAT DERBY**: six goats, one parking lot, a commentator who has seen things. Bet to win or place, enter your own goat and **scream at it** (Space). Sometimes it stops to eat the finish ribbon. Sometimes Dave runs onto the track.
+
+**🏁 Race your friends.** In a 👯 room, the Goat Derby is the *room's* derby, on the same room server: queue your goat, and your friends' goats line up next to it (computer goats fill the gaps). Everybody watches the same race, with a name tag over every friend's goat, bets on anybody's goat, and finds out together exactly whose goat ate the ribbon. You also get a heads-up when someone walks into your room. No live cheering online: give your goat a 🗣️ pep talk before the start instead.
+
 ### 👛 THE WALLET & ⭐ LEVELS
 Fake cards buy chips, not crowns. The store only takes money from your **👛 wallet** (top bar; tap it to open the 🏦 Bank), and you fill it by **cashing out** casino chips in the Bank at **$10 in chips = $1 in the wallet**, up to a **daily limit** of wallet money ($300 at level 1, +$100 per level, resets at midnight). Watch the bills fly into a 3D leather wallet.
 
@@ -300,7 +305,7 @@ Every bet you make (one spin, on roulette or the slots) earns **XP**. Bigger bet
 Your phone has a **🏆 Goals** app:
 
 - **Daily challenges**: three a day (the same three for everyone), like *hit a straight-up number*, *win 2 spins in a row*, *order bottle service* or *lose 5 spins (we believe in you)*. Each pays XP and wallet money; finish all three for a bonus.
-- **Achievements**: thirty-six of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
+- **Achievements**: thirty-eight of them, from *Beginner's Luck* to *Whale Watching* ($10,000 on one spin). Each one spins onto the screen as a **3D trophy** and then stands on the **trophy shelves** behind your character.
 - **🎟️ Loyalty card**: one stamp for every $100 you lose. Fill all ten and redeem it: a rubber stamp slams down **REDEEMED**, the card flips over, and your prize is… **nothing**. Thank you for your loyalty.
 - **Level perks**: **🛋️ VIP booth** at level 5 (bottle service 20% off), **🎩 High-roller table** at level 10 (red velvet felt and velvet ropes around the wheel, minimum $100 a spin, ×1.5 XP), **🥂 High-limit blackjack** at level 12 (burgundy felt, a new dealer, $500 minimum, ×1.5 XP) and **🐋 Whale mode** at level 15 (enormous chips and an inflatable whale bobbing behind the wheel, minimum $1,000 a spin, ×2 XP). Switch the last three on and off whenever you like.
 
@@ -466,6 +471,8 @@ js/online.js          👯 Friends: rooms, the live leaderboard, the shared whee
 server/rooms.mjs      the room server behind it (zero dependencies, hosted separately: see Deploying)
 js/pong.js            beer pong vs Dave in the back room (+ pong3d.js, pong-math.js)
 js/drunkdial.js       drunk texts and calls, beer goggles, the regrets, tattoos (+ drunkdial-math.js)
+js/goat.js           the 🐐 Goat app: your pet goat, its needs, training, hats (+ goat3d.js, goat-math.js)
+js/derby.js          the 🏁 Goat Derby: the race, the betting board, cheering
 scripts/dev-server.js tiny zero-dependency local server (not deployed)
 scripts/simulate-slots.mjs  plays Dragon Rush a few hundred thousand times to check the return
 scripts/check-*.mjs   quick self-checks for the newer features' maths (run each with node)

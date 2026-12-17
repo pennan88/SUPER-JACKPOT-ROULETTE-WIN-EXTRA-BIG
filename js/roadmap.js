@@ -33,6 +33,13 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
+  { v: '2.3', name: 'G.O.A.T.', date: 'Dec 17, 2026', items: [
+    ['🐐', "Raise the Goat: win one on Wheel of Misfortune or adopt one from Earl. Feed it, train it, put a hat on it. It can't die. It can sulk."],
+    ['🏁', 'Goat Derby: 📱 → 🐐 Goat → Goat Derby. Bet on six goats, or enter yours and scream at it.'],
+    ['🏁', "Race your friends: in a 👯 room the derby is the room's. Queue your goat, your friends' goats line up beside it, and everyone watches the same race."],
+    ['👋', 'See who is who: name tags over every friend\'s goat, and a heads-up when someone walks into your room.'],
+    ['🏆', 'Two new trophies: Goat Parent and G.O.A.T.'],
+  ] },
   { v: '2.2', name: 'Losing Together', date: 'Dec 17, 2026', items: [
     ['👯', 'Friends: open a room on your phone and send the invite. See who is winning, how much money they have and what they just lost.'],
     ['🎡', "The shared wheel: everyone bets on the same table, sees each other's chips and gets the same number."],
