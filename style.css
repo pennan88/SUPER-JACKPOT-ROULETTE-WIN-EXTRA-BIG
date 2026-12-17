@@ -3037,6 +3037,9 @@ body.hungover main { animation: throb 1.3s ease-in-out infinite; }
 .phone-btn.has-unread .ph-badge { display: block; }
 .phone-btn.buzz { animation: phBuzz 0.5s linear; }
 @keyframes phBuzz { 10%, 30%, 50%, 70%, 90% { rotate: -14deg; } 20%, 40%, 60%, 80% { rotate: 14deg; } }
+.phone-spare { display: none; position: fixed; right: 12px; top: 50%; z-index: 59; width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(224, 180, 92, 0.5); background: rgba(8, 8, 14, 0.8); font-size: 22px; cursor: pointer; }
+body:is(.in-heist, .vip-party-on):not(.phone-on) .phone-spare { display: block; }
+body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 /* the phone layer */
 .phone-layer { position: fixed; inset: 0; z-index: 56; touch-action: none; } /* the phone scrolls its own lists (phone.js assistScroll) */
 .ph-dim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); backdrop-filter: blur(2px); opacity: 0; transition: opacity 0.35s; }
@@ -4084,7 +4087,7 @@ body.reduce-motion .pg-bubble, body.reduce-motion .pg-banner { transition: opaci
 
 /* ===== 🦹 Dave's Big Score (the heist) ===== */
 html:has(> body.in-heist) { overflow: hidden; }
-/* the whole screen: no top bar, no phone, just you, a balaclava and some lasers */
+/* the whole screen: no top bar, just you, a balaclava and some lasers */
 .hs { position: fixed; inset: 0; z-index: 57; background: #07070c; opacity: 0; transition: opacity 0.35s; color: #fff; }
 .hs.on { opacity: 1; }
 .hs-stage { position: absolute; inset: 0; touch-action: none; } /* drag to sidestep, turn the dial, swipe lanes */

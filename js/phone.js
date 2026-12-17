@@ -186,6 +186,14 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   };
   badge();
   button.addEventListener('click', () => (layer ? close() : open()));
+  // the heist and the bottle party cover the top bar: a spare button floats on top (style.css)
+  const spare = document.createElement('button');
+  spare.type = 'button';
+  spare.className = 'phone-spare';
+  spare.textContent = '📱';
+  spare.setAttribute('aria-label', 'Open your phone');
+  spare.addEventListener('click', () => open());
+  document.body.appendChild(spare);
   addEventListener('keydown', (e) => {
     if (e.code !== 'KeyP' || e.repeat || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
     if (layer) close();

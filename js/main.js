@@ -96,13 +96,15 @@ function pause3dRooms() {
   rodeo?.pause();
   pong?.pause();
   derby?.pause();
+  heist?.pause();
 }
 function resume3dRooms() {
   if (blackjack?.isOpen()) blackjack.resume();
   else if (rodeo?.isOpen()) rodeo.resume();
   else if (pong?.isOpen()) pong.resume();
   else if (derby?.isOpen()) derby.resume();
-  else if (!slots?.isOpen()) wheel.resume();
+  else if (heist?.isOpen()) heist.resume();
+  else if (!slots?.isOpen() && !show?.isOpen()) wheel.resume();
 }
 
 const $ = (id) => document.getElementById(id);
@@ -856,7 +858,7 @@ function spin() {
 
 // 👯 the shared wheel: the room server picked n, and everybody at the table gets it
 function sharedRound(n) {
-  if (document.hidden || !tableIdle()) {
+  if (document.hidden || !tableIdle(bets.size > 0)) { // (with chips down, your phone can be out)
     if (bets.size && !spinning) toast('👯 The shared wheel spun without you. Your chips stayed put.');
     return;
   }
@@ -869,6 +871,7 @@ function sharedRound(n) {
 async function roll(n, budgetMs) {
   setAllIn(false);
   spinning = true;
+  wheel.resume(); // it was paused if your phone is out
   if (!watching) lastBets = new Map(bets);
   hideResult();
   render();
@@ -942,6 +945,7 @@ function settle(n) {
   remember(n);
 
   showResult(n, net, returned);
+  if (phone.isOpen()) toast(`🎡 ${n} ${colorOf(n)}. ${net > 0 ? `You win ${money(net)}` : net < 0 ? `You lose ${money(-net)}` : 'You broke even'}.`);
   dave.onSpin(net);
   if (net > 0) {
     const level = winLevel(net, staked);
@@ -1560,11 +1564,11 @@ phone = createPhone({
     balance -= v;
     render();
   },
-  pause3d: () => pause3dRooms(),
+  // luck doesn't wait for you to finish texting; games of skill (the bull, beer pong, the heist) do
+  pause3d: () => !spinning && !derby.isOpen() && pause3dRooms(),
   resume3d: () => resume3dRooms(),
-  canOpen: () =>
-    !spinning && !fxActive() && !document.querySelector('dialog[open]') && !rodeo?.busy() && !pong?.busy() && !derby?.busy() && !heist?.isOpen() &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-show'].some((c) => document.body.classList.contains(c)),
+  // always, unless you're unconscious, elbow deep in dishes, or watching an ad
+  canOpen: () => !document.querySelector('dialog[open]') && !['bonus-active', 'kitchen-on', 'hangover-on'].some((c) => document.body.classList.contains(c)),
   roomVisible: () => !slots?.isOpen() && !blackjack?.isOpen() && !rodeo?.isOpen() && !pong?.isOpen() && !derby?.isOpen(),
   bannersOn: () => prefs.banners,
   room: () => online?.chat(),
@@ -1692,7 +1696,7 @@ function openPong() {
   if (pong.isOpen()) return;
   if (spinning || fxActive()) return toast('Hold on, the ball is still rolling! 🎡');
   if (bets.size) return toast('Take your chips off the roulette table first. 🍺');
-  if (blackjack.busy() || rodeo.busy() || slots.busy() || derby.busy()) return toast('Finish what you started first. Dave can wait. Dave is always waiting.');
+  if (blackjack.busy() || rodeo.busy() || slots.busy() || derby.busy() || show.isOpen() || heist?.isOpen()) return toast('Finish what you started first. Dave can wait. Dave is always waiting.');
   travelTo('roulette'); // walk out of whatever room you're in
   pong.open();
 }
@@ -1805,7 +1809,7 @@ heist = createHeist({
     render();
   },
   isIdle: tableIdle,
-  canStart: () => !spinning && !fxActive() && !document.querySelector('dialog[open]') && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !derby.busy(),
+  canStart: () => !spinning && !fxActive() && !document.querySelector('dialog[open]') && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !derby.busy() && !show.isOpen(),
   grantHat: () => settings.grant('balaclava'),
   closePhone: () => phone.close(),
   // the heist starts from the roulette floor, wherever your phone was
@@ -1852,7 +1856,7 @@ online = createOnline({
     chips: balance + totalBets(),
     wallet: wallet.cash(),
     place: place(),
-    here: place() === 'roulette' && !document.hidden && !document.body.classList.contains('phone-on'),
+    here: place() === 'roulette' && !document.hidden && (bets.size > 0 || !document.body.classList.contains('phone-on')),
     bets: [...bets],
     goat: goat.has(),
   }),
@@ -1881,8 +1885,9 @@ online = createOnline({
       pong.busy() ? '🍺 Finish the game. Dave is watching your cups.' :
       derby.busy() ? '🏁 The race is on! Stay and scream.' :
       show.isOpen() ? "📺 You're on live TV! Stay where the cameras can see you." :
+      heist.isOpen() ? '🦹 You are in the middle of a robbery.' :
       slots.busy() ? '🐉 Let the reels finish first!' :
-      ['blackjack', 'rodeo'].includes(id) && spinning ? 'Hold on, the ball is still rolling! 🎡' :
+      spinning ? 'Hold on, the ball is still rolling! 🎡' :
       ['blackjack', 'rodeo'].includes(id) && bets.size ? 'Take your chips off the roulette table first. 🃏' :
       '',
     look: () => settings.look(),
