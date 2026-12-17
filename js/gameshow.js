@@ -42,8 +42,9 @@ const PROMPT = ['Grab that wheel and give it a big pull downward! The harder you
  * @param isIdle(ignorePhone)  nothing else is going on at the roulette table
  * @param take(amount, point) / give(amount, point)  chips off and onto your rack
  * @param onOpen / onClose  the studio takes over the screen (pause the wheel, disarm ALL IN)
+ * @param onGoat()  you won a goat: take it home (false if you already have one)
  */
-export function createGameShow({ sound, toast, music, booze, levels, look, daveMet, getBalance, take, give, isIdle, onOpen, onClose }) {
+export function createGameShow({ sound, toast, music, booze, levels, look, daveMet, getBalance, take, give, isIdle, onOpen, onClose, onGoat }) {
   let left = nextDelay(); // seconds at a quiet table until the producers come looking
   let live = false; // from the ON AIR sign to the last chip landing
   let el = null;
@@ -52,7 +53,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
   let launch = null; // the wheel is waiting for a spin: (pegs/s) => void
   let power = null; // the hold-to-spin button: { t0, raf }
   let answer = null; // a choice card is up: (id) => void
-  let goat = false; // you won a goat tonight (it stays at the studio)
+  let goat = false; // you won a goat tonight (it comes home with you, if you don't have one)
 
   const $ = (s) => el.querySelector(s);
   const reduced = () => document.body.classList.contains('reduce-motion');
@@ -296,7 +297,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
       celebrate({ net, level, origin: { x: innerWidth / 2, y: innerHeight * 0.4 } });
     } else if (bankrupt) youDied({ lost: stake });
     else if (played) toast(payout ? `📺 You won ${money(payout)} on live TV. Your buy-in was ${money(stake)}. Showbiz!` : "📺 Dave's IOU has been added to your collection.");
-    if (goat) setTimeout(() => toast('🐐 The goat stays at the studio. It has a better contract than you.'), 3500);
+    if (goat) setTimeout(() => onGoat?.() || toast('🐐 You already have a goat, so this one stays at the studio. It has a better contract than you.'), 3500);
     live = false;
     left = nextDelay();
   }
