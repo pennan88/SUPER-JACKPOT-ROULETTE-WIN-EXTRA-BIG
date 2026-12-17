@@ -177,7 +177,9 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
       const k = `${room.deal}:${e.id}`;
       if (known.has(k)) continue;
       known.add(k);
-      if (e.id !== myId && (!el || phase !== 'bet')) toast(`🏁 ${e.owner} entered ${e.name} in the goat derby! ${Math.ceil(room.left / 1000)} s`);
+      if (e.id === myId) continue;
+      toast(`🏁 ${e.owner} entered ${e.name} in the goat derby! ${Math.ceil(room.left / 1000)} s`);
+      if (el && phase === 'bet') say(`New challenger! ${e.owner} brings ${e.name} to the line!`);
     }
     const q = JSON.stringify([room.phase, room.entrants]);
     const moved = q !== queueKey; // (most snapshots are just somebody's chips)
@@ -260,7 +262,7 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     const brd = $('.gt-board');
     brd.hidden = phase !== 'bet';
     brd.innerHTML = `<div class="gt-bhead"><span>${odds ? "🏁 Tonight's field" : '🧮 The bookie is doing sums…'}</span><small>${odds ? 'WIN' : ''}</small><small>${odds ? 'PLACE' : ''}</small></div>${rows.join('')}`;
-    brd.querySelectorAll('.gt-who').forEach((n, i) => (n.textContent = (field[i].you ? '🐐 ' : '') + field[i].name + (field[i].owner && !field[i].you ? ` (${field[i].owner}'s)` : '')));
+    brd.querySelectorAll('.gt-who').forEach((n, i) => (n.textContent = field[i].you ? `🐐 YOU · ${field[i].name}` : field[i].owner ? `👤 ${field[i].owner}'s ${field[i].name}` : field[i].name));
     $('.gt-chips').hidden = phase !== 'bet';
     $('.gt-chips').innerHTML = CHIPS.map((v) => `<button type="button" class="bj-chip pchip c${v}${chip === v ? ' gt-pick' : ''}" data-chip="${v}" aria-label="Bet ${money(v)} a tap">${v}</button>`).join('');
     const g = goat.has() ? goat.get() : null;
@@ -379,7 +381,7 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
   function cheerButton() {
     const b = $('.gt-cheer');
     const r = race?.runners[mine()];
-    if (!b || !r) return;
+    if (!b || !r || shared) return; // online it's 📣 SCREAM: no count, never runs out
     const off = !(r.cheers > 0 && r.cool <= 0 && countdown <= 0);
     if (b.disabled !== off) b.disabled = off;
     const n = b.querySelector('b');

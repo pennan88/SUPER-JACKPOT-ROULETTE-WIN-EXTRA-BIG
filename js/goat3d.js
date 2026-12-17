@@ -445,6 +445,29 @@ export class DerbyTrack extends Stage3D {
         g.root.add(a);
         g.arrow = a;
       }
+      // a name tag over every player's goat, so you can tell whose is whose (computer goats go nameless)
+      if (r.you || r.owner) {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 64;
+        const x = c.getContext('2d');
+        const label = r.you ? 'YOU' : r.owner;
+        x.font = '800 34px Inter, system-ui, sans-serif';
+        const w = Math.min(248, x.measureText(label).width + 28);
+        x.fillStyle = r.you ? '#ffd23f' : r.color || '#ffffff';
+        x.beginPath();
+        x.roundRect((256 - w) / 2, 8, w, 48, 24);
+        x.fill();
+        x.fillStyle = '#1a1020';
+        x.textAlign = 'center';
+        x.textBaseline = 'middle';
+        x.fillText(label, 128, 33, 236);
+        const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: texFrom(c, this.renderer), depthTest: false, transparent: true }));
+        tag.scale.set(1.2, 0.3, 1);
+        tag.position.y = r.you ? 2.15 : 1.75;
+        tag.renderOrder = 10;
+        g.root.add(tag);
+      }
       this.scene.add(g.root);
       return g;
     });

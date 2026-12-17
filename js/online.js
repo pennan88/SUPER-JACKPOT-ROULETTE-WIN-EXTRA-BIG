@@ -174,8 +174,12 @@ export function createOnline({ bar, store, sound, toast, phone, state, onRound, 
   setInterval(tick, TICK);
   document.addEventListener('visibilitychange', tick); // don't let the table wait for a hidden tab
 
+  let feedSeen = null; // the newest feed id we've shown; null until the first snapshot (no toasts for old news)
   function got(r) {
     room = r;
+    const fresh = (r.feed || []).filter((f) => feedSeen !== null && f.id > feedSeen && (f.type === 'joined' || f.type === 'left'));
+    feedSeen = Math.max(feedSeen ?? 0, ...(r.feed || []).map((f) => f.id || 0));
+    for (const f of fresh.reverse()) if (f.name !== me.name) toast(f.type === 'joined' ? `👋 ${f.name} walked into the room` : `🚪 ${f.name} went home`);
     endsAt = performance.now() + r.left;
     // a round we haven't seen, that only just started (not one we walked in on)
     if (r.phase === 'spin' && r.round !== seen) {

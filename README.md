@@ -294,6 +294,8 @@ Get Drunk 🥴 and your phone starts texting people by itself. Mom. Grandma. You
 ### 🐐 RAISE THE GOAT
 Win a goat on live TV, or buy one off Grandma's cousin Earl for $10. Open **📱 → 🐐 Goat**: feed it hay, cookies or a casino chip (it eats the chip), pet it, nap it, train it with a timing drill, put a tiny top hat on it. It can't die. It just gets grumpy and refuses to race. Then take it out back to the **🏁 GOAT DERBY**: six goats, one parking lot, a commentator who has seen things. Bet to win or place, enter your own goat and **scream at it** (Space). Sometimes it stops to eat the finish ribbon. Sometimes Dave runs onto the track.
 
+**🏁 Race your friends.** In a 👯 room, the Goat Derby is the *room's* derby, on the same room server: queue your goat, and your friends' goats line up next to it (computer goats fill the gaps). Everybody watches the same race, with a name tag over every friend's goat, bets on anybody's goat, and finds out together exactly whose goat ate the ribbon. You also get a heads-up when someone walks into your room. No live cheering online: give your goat a 🗣️ pep talk before the start instead.
+
 ### 👛 THE WALLET & ⭐ LEVELS
 Fake cards buy chips, not crowns. The store only takes money from your **👛 wallet** (top bar; tap it to open the 🏦 Bank), and you fill it by **cashing out** casino chips in the Bank at **$10 in chips = $1 in the wallet**, up to a **daily limit** of wallet money ($300 at level 1, +$100 per level, resets at midnight). Watch the bills fly into a 3D leather wallet.
 
