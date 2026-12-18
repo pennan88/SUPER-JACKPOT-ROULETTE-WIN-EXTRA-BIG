@@ -374,6 +374,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       pos: cleanPos(b.pos),
       look: cleanLook(b.look),
       gun: b.gun === true, // 🔫 holding the golden gun (others see it in their hand)
+      phone: b.phone === true, // 📱 on their phone (others see it up in front of their face)
       down: b.down === true, // 💀 lying on the carpet
       swing: Number.isInteger(b.swing) && b.swing >= 0 ? b.swing % 1000 : 0, // 👊 punches thrown (a new one: they swing)
       game: cleanGame(b.game),

@@ -38,6 +38,7 @@ export class FirstPerson {
     this.bob = 0;
     this.locked = false;
     this.blocked = () => false; // set by main.js: something else has the screen
+    this.legsFree = () => false; // …but your feet are still yours (main.js: the phone)
     this.onPick = () => {};     // (ray, button) a click on the world
     this.onAim = () => {};      // (ray | null) every frame: what you're looking at
     this.ray = new THREE.Raycaster();
@@ -424,15 +425,16 @@ export class FirstPerson {
 
   update(dt) {
     const blocked = this.syncBlocked();
+    const still = blocked && !this.legsFree(); // (on your phone: the mouse is gone, the keys still walk)
 
     const k = this.keys;
     let fx = 0;
     let fz = 0;
-    if (!blocked && this.frozen) {
+    if (!still && this.frozen) {
       // sat at a game (world.js): no walking off, and the arrows are the game's; Q / E turn your head
       this.route = null;
       this.yaw += ((k.has('KeyQ') ? 1 : 0) - (k.has('KeyE') ? 1 : 0)) * 1.6 * dt;
-    } else if (!blocked) {
+    } else if (!still) {
       if (k.has('KeyW') || k.has('ArrowUp')) fz += 1;
       if (k.has('KeyS') || k.has('ArrowDown')) fz -= 1;
       if (k.has('KeyA')) fx -= 1;
@@ -449,7 +451,7 @@ export class FirstPerson {
     // walking somewhere by itself (the Map): head for the next point, turning to face the way
     let auto = false;
     let toward = null; // (walking by itself: straight at the next point, so it can never orbit it)
-    if (this.route?.length && !blocked && !this.frozen) {
+    if (this.route?.length && !still && !this.frozen) {
       const p = this.route[0];
       const dx = p.x - this.pos.x;
       const dz = p.z - this.pos.z;
