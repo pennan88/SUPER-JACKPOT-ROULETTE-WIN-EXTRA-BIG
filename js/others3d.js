@@ -26,6 +26,7 @@ import { figure, pose, knockOver, AV_EYE, AV_SOLE, AV_K } from './you3d.js';
 import { buildRevolver } from './brawl.js';
 import { DEAD_MS } from './brawl-math.js';
 
+const JAB = 0.32; // s: a punch out and back
 const SAT = 1; // pos[4]: on a game's stool
 const AT_SPOT = 2; // pos[4]: stood at a game's spot (the end of the pong table)
 
@@ -132,7 +133,7 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
         const a = figure(o.look || undefined);
         const tag = nameTag(o.name || 'Somebody', colorOf(o.id));
         W.scene.add(a.root, tag);
-        p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: yaw + Math.PI, phase: 0, sit: 0, guest: null, fall: 0, knock: null, gun: null };
+        p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: yaw + Math.PI, phase: 0, sit: 0, guest: null, fall: 0, knock: null, gun: null, swing: o.swing, jab: 9 };
         people.set(o.id, p);
       }
 
@@ -143,8 +144,9 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
       // too and got to the 👯 room first
       const mineToo = at && (at.sitting || at.seat > 0.5);
       if (at?.room && !at.room.guestSeat && (!mineToo || o.id < me) && !taken.has(at)) taken.set(at, o.name || 'Somebody');
+      at?.room?.watch?.(o.game, o.name || 'A friend', o.look); // 🎲 their reels on the machine (slots.js), them on the bull (rodeo3d.js)
       const wing = how === SAT ? at : null;
-      const lent = wing?.room?.guestSeat?.(o.id) ?? null;
+      const lent = wing?.room?.guestSeat?.(o.id, o.game, o.name || 'A friend') ?? null; // (their stool: o.game.seat)
       if (p.guest && p.guest !== (lent ? wing.room : null)) unseat(p, o.id);
       let rot;
       let sit = 0;
@@ -181,6 +183,7 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
       const walk = p.sit > 0.5 ? 0 : Math.min(1, speed / 22);
       if (walk > 0.05) p.phase += dt * (3 + speed * 0.16);
       const r = p.a.root;
+      r.visible = !(o.game?.g === 'rodeo' && at?.room?.ghost); // (on the bull, that's them: rodeo3d.js watch)
       r.position.copy(p.at);
       r.rotation.y = p.rot;
       pose(p.a, t + o.id, { walk, phase: p.phase, sit: p.sit });
@@ -194,6 +197,13 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
       }
       if (p.gun) p.gun.visible = !!o.gun;
       if (o.gun && p.sit < 0.5) p.a.armR.g.rotation.x = -1.45;
+      // 👊 they swung (or fired): a jab straight out and back, or the gun kicking up
+      if (o.swing !== p.swing) (p.swing = o.swing), (p.jab = 0);
+      if ((p.jab += dt) < JAB) {
+        const k = Math.sin((p.jab / JAB) * Math.PI);
+        if (o.gun) p.a.armR.g.rotation.x = -1.45 - k * 0.6;
+        else p.a.armR.g.rotation.x = -1.55 * k;
+      }
       // 💥 knocked about: a punch rocks them, a bullet (or their own word that they're down) lays them flat
       const kn = p.knock;
       if (kn && (kn.t += dt) > 6) p.knock = null;
@@ -219,6 +229,11 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
     knock(id, kind) {
       const p = people.get(id);
       if (p) p.knock = { kind, t: 0 };
+    },
+    /** …and one of them threw it: swing now (their own word that they did comes half a second later) */
+    swung(id) {
+      const p = people.get(id);
+      if (p && p.jab > JAB) p.jab = 0;
     },
   };
 }

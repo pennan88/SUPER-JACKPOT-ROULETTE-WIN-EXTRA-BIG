@@ -209,6 +209,21 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
 
   let betIdx = 1;
   let busy = false;
+  // 🎲 friends see what you get: your grid and your last win (others3d.js → watch() on their machine)
+  let lastWin = 0;
+  let watched = '';
+  const onStool = () => !!machine.wing && (machine.wing.sitting || machine.wing.seat > 0.5);
+  const shared = () => (open && onStool() ? { g: 'slots', grid: machine.cells.map((col) => col.map((o) => o?.userData.id || 'jade')), win: lastWin } : null);
+  /** A friend's on this machine in their own game: the reels show what they've got (unless you're playing) */
+  machine.watch = (game, name) => {
+    if (game?.g !== 'slots' || busy || moving || onStool()) return;
+    const now = JSON.stringify(game);
+    if (now === watched) return;
+    const fresh = watched && JSON.parse(watched).win !== game.win;
+    watched = now;
+    machine.setGrid(game.grid.map((col) => col.map((id) => (machine.kinds[id] ? id : 'jade'))));
+    if (fresh && game.win) setMsg(`${name.toUpperCase()} WON ${money(game.win)}!`);
+  };
   let open = false;
   let moving = false;
   let free = 0;
@@ -688,6 +703,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     if (!isFree) onBet?.(win > bet ? 'win' : win < bet ? 'loss' : 'push', bet, win / bet);
     if (isFree) freeWin += win;
     setWin(win);
+    lastWin = win;
     const x = win / bet;
     if (win) {
       const level = x >= 50 ? 3 : x >= 20 ? 2 : x >= 8 ? 1 : 0;
@@ -1131,5 +1147,6 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     /** mid-spin (or mid-walk): you can't leave yet */
     busy: () => busy || moving,
     refresh: renderDisplay,
+    shared,
   };
 }

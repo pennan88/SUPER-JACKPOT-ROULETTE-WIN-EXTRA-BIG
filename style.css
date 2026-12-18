@@ -4542,6 +4542,8 @@ body.bw-dying .bw-dead { display: flex; animation: bwIn 0.6s ease-out; }
 body.bw-dying .fp-cross, body.bw-dying .fp-aim { visibility: hidden; }
 .bw-btn { position: absolute; right: 18px; bottom: 110px; width: 64px; height: 64px; border-radius: 50%; border: 2px solid rgba(255, 244, 214, 0.6); background: rgba(20, 6, 14, 0.6); font-size: 30px; pointer-events: auto; touch-action: manipulation; }
 .bw-btn[hidden] { display: none; }
+.bw-cam { position: fixed; bottom: 184px; width: 52px; height: 52px; font-size: 24px; z-index: 5; }
+body.phone-on .bw-cam { display: none; }
 @media (prefers-reduced-motion: reduce) { .bw-flash.on, body.bw-dying .bw-dead { animation: none; } }
 
 /* ---------- ⌨️ the controls card, top right under the bar (js/controls.js) and the crosshair on the consoles ----------

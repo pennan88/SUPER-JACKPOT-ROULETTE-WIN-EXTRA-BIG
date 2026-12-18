@@ -11,6 +11,7 @@
 
 import * as THREE from 'three';
 import { EYE_H, FLOOR, allWings, frameHooks, here, toWorld, world } from './world.js';
+import { view } from './you3d.js';
 import { aimAt, punchAt, gunState, takeGun, fired, dropped, clock, hurt, healed, deathLines, HP, BULLETS, DEAD_MS, SAFE_MS } from './brawl-math.js';
 
 /** The hidden room (main.js adds it before the hall's built): through the wall in the hall's
@@ -221,10 +222,12 @@ export function startBrawl({ store, sound, toast, look, people, knock, onDie, ha
   // in no state to fight: sat at a game, on the phone, in a scene of your own, or dead
   const busy = () => deadT >= 0 || fp.blocked() || fp.frozen || allWings().some((w) => w.seat > 0.02);
 
+  let swings = 0;
   function punch() {
     if (busy() || cool > 0) return;
     cool = 0.45;
     punchT = 0.001;
+    swings = (swings + 1) % 1000; // (friends see you swing, hit or miss: others3d.js)
     const list = targets();
     const i = punchAt(fp.pos, fp.yaw, list, PUNCH_REACH);
     if (i < 0) return whoosh();
@@ -238,6 +241,7 @@ export function startBrawl({ store, sound, toast, look, people, knock, onDie, ha
     cool = 0.5;
     recoil = 1;
     flashT = 0.06;
+    swings = (swings + 1) % 1000; // (with the gun out, friends see a bang, not a jab)
     bang();
     const list = targets();
     const o = ray.ray.origin;
@@ -369,7 +373,7 @@ export function startBrawl({ store, sound, toast, look, people, knock, onDie, ha
     const phoneUp = body.classList.contains('phone-on');
     if (punchT > 0) punchT = punchT + dt / 0.28 >= 1 ? 0 : punchT + dt / 0.28;
     recoil = Math.max(0, recoil - dt * 5);
-    vm.visible = deadT < 0 && !phoneUp && !busy() && (drawn || punchT > 0);
+    vm.visible = deadT < 0 && !phoneUp && !busy() && !view.third && (drawn || punchT > 0); // (in third person it'd float in mid-air)
     if (vm.visible) {
       const l = look();
       const key = (l.skin || '') + (l.shirt || '');
@@ -401,7 +405,7 @@ export function startBrawl({ store, sound, toast, look, people, knock, onDie, ha
     /** everybody you could hit right now, where they are (for poking at from the console) */
     targets,
     /** what the room sees of you (online.js): the gun in your hand, you on the carpet */
-    state: () => ({ gun: gun().where === 'hand' && drawn, down: deadT >= 0 }),
+    state: () => ({ gun: gun().where === 'hand' && drawn, down: deadT >= 0, swing: swings }),
     /** a ray from your eyes: the painting, or the gun on its stand → { brawl, label, distance } */
     pick(ray) {
       if (hall && !openUntil && here() !== wing) {

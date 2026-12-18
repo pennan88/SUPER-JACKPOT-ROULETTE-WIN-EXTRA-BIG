@@ -4,7 +4,12 @@
 
 import * as THREE from 'three';
 import { buildAvatar, disposeAvatar } from './avatar.js';
-import { EYE_H, FLOOR, allWings, frameHooks, world } from './world.js';
+import { EYE_H, FLOOR, allWings, frameHooks, world, wingAt } from './world.js';
+
+/** 🎥 B: see yourself from behind (third person) while you walk about. Any game puts you back in your own eyes. */
+export const view = { third: false };
+const BACK = EYE_H * 0.95; // how far behind you the camera sits
+const LIFT = EYE_H * 0.2;
 
 // an avatar (avatar.js units): its eyes are this far over its hips (the root), its soles this far under
 export const AV_EYE = 2.0;
@@ -21,9 +26,9 @@ export function figure(look, { head = true } = {}) {
     if (o.isMesh) o.castShadow = true;
   });
   if (!head) {
-    a.head.visible = false;
-    // the neck, the hood, the collar: right under your eyes, you'd see their insides
-    for (const m of a.body.children) if (m !== a.head && m.position.y >= 1.45 && !m.isGroup) m.visible = false;
+    // the neck, the hood, the collar: right under your eyes, you'd see their insides (back on in third person)
+    a.top = [a.head, ...a.body.children.filter((m) => m !== a.head && m.position.y >= 1.45 && !m.isGroup)];
+    for (const m of a.top) m.visible = false;
   }
   return a;
 }
@@ -57,6 +62,14 @@ export function knockOver(root, fall, wobble, k) {
  * Your body. look(): your current style (it's rebuilt when you change clothes).
  * hidden(): true while something else is you (the phone's selfie, the dream, an overlay).
  */
+// is (x, z) inside a wall or a pillar (fpcontrols.js shapes; a stool or a table the camera just goes
+// over), with a little room for the lens
+function inside(c, p) {
+  if (c.circle) return c.circle[2] >= 2.5 && Math.hypot(p.x - c.circle[0], p.z - c.circle[1]) < c.circle[2] + 0.8;
+  const [cx, cz, hw, hd] = c.rect;
+  return Math.min(hw, hd) <= 1.6 && Math.abs(p.x - cx) < hw + 0.8 && Math.abs(p.z - cz) < hd + 0.8;
+}
+
 export function startBody({ look, hidden = () => false }) {
   const W = world();
   let a = null;
@@ -91,6 +104,7 @@ export function startBody({ look, hidden = () => false }) {
     // which game has you, if any: on its stool you sit; anywhere else (the bull, a TV studio, the
     // pong table's own view) your body is somebody else's business
     const w = allWings().find((x) => x.seat > 0.02);
+    if (w) view.third = false; // a game has you: your own eyes again
     const onStool = !!(w && w.seatSpot);
     const standing = !onStool || w.seatStand; // (a spot you stand at: the pong table, the bull's block)
     a.root.visible = !hidden() && (!w || onStool);
@@ -116,6 +130,22 @@ export function startBody({ look, hidden = () => false }) {
     phase += dt * (3 + speed * 0.16) * (walk > 0.05 ? 1 : 0);
     sit += ((onStool && !standing && w.seat > 0.5 ? 1 : 0) - sit) * Math.min(1, dt * 6);
     pose(a, performance.now() / 1000, { walk, phase, sit });
+
+    // 🎥 third person: the camera steps back behind you (not through a wall), and there's your head
+    const third = view.third && !w && !phoneUp && !W.fp.frozen;
+    for (const m of a.top) m.visible = third;
+    if (!third) return;
+    const room = wingAt(p);
+    const solid = [...W.fp.colliders, ...(W.fp.extra?.() ?? [])];
+    let back = 0;
+    for (let d = 1; d <= BACK; d += 1) {
+      tmp.set(p.x - fwd.x * d, 0, p.z - fwd.z * d);
+      if (wingAt(tmp) !== room || solid.some((c) => inside(c, tmp))) break;
+      back = d;
+    }
+    cam.position.addScaledVector(fwd, -back * 0.85);
+    cam.position.y += LIFT * (back / BACK);
+    cam.updateMatrixWorld();
   });
 
   return {

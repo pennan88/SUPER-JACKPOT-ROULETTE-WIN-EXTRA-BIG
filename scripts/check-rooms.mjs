@@ -83,6 +83,21 @@ for (const [pos, want] of [
   await sent(nb);
   assert.equal(bo().gun, false); // only a real true
   assert.equal(bo().down, true);
+  // 🎲 what they're playing: only the shapes that are drawn, nothing else
+  await b.post('state', { name: 'Bo', ...seat, swing: 7, game: { g: 'bj', seat: 60, bet: 25.4, hands: [['AS', '10H', '<b>'], 'x'], extra: 1 } });
+  await sent(a.seen.length);
+  await until('the game', () => bo().game?.g === 'bj');
+  assert.deepEqual(bo().game, { g: 'bj', seat: 60, bet: 25, hands: [['AS', '10H'], []] });
+  assert.equal(bo().swing, 7);
+  for (const [game, want] of [
+    [{ g: 'bj', seat: 45 }, null], // no such stool
+    [{ g: 'slots', grid: [['jade', 'DRAGON', 5]], win: -3 }, { g: 'slots', grid: [['jade', 'jade', 'jade']], win: 0 }],
+    [{ g: 'rodeo', ride: true, stage: 9, lean: -4, off: 2 }, { g: 'rodeo', ride: true, stage: 2, lean: -1, off: 0 }],
+    [{ g: 'poker' }, null],
+  ]) {
+    await b.post('state', { name: 'Bo', ...seat, game });
+    await until(JSON.stringify(game), () => JSON.stringify(bo().game) === JSON.stringify(want));
+  }
   await b.post('state', { name: 'Bo', ...seat });
   const ida = b.room.players.find((p) => p.name !== 'Bo').id;
   const idb = bo().id;

@@ -61,6 +61,19 @@ const cleanBets = (v) =>
     .slice(0, 160)
     .filter((b) => Array.isArray(b) && /^[a-z]{1,6}\d{0,2}(-\d{1,2})?$/.test(b[0]) && num(b[1]) > 0)
     .map(([key, amount]) => [key, num(amount)]);
+// 🎲 what you're playing, so friends see it at your seat: your blackjack stool, cards and bet; Dragon
+// Rush's grid; you on the bull (and coming off it). Small and plain: card codes, symbol ids, numbers
+const SEATS = new Set([82, 60, 0, -60, -82]); // js/blackjack3d.js SEAT_ANGLES
+const CARD = /^(10|[2-9AJQK])[SHDC]$/;
+const list = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
+const unit = (v, lo = -1) => (Number.isFinite(v) ? Math.round(Math.max(lo, Math.min(1, v)) * 100) / 100 : 0);
+const cleanGame = (g) => {
+  if (g?.g === 'bj' && SEATS.has(g.seat))
+    return { g: 'bj', seat: g.seat, bet: Math.max(0, num(g.bet)), hands: list(g.hands, 4).map((h) => list(h, 12).filter((c) => CARD.test(c))) };
+  if (g?.g === 'slots') return { g: 'slots', grid: list(g.grid, 7).map((col) => list(col, 7).map((s) => (/^[a-z]{1,12}$/.test(s) ? s : 'jade'))), win: Math.max(0, num(g.win)) };
+  if (g?.g === 'rodeo') return { g: 'rodeo', ride: g.ride === true, stage: Math.max(0, Math.min(2, num(g.stage))), lean: unit(g.lean), off: g.off === 1 || g.off === -1 ? g.off : 0 };
+  return null;
+};
 // 🐐 goats: names as in js/goat-math.js cleanName (no markup characters, ever), stats 0…100
 const goatName = (v) => String(v ?? '').replace(/[<>&"'`\\\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 18).trim() || 'Goat';
 const stat = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v * 100) / 100)) : 0);
@@ -362,6 +375,8 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       look: cleanLook(b.look),
       gun: b.gun === true, // 🔫 holding the golden gun (others see it in their hand)
       down: b.down === true, // 💀 lying on the carpet
+      swing: Number.isInteger(b.swing) && b.swing >= 0 ? b.swing % 1000 : 0, // 👊 punches thrown (a new one: they swing)
+      game: cleanGame(b.game),
     };
     if (fresh) news(r, p, { type: 'joined' });
     for (const e of (Array.isArray(b.news) ? b.news : []).slice(0, 5)) {

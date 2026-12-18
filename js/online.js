@@ -29,7 +29,8 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
  * @param phone    () => the phone
  * @param look     () => your character's look (people in the room see it, in the list and walking round the 3D casino)
  * @param state    () => { chips, wallet, place, here (at the roulette table, looking at it), bets: [[key, amount]],
- *                  pos (in the 3D casino: others3d.js whereAmI()), gun, down (💥 brawl.js) }
+ *                  pos (in the 3D casino: others3d.js whereAmI()), gun, down, swing (💥 brawl.js),
+ *                  game (🎲 what you're playing, for friends' screens: blackjack.js, slots.js, rodeo.js shared()) }
  * @param onRound  (n, { late, ride }) => the shared wheel is spinning, and it lands on n. late: ms since the
  *                 ball went (catch up); ride: you were in the room before it went (your chips can be on it)
  * @param onTick   () => repaint the SPIN button
@@ -188,7 +189,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     paintBar();
     if (posting || performance.now() < holdUntil) return;
     const s = state();
-    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: !!s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, down: !!s.down };
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: !!s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, down: !!s.down, swing: s.swing | 0, game: s.game ?? null };
     const now = JSON.stringify(body);
     if (now === sent && !news.length) return;
     const telling = news.splice(0, 5);

@@ -4,7 +4,7 @@
 // a hot/cold table, a waiter with free drinks, a high-limit table… and a pit boss who doesn't
 // like card counters.
 
-import { BlackjackTable, SPOTS, SEAT_ANGLES, MAX_HANDS, MY_STOOL } from './blackjack3d.js';
+import { BlackjackTable, SPOTS, SEAT_ANGLES, MAX_HANDS, MY_STOOL, stoolAt } from './blackjack3d.js';
 import { DEFAULT_LOOK, BASE } from './avatar.js';
 import { celebrate, winLevel } from './fx.js';
 import { emit } from './events.js';
@@ -198,12 +198,17 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   let visitors = []; // the waiter, the pit boss: { kind, name, t3, bubble, tag, offer }
   let walkedAway = false; // you got up mid-hand: you stand on what you've got, and the dealer plays it out
   const seats = SEAT_ANGLES.map((deg) => ({ deg, bot: null }));
+  // 🪑 the stool you're on (the middle one till you pick another: setSeat). In the casino you're only
+  // on it once you've sat down; till then any regular can have it
+  let myDeg = 0;
+  const sat = () => !table?.wing || table.wing.sitting || table.wing.seat > 0.5;
+  const mineAt = (seat) => seat.deg === myDeg && sat();
 
   const $ = (s) => el.querySelector(s);
   const seated = () => seats.map((s) => s.bot).filter((b) => b && b.ready && !b.leaving);
   const inHand = () => seated().filter((b) => b.hand);
-  const rightOf = () => inHand().filter((b) => b.deg > 0).sort((a, b) => b.deg - a.deg); // dealt before you
-  const leftOf = () => inHand().filter((b) => b.deg < 0).sort((a, b) => b.deg - a.deg); // after you
+  const rightOf = () => inHand().filter((b) => b.deg > myDeg).sort((a, b) => b.deg - a.deg); // dealt before you
+  const leftOf = () => inHand().filter((b) => b.deg < myDeg).sort((a, b) => b.deg - a.deg); // after you
   const drunk = () => booze?.level?.() || 0;
   const hot = () => heat >= 3;
 
@@ -263,7 +268,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   }
 
   function join(seat, walkIn = true) {
-    if (!table || seat.bot || isGuests(seat)) return;
+    if (!table || seat.bot || isGuests(seat) || mineAt(seat)) return;
     const used = new Set(seats.map((s) => s.bot?.name));
     const who = pick(REGULARS.filter((r) => !used.has(r.name)));
     if (!who) return;
@@ -304,13 +309,19 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   // At your table they get one of the other players' stools instead: a free one if there is one;
   // otherwise whoever's on it gets up as soon as they're not in a hand (the friend waits behind
   // the stool till then). No regular sits down on a friend's stool.
-  const guests = new Map(); // friend → { seat, seen }
+  // 🎲 A friend whose browser says which stool they're on (game.seat) gets that very stool, with
+  // their cards and their bet on the felt in front of it.
+  const guests = new Map(); // friend → { seat, seen, name, shown }
   const isGuests = (seat) => [...guests.values()].some((g) => g.seat === seat);
-  function guestSeat(key) {
+  function guestSeat(key, game = null, name = 'A friend') {
     if (!table) return null; // (closing)
     const now = performance.now();
-    for (const [k, g] of guests) if (now - g.seen > 2000) guests.delete(k); // gone without a word
+    for (const [k, g] of guests) if (now - g.seen > 2000) guestGone(k); // gone without a word
     let g = guests.get(key);
+    const want = game?.g === 'bj' ? seats.find((s) => s.deg === game.seat) : null;
+    if (want && mineAt(want)) return null; // (both on the one stool in the same breath: drawn beside you)
+    if (want && g && g.seat !== want) guestGone(key), (g = null);
+    if (!g && want) guests.set(key, (g = { seat: want, seen: now }));
     if (!g) {
       const open = seats.filter((s) => !isGuests(s));
       const seat = open.find((s) => !s.bot) || open.find((s) => s.bot.leaving) || open.find((s) => phase === 'bet' || !s.bot.hand) || open[0];
@@ -318,10 +329,56 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
       guests.set(key, (g = { seat, seen: now }));
     }
     g.seen = now;
+    g.name = name;
+    showGuest(g, game?.g === 'bj' ? game : null);
     const b = g.seat.bot;
     if (b && b.ready && !b.leaving && phase === 'bet') leave(g.seat);
     return { ...table.seatFor(g.seat.deg), free: !b };
   }
+
+  // their cards and their chips, as their own browser has them (redrawn only when they change)
+  function showGuest(g, game) {
+    const key = game ? JSON.stringify([game.bet, game.hands]) : '';
+    if (key === g.shown) return;
+    g.shown = key;
+    const deg = g.seat.deg;
+    table.setStack('friend' + deg, game?.bet || 0, SPOTS.seatBet(deg));
+    table.showCards?.('friend' + deg, (game?.hands || []).flat().slice(0, 8), deg);
+  }
+  function guestGone(key) {
+    const g = guests.get(key);
+    if (g && table) showGuest(g, null);
+    guests.delete(key);
+  }
+
+  // 🪑 the stools, for walking up and sitting on one (world.js seatPick): who's on each
+  const seatList = () =>
+    seats.map((s) => ({
+      at: stoolAt(s.deg),
+      key: s.deg,
+      taken: (s.bot && !s.bot.leaving && s.bot.name) || [...guests.values()].find((g) => g.seat === s)?.name || null,
+    }));
+  /** You sat down on the stool at `deg`: your eyes, cards, chips and the rail's console move there. */
+  function setSeat(deg) {
+    if (!table || deg === myDeg) return;
+    myDeg = deg;
+    table.setSeat(deg);
+    const rail = view3d?.pins?.find((p) => p.sel === '.bj-bar');
+    if (rail?.world) {
+      const v = stoolAt(deg);
+      const r = (deg * Math.PI) / 180;
+      // (the middle stool's console sits 0.86 in front of it: the same, turned to face this one)
+      rail.at = [v.x - Math.sin(r) * 0.86, -0.27, v.z - Math.cos(r) * 0.86];
+      view3d.reanchor();
+    }
+    if (bet && phase === 'bet') table.setStack('pending', bet, SPOTS.bet(0, 1));
+    render();
+  }
+  /** 🎲 what your friends see you playing: your stool, your cards, your chips */
+  const shared = () =>
+    el && table?.wing && sat() && (table.wing.sitting || table.wing.seat > 0.5)
+      ? { g: 'bj', seat: myDeg, bet: phase === 'bet' ? bet : hands.reduce((a, h) => a + h.bet, 0), hands: hands.map((h) => h.cards.map((c) => c.rank + c.suit)) }
+      : null;
 
   /** Between hands: someone might leave, someone might sit down. */
   function churn(pLeave = 0.22, pJoin = 0.35) {
@@ -539,6 +596,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     } else if (typeof target === 'number') {
       const h = hands[target];
       to = SPOTS.hand(target, hands.length, h.cards.length);
+      rot = SPOTS.myRot();
       h.cards.push(card);
     } else {
       to = SPOTS.seatCard(target.deg, target.hand.cards.length);
@@ -1158,7 +1216,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     if (w && !(w.inside && w.seat > 0.5))
       return [
         ['WASD', 'walk round the table · Shift runs'],
-        ['Click / F', 'sit on the gold stool'],
+        ['Click / F', 'sit on a free stool (V: make one free)'],
         ['Mouse', 'look around'],
       ];
     if (phase === 'bet')
@@ -1235,7 +1293,10 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     else table.onFrame = () => placeLabels();
     // 👯 a friend sat at this table in their own game: which stool they're on in yours (others3d.js)
     table.guestSeat = guestSeat;
-    table.guestGone = (key) => guests.delete(key);
+    table.guestGone = guestGone;
+    table.seats = seatList; // 🪑 sit on whichever stool's free (world.js)
+    table.takeSeat = setSeat;
+    myDeg = 0;
     table.controls = controls; // (the controls card in the corner reads this)
     view3d = immerse(table, el, {
       // 🚶 walk up to the table and sit on the free stool (the gold one): the game's view is you, sat
@@ -1267,7 +1328,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     side = { pairs: 0, trips: 0 };
     heat = 0;
     // a couple of regulars are already sitting there
-    const n = 1 + Math.floor(Math.random() * 3);
+    // (or nobody: some nights it's just you and the dealer)
+    const n = Math.floor(Math.random() * 5);
     [...seats].sort(() => Math.random() - 0.5).slice(0, n).forEach((s) => join(s, false));
     lastBet = Math.max(lastBet, T.min);
     bet = Math.min(lastBet, Math.floor(getBalance()));
@@ -1316,6 +1378,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     /** mid-hand (or being walked out): you can't leave yet */
     busy: () => !!el && phase !== 'bet',
     refresh: render,
+    shared,
     /** 💥 brawl.js: the regulars sat here between hands. Punched, they're cross; shot at, they're gone */
     people: () =>
       table?.wing && phase === 'bet'
@@ -1329,8 +1392,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
               hit(kind) {
                 const bot = s.bot;
                 if (!bot || bot.leaving) return;
-                if (kind === 'shot') leave(s);
-                else table.botGesture(bot.t3, 'facepalm', 1.4);
+                // shot at, or punched: either way they've had enough of this table, and the stool's free
+                leave(s);
                 botSay(bot, line(kind === 'shot' ? OUCH.botShot : OUCH.botPunch), 2400);
               },
             }))

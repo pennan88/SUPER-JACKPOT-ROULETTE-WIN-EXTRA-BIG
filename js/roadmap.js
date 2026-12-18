@@ -33,6 +33,13 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
+  { v: '2.7', name: 'Pull Up A Stool', date: 'Dec 18, 2026', items: [
+    ['🃏', 'Blackjack: sit on any free stool, right next to your friends. You see their cards and their chips, they see yours. Someone on the stool you want? Punch them. They will leave.'],
+    ['🐉', "A friend on Dragon Rush: the reels show what they're getting. On the bull: there they are. And then there they aren't."],
+    ['👊', 'You see your friends throw their punches now, hit or miss.'],
+    ['🎥', 'Press B to see yourself from behind. Sit down at anything and you are back in your own eyes.'],
+    ['🎰', "The pit tables on the floor have people at them now, playing their own hands. Not your table. Don't ask."],
+  ] },
   { v: '2.6', name: 'Bar Fight', date: 'Dec 17, 2026', items: [
     ['👊', 'Press V to punch whoever is in front of you. Friends, the waiter, the regulars at blackjack. Everyone has an opinion about it.'],
     ['🔫', 'Somewhere in this casino there is a golden revolver. Four bullets. Then it is gone for fifteen minutes. We are not telling you where.'],
