@@ -24,6 +24,8 @@ const HALL = [
   ['Click', 'bet · use · right-click takes back'],
   ['Space', 'spin · 1–6 picks a chip'],
   ['P', 'your phone'],
+  ['B', 'see yourself (third person)'],
+  ['V', 'punch'],
   ['Esc', 'free the mouse'],
 ];
 // walking round a room
@@ -33,7 +35,7 @@ const WALK = [
 ];
 // a game that doesn't say what its controls are: what we know of it
 const DEFAULTS = {
-  blackjack: { walk: [['Click / F', 'sit on the gold stool']], seat: [['Click', 'chips, then DEAL'], ['H S D', 'hit · stand · double'], ['Space', 'deal / stand']] },
+  blackjack: { walk: [['Click / F', 'sit on a free stool (V: make one free)']], seat: [['Click', 'chips, then DEAL'], ['H S D', 'hit · stand · double'], ['Space', 'deal / stand']] },
   slots: { walk: [['Click / F', 'sit at Dragon Rush']], seat: [['Space', 'spin'], ['Click', 'the deck and the lever']] },
   rodeo: { walk: [['Booth', 'chips, then CLIMB ON']], seat: [['Mouse ← →', 'lean against the bucks'], ['Space', 'jump off']] },
   pong: { walk: [['Click / F', 'step up to the table']], seat: [['Mouse', 'aim your hand'], ['Hold + flick', 'throw']] },

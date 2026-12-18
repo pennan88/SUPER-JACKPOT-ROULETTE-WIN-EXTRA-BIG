@@ -22,7 +22,7 @@ import {
   HALL, BAR, PALMS, LOUNGE, CHANDELIERS, KEEP, ROULETTE, PIT, PIT_TABLES, KIDNEY, tableChairs, tableDealer,
   BANKS, CAROUSELS, MACHINE, bankXZ, slotStools, CAGE, CAGE_FACE, wallsideColliders,
 } from './floorplan.js';
-import { buildAvatar } from './avatar.js';
+import { buildAvatar, DEFAULT_LOOK } from './avatar.js';
 
 // the hall: the roulette table sits in the middle of it (its centre is at z = 4)
 export { HALL };
@@ -305,6 +305,7 @@ const CASHIER = { skin: '#ffdbac', hair: 'long', hairColor: '#6b4423', face: 'gr
 
 function bakeStaff(scene, people) {
   const buckets = new Map();
+  const live = []; // the punters' right arms: still their own meshes, so they can play (hall update)
   for (const p of people) {
     const a = buildAvatar(p.look);
     // hands forward over the felt (or on the counter); the boss's at his sides
@@ -313,9 +314,19 @@ function bakeStaff(scene, people) {
     a.armR.g.rotation.set(arms, 0, 0.12);
     a.head.rotation.x = p.nod ?? 0.14;
     a.root.scale.setScalar(STAFF);
-    a.root.position.set(p.x, FLOOR + 1.53 * STAFF, p.z);
+    a.root.position.set(p.x, p.seated ? FLOOR + 6.7 : FLOOR + 1.53 * STAFF, p.z);
     a.root.rotation.y = p.yaw;
+    if (p.seated) a.legs.forEach((l) => (l.rotation.x = -1.35)); // (sat on a pit chair)
     a.root.updateMatrixWorld(true);
+    if (p.seated) {
+      // the playing arm comes off before the rest's baked: in a holder where its shoulder was
+      const arm = a.armR.g;
+      const holder = new THREE.Group();
+      arm.parent.matrixWorld.decompose(holder.position, holder.quaternion, holder.scale);
+      scene.add(holder);
+      holder.add(arm);
+      live.push({ arm, base: arms, ph: Math.random() * 20, rate: 0.5 + Math.random() * 0.6 });
+    }
     a.root.traverseVisible((o) => {
       if (!o.isMesh || Array.isArray(o.material)) return;
       const m = o.material;
@@ -341,6 +352,36 @@ function bakeStaff(scene, people) {
     mesh.matrixAutoUpdate = false;
     scene.add(mesh);
   }
+  return live;
+}
+
+// 🃏 the regulars at the pit tables: scenery, playing their own hands (only the rooms' tables are yours)
+const PUNTERS = [
+  { skin: '#e0ac69', hairColor: '#1c120c', facial: 'stubble', build: 'big', top: 'tracksuit', neck: 'chain' },
+  { skin: '#ffdbac', hair: 'bun', hairColor: '#d9d9d9', shirt: '#ff9ad0', neck: 'scarf' },
+  { skin: '#8d5524', hair: 'afro', hairColor: '#1c120c', top: 'sequin', glasses: 'stars' },
+  { skin: '#f1c27d', hairColor: '#1c120c', facial: 'goatee', build: 'slim', top: 'tux', neck: 'bowtie' },
+  { skin: '#c68642', top: 'hoodie', shirt: '#3a6ea5' },
+  { skin: '#ffdbac', hair: 'long', hairColor: '#c0182a', top: 'leather', glasses: 'hearts' },
+  { skin: '#e0ac69', facial: 'mustache', top: 'hawaiian', hat: 'cowboy' },
+  { skin: '#ffdbac', hairColor: '#b5651d', facial: 'beard', top: 'bathrobe', glasses: 'aviators' },
+];
+const CHIP = [0xd62b2b, 0x1f9d4c, 0x161616, 0x7b3fbf, 0xf2f2f2];
+function punters(kit) {
+  const out = [];
+  for (const t of PIT_TABLES)
+    for (const [x, z, yaw] of tableChairs(t)) {
+      if (Math.random() < 0.45) continue; // (some nights it's quiet)
+      out.push({ x, z, yaw, look: { ...DEFAULT_LOOK, ...PUNTERS[Math.floor(Math.random() * PUNTERS.length)] }, seated: true, arms: -0.95, nod: 0.3 });
+      // their cards and their chips on the felt in front of them (towards the table's middle)
+      const ox = (x - t.x) / KIDNEY.chairR;
+      const oz = (z - t.z) / KIDNEY.chairR;
+      const y = FLOOR + FELT_TOP + 0.04;
+      for (const i of [0, 1]) kit.box('lamp', 1.0, 0.05, 1.4, t.x + ox * 6.6 + oz * (i - 0.5) * 1.1, y + i * 0.03, t.z + oz * 6.6 - ox * (i - 0.5) * 1.1, 0xf6f2e6);
+      const n = 2 + Math.floor(Math.random() * 6);
+      kit.add('lamp', new THREE.CylinderGeometry(0.5, 0.5, n * 0.14, 14).translate(t.x + ox * 8.1, y + n * 0.07, t.z + oz * 8.1), CHIP[Math.floor(Math.random() * CHIP.length)]);
+    }
+  return out;
 }
 
 // a rectangle in a frame()'s own floor coordinates, as an axis-aligned collider in the hall's
@@ -619,7 +660,7 @@ export function buildHall(scene, wings) {
     { x: PIT.boss[0], z: PIT.boss[1], yaw: 0, look: BOSS, arms: -0.2, nod: 0.05 },
     { x: CAGE.x, z: CAGE_FACE + 3.0, yaw: 0, look: CASHIER, arms: -0.9 },
   ];
-  bakeStaff(scene, staff);
+  const playing = bakeStaff(scene, [...staff, ...punters(kit)]);
 
   // ---------- the archways, and the rooms' own walls ----------
   const archs = [];
@@ -754,6 +795,11 @@ export function buildHall(scene, wings) {
         a.rope.visible = !!a.w.blocked;
       }
       meter.tick(t);
+      // the punters: a tap on the felt for a card now and then, otherwise a hand by their chips
+      for (const p of playing) {
+        const tap = Math.max(0, Math.sin(t * p.rate + p.ph)) ** 12;
+        p.arm.rotation.x = p.base + 0.25 - tap * 0.55 + Math.sin(t * 9 + p.ph) * tap * 0.12;
+      }
     },
   };
 }

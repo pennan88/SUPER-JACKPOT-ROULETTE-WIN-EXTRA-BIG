@@ -49,9 +49,9 @@ import { Studio } from './gameshow3d.js';
 import { buildHall, HALL } from './hall3d.js';
 import { makeRouter } from './floorplan.js';
 import { startWaiter3d } from './waiter3d.js';
-import { seatPick, sitDown, standUp, sittingIn, heldBy, gameOn, stuck } from './world.js';
+import { seatPick, sitDown, nearestSeat, standUp, sittingIn, heldBy, gameOn, stuck } from './world.js';
 import { startBrawl, SECRET } from './brawl.js';
-import { startBody } from './you3d.js';
+import { startBody, view } from './you3d.js';
 import { initControls } from './controls.js';
 import { startOthers, whereAmI } from './others3d.js';
 
@@ -1080,7 +1080,7 @@ function aimLabel(hit) {
   if (hit.slots) return '🐉 <b>Dragon Rush</b> · through the east archway · click to walk there';
   if (hit.waiter) return '🍸 <b>The waiter</b> · click to snatch a drink off his tray';
   if (hit.brawl) return hit.label;
-  if (hit.sit?.takenBy) return `${hit.sit.seatStand ? '🧍' : '🪑'} <b>Taken</b> · ${escHtml(hit.sit.takenBy)} is playing`;
+  if (hit.sit && hit.takenBy) return `${hit.sit.seatStand ? '🧍' : '🪑'} <b>Taken</b> · ${escHtml(hit.takenBy)} is playing${hit.spot?.key != null ? ' · 👊 V to change that' : ''}`;
   if (hit.sit) return `${hit.sit.seatLabel || (hit.sit.seatStand ? '🧍 <b>Step up</b>' : '🪑 <b>Sit down</b>')} · click, or F`;
   return '';
 }
@@ -1106,7 +1106,7 @@ wheel.fp.onPick = (ray, button) => {
   }
   if (hit.slots) return walkTo('slots');
   if (hit.waiter) return waiter.snatch();
-  if (hit.sit) return takeSeat(hit.sit);
+  if (hit.sit) return takeSeat(hit.sit, hit.spot);
 };
 // 🪑 F: sit down on the stool in front of you, or get up off it
 addEventListener('keydown', (e) => {
@@ -1117,12 +1117,28 @@ addEventListener('keydown', (e) => {
   const w = here();
   if (w?.seatSpot && w.seat === 0) takeSeat(w);
 });
+// 🎥 B (or the 🎥 button on a touch screen): see yourself from behind. Any game puts you back in your eyes
+function thirdPerson() {
+  if (!inWorld()) return;
+  view.third = !view.third;
+  toast(view.third ? '🎥 Third person · B for your own eyes again' : '👀 Your own eyes');
+}
+addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyB' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.querySelector('dialog[open]')) return;
+  thirdPerson();
+});
+if (inWorld() && matchMedia('(pointer: coarse)').matches) {
+  const cam = Object.assign(document.createElement('button'), { type: 'button', className: 'bw-btn bw-cam', textContent: '🎥', ariaLabel: 'See yourself' });
+  cam.addEventListener('click', thirdPerson);
+  document.body.appendChild(cam);
+}
 // a friend's name, in the crosshair's label (that's markup)
 const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-function takeSeat(w) {
-  // 👯 one seat, one person: a friend in your room is on it (others3d.js says who)
-  if (w.takenBy) return toast(`${w.seatStand ? '🧍' : '🪑'} Taken: ${w.takenBy} is playing. Wait for them to get up.`);
-  if (!sitDown(w)) return toast(w.seatStand ? '🧍 Walk up to it first' : '🪑 Walk up to the stool first');
+function takeSeat(w, spot = nearestSeat(w)) {
+  // 👯 one seat, one person: a friend in your room is on it (others3d.js says who), or a regular is
+  if (spot?.taken) return toast(`${w.seatStand ? '🧍' : '🪑'} Taken: ${spot.taken} is playing. ${spot.key != null ? 'Find a free stool, or persuade them (V).' : 'Wait for them to get up.'}`);
+  if (!sitDown(w, spot)) return toast(w.seatStand ? '🧍 Walk up to it first' : '🪑 Walk up to the stool first');
   toast(w.seatStand ? '🧍 F · step back' : '🪑 F · stand up');
 }
 // 🚶 Getting up (F, or Esc). You can always walk away from a game, like a real table: between rounds
@@ -2298,6 +2314,7 @@ online = createOnline({
     // 🚶 where you are in the casino (others3d.js, on their screens)
     ...(inWorld() ? whereAmI(settings.look()) : {}),
     ...(brawl?.state() ?? {}), // 🔫 the gun in your hand, 💀 you on the carpet
+    game: blackjack.shared?.() ?? slots.shared?.() ?? rodeo.shared?.() ?? null, // 🎲 what friends see you playing
   }),
   onRound: sharedRound,
   onTick: renderSpinBtn,
@@ -2340,7 +2357,7 @@ if (inWorld()) {
       ...(blackjack?.people?.() ?? []),
     ],
   });
-  on('hit', (h) => brawl.heard(h));
+  on('hit', (h) => (others3d?.swung(h.from), brawl.heard(h)));
   window.casino.brawl = brawl;
 }
 

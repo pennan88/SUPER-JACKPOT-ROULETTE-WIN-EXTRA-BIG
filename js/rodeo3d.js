@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { Stage3D, texFrom } from './kitchen3d.js';
-import { buildAvatar, animateAvatar, DEFAULT_LOOK } from './avatar.js';
+import { buildAvatar, animateAvatar, disposeAvatar, DEFAULT_LOOK } from './avatar.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Kit, materialSet } from './decor3d.js';
 
@@ -443,6 +443,55 @@ export class RodeoRing extends Stage3D {
     });
   }
 
+  /**
+   * 👯 A friend's on the bull in their own game (others3d.js, twice a second): on this one too, in their
+   * clothes, the bull going as hard as theirs, and off into the hay when it throws them. Not while
+   * it's you on it.
+   */
+  watch(game, name, look) {
+    if (this.riding || this.climbing || this.view !== 'watch') return;
+    const g = game?.g === 'rodeo' ? game : null;
+    const gh = this.ghost;
+    if (gh) gh.seen = performance.now();
+    if (g?.ride && !gh) {
+      const a = buildAvatar({ ...DEFAULT_LOOK, ...look, hat: look?.hat || 'cowboy' });
+      a.root.scale.setScalar(SCALE);
+      this.seat.add(a.root);
+      a.root.position.set(0, 0.12, 0);
+      a.legs.forEach((l, i) => l.rotation.set(-0.35, 0, i ? 0.95 : -0.95)); // astride
+      this.ghost = { a, seen: performance.now(), flying: false };
+    }
+    if (!this.ghost || this.ghost.flying) return;
+    this.stage = g?.stage ?? 0;
+    this.lean = g?.lean ?? 0;
+    if (!g?.ride || g.off) this.ghostOff(g?.off || 1);
+  }
+
+  // whoever was on it goes flying into the hay (or just got off), and is gone a moment later
+  ghostOff(dir) {
+    const gh = this.ghost;
+    gh.flying = true;
+    this.lean = 0;
+    const a = gh.a;
+    this.scene.attach(a.root);
+    const from = a.root.position.clone();
+    const to = new THREE.Vector3(dir * HAY_X, 0.72, 0.6);
+    this.tween(0.9, (k) => {
+      a.root.position.lerpVectors(from, to, k);
+      a.root.position.y += Math.sin(k * Math.PI) * 2.2;
+      a.root.rotation.set(-Math.PI / 2 * k, 0, dir * k * Math.PI * 2);
+    }, () => this.tween(1.4, () => {}, () => this.ghostGone()));
+  }
+
+  ghostGone() {
+    const gh = this.ghost;
+    if (!gh) return;
+    gh.a.root.removeFromParent();
+    disposeAvatar(gh.a);
+    this.ghost = null;
+    this.stage = 0;
+  }
+
   /** A buck lands (big: the one that throws you no matter what). */
   buck(dir, big = false) {
     this.kick = 1;
@@ -592,7 +641,12 @@ export class RodeoRing extends Stage3D {
     this.onTick?.(dt);
     // the bull: a gentle canter, a lurch with every buck, spinning round in SPIN CYCLE
     const b = this.bull;
-    const on = this.riding ? 1 : 0;
+    const gh = this.ghost;
+    if (gh && !gh.flying) {
+      if (this.riding || this.climbing || performance.now() - gh.seen > 2500) this.ghostGone(); // (you got on, or they left)
+      else if (Math.random() < dt * (0.6 + this.stage * 0.5)) (this.kick = 1), (this.kickDir = Math.random() < 0.5 ? -1 : 1); // their bucks: not the same ones, but as many
+    }
+    const on = this.riding || (this.ghost && !this.ghost.flying) ? 1 : 0;
     const pace = 5 + this.stage * 1.5;
     this.kick = Math.max(0, this.kick - dt * 2.8);
     const k = Math.sin(this.kick * Math.PI);
@@ -619,6 +673,13 @@ export class RodeoRing extends Stage3D {
     this.lever.rotation.x = -0.5 + on * Math.sin(t * pace * 1.3) * 0.3;
     this.drawDash();
 
+    // 👯 a friend on it (watch): hunched over the handlebar like you'd be
+    if (this.ghost && !this.ghost.flying) {
+      const g = this.ghost.a;
+      g.body.rotation.set(0.08 + k * 0.12, 0, 0);
+      g.armL.g.rotation.set(-1.3 - k * 0.2, 0, 0.42);
+      g.armR.g.rotation.set(-1.3 - k * 0.2, 0, -0.42);
+    }
     // you
     const a = this.me;
     if (this.pose === 'ride') {

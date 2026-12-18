@@ -362,23 +362,45 @@ function seat(dt) {
 // A room with a seat (room3d.js: walk.seat) has a stool you walk up to; click it (or F) and you
 // sit: its game view is your eyes on that stool. F again and you get up (mid-hand: twice, see standUp).
 // A friend on it already (takenBy): it's theirs till they get up, like a real one.
+// A room with several stools (blackjack: room.seats() → [{ at, taken, key }], room.takeSeat(key)) lets
+// you pick: whichever one you walk up to, if nobody's on it. Its game view moves to that stool.
 const sv2 = new THREE.Vector3();
-/** The stool you're aiming at, if you're near enough to sit on it. */
+const REACH = EYE_H * 2.4;
+const spotsOf = (w) => w.room.seats?.() ?? [{ at: w.seatSpot, taken: w.takenBy, key: null }];
+const away = (w, s) => {
+  const p = toWorld(w, s.at, sv2);
+  return Math.hypot(p.x - W.fp.pos.x, p.z - W.fp.pos.z);
+};
+/** The stool you're aiming at, if you're near enough to sit on it: { sit, spot, takenBy, distance }. */
 export function seatPick(ray) {
   const w = here();
   if (!w?.room || !w.seatSpot || w.seat > 0) return null;
-  const p = toWorld(w, w.seatSpot, sv2);
-  const reach = EYE_H * 2.4;
-  if (Math.hypot(p.x - W.fp.pos.x, p.z - W.fp.pos.z) > reach) return null;
-  const d = ray.ray.distanceToPoint(p);
-  if (d > EYE_H * 0.55) return null;
-  return { sit: w, distance: ray.ray.origin.distanceTo(p) };
+  let best = null;
+  for (const s of spotsOf(w)) {
+    if (away(w, s) > REACH) continue;
+    const d = ray.ray.distanceToPoint(sv2);
+    if (d > EYE_H * 0.55 || (best && d >= best.d)) continue;
+    best = { d, sit: w, spot: s, takenBy: s.taken || null, distance: ray.ray.origin.distanceTo(sv2) };
+  }
+  return best;
 }
-/** Sit down on the room's stool (the one you're in). */
-export function sitDown(w = here()) {
-  if (!w?.room || !w.seatSpot || !w.inside || w.takenBy) return false; // (one seat, one person)
-  const p = toWorld(w, w.seatSpot, sv2);
-  if (Math.hypot(p.x - W.fp.pos.x, p.z - W.fp.pos.z) > EYE_H * 2.4) return false; // walk up to it first
+/** The stool nearest you in the room you're in (a free one, if one's in reach). */
+export function nearestSeat(w = here()) {
+  if (!w?.room || !w.seatSpot) return null;
+  const near = spotsOf(w)
+    .map((s) => [away(w, s), s])
+    .filter(([d]) => d <= REACH)
+    .sort((a, b) => !!a[1].taken - !!b[1].taken || a[0] - b[0]);
+  return near[0]?.[1] ?? null;
+}
+/** Sit down on a stool of the room you're in (spot: which one; the nearest free one by default). */
+export function sitDown(w = here(), spot = nearestSeat(w)) {
+  if (!w?.room || !w.seatSpot || !w.inside || !spot || spot.taken) return false; // (one seat, one person)
+  if (away(w, spot) > REACH) return false; // walk up to it first
+  if (spot.key != null) {
+    w.room.takeSeat(spot.key);
+    w.seatSpot.copy(spot.at);
+  }
   w.sitting = true;
   return true;
 }

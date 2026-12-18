@@ -44,6 +44,7 @@ const SAY = {
 export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose, onRide, booze, look }) {
   let el = null;
   let ring = null;
+  let thrown = { dir: 0, until: 0 }; // (friends see you go flying for a couple of seconds)
   let view3d = null; // 🎥 first person, with the controls on a rail-side console (room3d.js)
   let phase = 'bet'; // bet | ride | done
   let bet = 0;
@@ -240,7 +241,8 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     if (back) adjust(back);
     onRide?.({ net, staked: bet, multiple: back / bet });
     if (!back) {
-      ring.throwOff(kind === 'tilt' ? Math.sign(ride.shove) : Math.sign(ride.x) || 1);
+      thrown = { dir: kind === 'tilt' ? Math.sign(ride.shove) || 1 : Math.sign(ride.x) || 1, until: performance.now() + 2500 };
+      ring.throwOff(thrown.dir);
       emit('rodeo', { type: 'thrown' });
       banner(kind === 'tilt' ? 'TILT!' : 'THROWN!', 'lose');
       toast(pick(SAY[kind]));
@@ -457,6 +459,13 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     /** on the bull (or lying in the hay): you can't leave yet */
     busy: () => !!el && phase !== 'bet',
     refresh: render,
+    /** 🎲 what friends see: you on the bull (rodeo3d.js watch), how hard it's going, you flying off it */
+    shared: () => {
+      if (!ring) return null;
+      const off = performance.now() < thrown.until ? thrown.dir : 0;
+      const ride = ring.riding || ring.climbing;
+      return ride || off ? { g: 'rodeo', ride, stage: ring.stage, lean: ring.lean, off } : null;
+    },
     /** the phone or settings opened over the ring: stop drawing it (and the ride with it) */
     pause: () => (ring?.pause(), letGo()),
     resume: () => ring?.resume(),

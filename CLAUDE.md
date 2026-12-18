@@ -77,7 +77,10 @@ Super Jackpot Roulette is a browser casino game, played in **first-person 3D**. 
   - Anything with people in it can join in: give `people()` in `main.js` a `{ name, root, wing?, k, hit(kind) }` (blackjack's `people()` and the waiter's `target()` are the models).
   - A friend's hit goes through the room server (`/hit`); a shot friend gets their bet back from main.js's `stake` ledger.
   - `whereAmI()` sends `pos: [x, y, z, yaw, 0 walking | 1 sat | 2 at a spot]` through `js/online.js`.
-  - Blackjack gives a friend a bot's stool via `room.guestSeat()` / `guestGone()`. Other games can add the same interface.
+  - Blackjack gives a friend the stool they're on via `room.guestSeat(id, game, name)` / `guestGone()`. Other games can add the same interface.
+- **A room with several stools:** `room.seats()` → `[{ at, taken, key }]` and `room.takeSeat(key)` (blackjack). world.js `seatPick` / `nearestSeat` / `sitDown` pick one, and the game moves its view there.
+- **Friends' games:** each game's `shared()` (blackjack, slots, rodeo) goes out as `state.game` (sanitized by `cleanGame` in `server/rooms.mjs`). others3d.js hands it to `room.watch(game, name, look)` of the room they're in: Dragon Rush shows their grid, the bull (rodeo3d.js) carries them.
+- **`B`, third person:** `view.third` in you3d.js. Any game that takes you switches it off.
 - **`js/phone3d.js`:** the phone, held in your left hand, with your right index finger tapping. Drunk, it's harder to use: sway, lag, and taps land where the finger actually is.
 - **`js/fpcontrols.js`:** WASD and Shift to run, mouse, drag or Q/E to look, the crosshair, and map routes.
 - **`js/hall3d.js`, `js/scenery.js`:** the hall, the archways, the table, the slots and the lights.
