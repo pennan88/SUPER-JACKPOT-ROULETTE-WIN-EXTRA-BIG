@@ -73,6 +73,9 @@ Super Jackpot Roulette is a browser casino game, played in **first-person 3D**. 
 - **`js/kitchen3d.js` `Stage3D`:** the base for a room scene. With a wing it uses the casino's renderer via `take()`; standalone it makes its own. Keep both paths working.
 - **`js/you3d.js`:** your own body under the camera. It sits on stools, stands at spots, and its arms drop while the phone is out.
 - **`js/others3d.js`:** the other 👯 Friends in your room as avatars, with name tags, walking, sitting and standing.
+- **`js/brawl.js`:** 💥 punching (V), the golden gun and the hidden room it's in (`SECRET`, a wing with no archway: hall3d.js draws a wall panel that sinks), falling over and waking up.
+  - Anything with people in it can join in: give `people()` in `main.js` a `{ name, root, wing?, k, hit(kind) }` (blackjack's `people()` and the waiter's `target()` are the models).
+  - A friend's hit goes through the room server (`/hit`); a shot friend gets their bet back from main.js's `stake` ledger.
   - `whereAmI()` sends `pos: [x, y, z, yaw, 0 walking | 1 sat | 2 at a spot]` through `js/online.js`.
   - Blackjack gives a friend a bot's stool via `room.guestSeat()` / `guestGone()`. Other games can add the same interface.
 - **`js/phone3d.js`:** the phone, held in your left hand, with your right index finger tapping. Drunk, it's harder to use: sway, lag, and taps land where the finger actually is.

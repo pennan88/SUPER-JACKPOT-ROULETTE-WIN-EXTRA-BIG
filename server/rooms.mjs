@@ -13,6 +13,8 @@
 //   POST /rooms/CODE/derby            { t, goat: { name, speed, stamina, stub, hat, coat, pep } } enter (or update) your goat;
 //                                     { t } just open the countdown (to bet); { t, leave: true } out of the queue
 //   POST /rooms/CODE/chat             { t, text } say something to the room (kept in memory: the last 30, gone when the room empties)
+//   POST /rooms/CODE/hit              { t, to, kind: 'punch' | 'shot' } 💥 you hit another player (js/brawl.js): everybody
+//                                     gets a `hit` { from, to, kind } event, and the one it hit falls over in their own browser
 //   POST /rooms/list                  { t, pass } → { rooms: [{ code, names, full }] }, newest first (the pass from any /enter)
 //   GET  /healthz
 //
@@ -33,6 +35,9 @@ const MAX_BODY = 16 * 1024;
 const FEED = 20;
 const CHAT = 30;
 const CHAT_GAP = 500; // ms between two messages from one player
+const SWING_GAP = 250; // ms between two punches (or shots) from one player
+const BULLETS = 4; // js/brawl-math.js: four in the golden gun…
+const GUN_MS = 15 * 60 * 1000; // …and one gun every 15 minutes
 const PLACES = new Set(['roulette', 'slots', 'blackjack', 'rodeo', 'pong', 'heist', 'show']);
 const GAMES = new Set(['roulette', 'slots', 'blackjack', 'rodeo', 'pong', 'arcade', 'show']);
 const LANES = 6; // js/goat-math.js
@@ -355,6 +360,8 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       goat: b.goat === true, // has one: the derby waits for them
       pos: cleanPos(b.pos),
       look: cleanLook(b.look),
+      gun: b.gun === true, // 🔫 holding the golden gun (others see it in their hand)
+      down: b.down === true, // 💀 lying on the carpet
     };
     if (fresh) news(r, p, { type: 'joined' });
     for (const e of (Array.isArray(b.news) ? b.news : []).slice(0, 5)) {
@@ -376,6 +383,24 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     if (bots.length) pipeUp(r, bots[randomInt(bots.length)], SAYINGS.reply);
     return 204;
   }
+  // 💥 a punch or a shot at another player: everybody hears it. Money doesn't move (the one it hit gets
+  // their own bet back in their own browser); only so many shots, and only at someone who's really here
+  function hit(r, p, b) {
+    const kind = b.kind === 'shot' || b.kind === 'punch' ? b.kind : null;
+    const q = [...r.players.values()].find((x) => x.id === b.to);
+    if (!p.state || !kind || !q?.state || !q.res || q === p) return 400;
+    const now = Date.now();
+    if (now - (p.swung || 0) < SWING_GAP) return 429;
+    if (kind === 'shot') {
+      p.shots = (p.shots || []).filter((at) => now - at < GUN_MS);
+      if (p.shots.length >= BULLETS) return 429;
+      p.shots.push(now);
+    }
+    p.swung = now;
+    for (const x of r.players.values()) if (x.res) send(x.res, 'hit', { from: p.id, to: q.id, kind });
+    return 204;
+  }
+
   function say(r, p, text) {
     const m = { id: ++ids, from: p.id, name: p.state.name, text, at: Date.now() };
     r.chat = [...r.chat, m].slice(-CHAT);
@@ -428,7 +453,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     res.setHeader('Access-Control-Allow-Origin', '*'); // no cookies, and the rest needs the code: any page may play
     const url = new URL(req.url, 'http://x');
     const listing = url.pathname === '/rooms/list';
-    const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin|derby|chat)$/.exec(url.pathname) || [];
+    const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin|derby|chat|hit)$/.exec(url.pathname) || [];
     if (!code && !listing) return reply(res, 404);
 
     if (what === 'events') {
@@ -456,6 +481,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     if (!p) return reply(res, 410); // not listening (any more): the browser reconnects first
     if (what === 'derby') return reply(res, derby(r, p, body));
     if (what === 'chat') return reply(res, chat(r, p, body));
+    if (what === 'hit') return reply(res, hit(r, p, body));
     if (what === 'state') update(r, p, body);
     else ready(r, p);
     reply(res, 204);

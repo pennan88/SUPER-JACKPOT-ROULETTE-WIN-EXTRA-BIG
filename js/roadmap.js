@@ -33,6 +33,11 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
+  { v: '2.6', name: 'Bar Fight', date: 'Dec 17, 2026', items: [
+    ['👊', 'Press V to punch whoever is in front of you. Friends, the waiter, the regulars at blackjack. Everyone has an opinion about it.'],
+    ['🔫', 'Somewhere in this casino there is a golden revolver. Four bullets. Then it is gone for fifteen minutes. We are not telling you where.'],
+    ['💀', 'Get knocked out and the casino says something stupid, then you wake up at the roulette table. Your bet comes back. Your dignity does not.'],
+  ] },
   { v: '2.5', name: 'Brain Rot', date: 'Dec 17, 2026', items: [
     ['🌀', 'Rot: an endless feed of very short, very stupid clips on your phone, in 3D. Dave learns a dance, Grandma unboxes a crown, a goat headbutts Preston into orbit, storytime with a goat running underneath. Swipe for the next one. You will.'],
     ['💀', 'Edited at 3 AM: captions a word at a time, a BOOM and a zoom punch on every hit, and LIKE AND FOLLOW at the end of everything.'],

@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR } from './world.js';
 import {
-  Kit, materialSet, wallRun, floorAndCeiling, beams, chandelier, palm, stool, backBar, barCounter, credenza, frame,
+  Kit, materialSet, texture, WAIN, wallRun, floorAndCeiling, beams, chandelier, palm, stool, backBar, barCounter, credenza, frame,
   chair, kidneyTable, dFelt, hood, column, podium, ropeLine, cage, highTop,
 } from './decor3d.js';
 import {
@@ -393,6 +393,60 @@ function hangers(kit, x, y, z, ax, az, span) {
   }
 }
 
+// 🖼️ an oil painting of a goat in a top hat: the one that hangs over the secret room's door (brawl.js)
+function goatPainting() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 320;
+  const g = c.getContext('2d');
+  const bg = g.createRadialGradient(128, 140, 20, 128, 160, 200);
+  bg.addColorStop(0, '#3d4a2a');
+  bg.addColorStop(1, '#141a0c');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 256, 320);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = '150px serif';
+  g.fillText('🐐', 128, 175);
+  g.font = '86px serif';
+  g.fillText('🎩', 118, 78);
+  g.fillStyle = '#c9a24a';
+  g.fillRect(58, 276, 140, 30);
+  g.fillStyle = '#2a1a08';
+  g.font = '700 15px Georgia, serif';
+  g.fillText('SIR GOATSWORTH, 1887', 128, 291);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// 🖼️ no archway, no sign: a bit of wall like any other (same paper, panelling and rails as the hall's),
+// with a crooked painting on it. Its own meshes, not the kit's: brawl.js sinks it into the floor.
+function secretPanel(g, w, mats) {
+  const panel = new THREE.Group();
+  const dw = w.door ?? DOOR_W;
+  const std = (map) => new THREE.MeshStandardMaterial({ map, roughness: 0.8, metalness: 0.05 });
+  const piece = (mat, h, y, d, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(dw, h, d), mat);
+    m.position.set(0, y, z);
+    panel.add(m);
+  };
+  piece(std(texture('damask', { repeat: [dw / 16, DOOR_H / 16] })), DOOR_H, DOOR_H / 2, T, 0);
+  piece(std(texture('panel', { repeat: [dw / 10, 1] })), WAIN, WAIN / 2, 0.35, T / 2 + 0.17);
+  piece(mats.wood, 1.3, 0.65, 0.6, T / 2 + 0.3);
+  piece(mats.gold, 0.6, WAIN + 0.15, 0.7, T / 2 + 0.35);
+  const painting = new THREE.Group();
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(5.4, 6.6, 0.3), mats.gold);
+  const art = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 5.8), new THREE.MeshStandardMaterial({ map: goatPainting(), roughness: 0.7 }));
+  art.position.z = 0.16;
+  painting.add(frame, art);
+  painting.position.set(0, 14, T / 2 + 0.2);
+  painting.rotation.z = 0.14; // crooked. somebody should really fix that
+  panel.add(painting);
+  g.add(panel);
+  return { panel, painting };
+}
+
 /**
  * @param scene the hall's scene
  * @param wings world.js wings, each with name, emoji, color for its sign
@@ -407,7 +461,7 @@ export function buildHall(scene, wings) {
   const H = HALL.top - FLOOR;
 
   // ---------- the hall ----------
-  const side = (out) => wings.filter((w) => w.out === out).map((w) => [w.out === 'n' || w.out === 's' ? w.at[0] : w.at[1], DOOR_W]);
+  const side = (out) => wings.filter((w) => w.out === out).map((w) => [w.out === 'n' || w.out === 's' ? w.at[0] : w.at[1], w.door ?? DOOR_W]);
   const hallWall = (ax, az, bx, bz, n, out) =>
     colliders.push(...wallRun(kit, { ax, az, bx, bz, floor: FLOOR, h: H, n, theme: 'casino', gaps: side(out), door: DOOR_H, cove: 0xff9a3c, keep: KEEP[out] }));
   hallWall(HALL.x0, HALL.z0, HALL.x1, HALL.z0, [0, 1], 'n');
@@ -569,6 +623,7 @@ export function buildHall(scene, wings) {
 
   // ---------- the archways, and the rooms' own walls ----------
   const archs = [];
+  const secrets = {};
   const rope = ropeGeometry();
   for (const w of wings) {
     const [dx, dz] = w.dir; // into the room
@@ -580,49 +635,52 @@ export function buildHall(scene, wings) {
     g.rotation.y = yaw;
     g.updateMatrix();
     scene.add(g);
-    const M = g.matrix;
-    // marble pillars either side on wooden plinths, gold capitals, a neon strip of the room's colour
-    // up the inside, a gold lintel with a row of marquee bulbs along both faces
-    for (const sx of [-1, 1]) {
-      const x = sx * (DOOR_W / 2 + 1.1);
-      kit.box('marble', 2.2, DOOR_H + 2, T + 2.4, x, (DOOR_H + 2) / 2, 0, undefined, M);
-      kit.box('wood', 2.9, 2.6, T + 3.0, x, 1.3, 0, undefined, M);
-      kit.box('gold', 2.9, 0.9, T + 3.0, x, DOOR_H - 0.45, 0, undefined, M);
-      kit.box('lamp', 0.25, DOOR_H, T + 2.6, sx * (DOOR_W / 2 + 0.05), DOOR_H / 2, 0, w.color, M);
-    }
-    kit.box('gold', DOOR_W + 4.4, 2.2, T + 2.4, 0, DOOR_H + 1, 0, undefined, M);
-    kit.box('wood', DOOR_W + 5.4, 0.8, T + 3.2, 0, DOOR_H + 2.5, 0, undefined, M);
-    for (let x = -(DOOR_W / 2 + 1.4); x <= DOOR_W / 2 + 1.41; x += (DOOR_W + 2.8) / 12) {
-      for (const sz of [-1, 1]) kit.add('lamp', new THREE.SphereGeometry(0.3, 8, 6).translate(x, DOOR_H + 1, sz * (T / 2 + 1.25)), 0xfff1c8, M);
-    }
-    // the room's name over it, big and bright, on the hall side; the way back on the room side
-    const sw = DOOR_W + 10;
-    const sy = DOOR_H + 3.4 + sw / 8;
-    signs.add(`${w.emoji} ${w.name}`, w.color, sw, M.clone().multiply(at3(0, sy, T / 2 + 1.3)));
-    signs.add('🎰 CASINO FLOOR', '#ffd36b', sw, M.clone().multiply(at3(0, sy, -T / 2 - 1.3, Math.PI)));
-    // the room's colour spilling out onto the carpet
-    const pool = new THREE.Mesh(
-      new THREE.CircleGeometry(9, 40),
-      new THREE.MeshBasicMaterial({ color: w.color, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false })
-    );
-    pool.rotation.x = -Math.PI / 2;
-    pool.position.set(0, 0.04, 6);
-    g.add(pool);
-    // (a real light only at the games' archways: every light in the hall costs every surface in it)
-    const light = w.lit === false ? null : new THREE.PointLight(w.color, 140, 34, 1.6);
-    if (light) {
-      light.position.set(0, DOOR_H * 0.7, 6);
-      g.add(light);
-    }
-    // the rope, while you can't go in (world.js: w.blocked)
-    const ropeG = new THREE.Group();
-    ropeG.add(new THREE.Mesh(rope.brass, mats.gold), new THREE.Mesh(rope.velvet, mats.velvet));
-    ropeG.visible = false;
-    g.add(ropeG);
-    archs.push({ w, pool, light, rope: ropeG, ph: Math.random() * 6 });
-    // pillars are solid
-    for (const sx of [-1, 1]) {
-      colliders.push({ rect: [w.at[0] + px * sx * (DOOR_W / 2 + 1.1), w.at[1] + pz * sx * (DOOR_W / 2 + 1.1), dx ? (T + 2.4) / 2 : 1.1, dx ? 1.1 : (T + 2.4) / 2, 0.01] });
+    if (w.secret) secrets[w.id] = secretPanel(g, w, mats);
+    else {
+      const M = g.matrix;
+      // marble pillars either side on wooden plinths, gold capitals, a neon strip of the room's colour
+      // up the inside, a gold lintel with a row of marquee bulbs along both faces
+      for (const sx of [-1, 1]) {
+        const x = sx * (DOOR_W / 2 + 1.1);
+        kit.box('marble', 2.2, DOOR_H + 2, T + 2.4, x, (DOOR_H + 2) / 2, 0, undefined, M);
+        kit.box('wood', 2.9, 2.6, T + 3.0, x, 1.3, 0, undefined, M);
+        kit.box('gold', 2.9, 0.9, T + 3.0, x, DOOR_H - 0.45, 0, undefined, M);
+        kit.box('lamp', 0.25, DOOR_H, T + 2.6, sx * (DOOR_W / 2 + 0.05), DOOR_H / 2, 0, w.color, M);
+      }
+      kit.box('gold', DOOR_W + 4.4, 2.2, T + 2.4, 0, DOOR_H + 1, 0, undefined, M);
+      kit.box('wood', DOOR_W + 5.4, 0.8, T + 3.2, 0, DOOR_H + 2.5, 0, undefined, M);
+      for (let x = -(DOOR_W / 2 + 1.4); x <= DOOR_W / 2 + 1.41; x += (DOOR_W + 2.8) / 12) {
+        for (const sz of [-1, 1]) kit.add('lamp', new THREE.SphereGeometry(0.3, 8, 6).translate(x, DOOR_H + 1, sz * (T / 2 + 1.25)), 0xfff1c8, M);
+      }
+      // the room's name over it, big and bright, on the hall side; the way back on the room side
+      const sw = DOOR_W + 10;
+      const sy = DOOR_H + 3.4 + sw / 8;
+      signs.add(`${w.emoji} ${w.name}`, w.color, sw, M.clone().multiply(at3(0, sy, T / 2 + 1.3)));
+      signs.add('🎰 CASINO FLOOR', '#ffd36b', sw, M.clone().multiply(at3(0, sy, -T / 2 - 1.3, Math.PI)));
+      // the room's colour spilling out onto the carpet
+      const pool = new THREE.Mesh(
+        new THREE.CircleGeometry(9, 40),
+        new THREE.MeshBasicMaterial({ color: w.color, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(0, 0.04, 6);
+      g.add(pool);
+      // (a real light only at the games' archways: every light in the hall costs every surface in it)
+      const light = w.lit === false ? null : new THREE.PointLight(w.color, 140, 34, 1.6);
+      if (light) {
+        light.position.set(0, DOOR_H * 0.7, 6);
+        g.add(light);
+      }
+      // the rope, while you can't go in (world.js: w.blocked)
+      const ropeG = new THREE.Group();
+      ropeG.add(new THREE.Mesh(rope.brass, mats.gold), new THREE.Mesh(rope.velvet, mats.velvet));
+      ropeG.visible = false;
+      g.add(ropeG);
+      archs.push({ w, pool, light, rope: ropeG, ph: Math.random() * 6 });
+      // pillars are solid
+      for (const sx of [-1, 1]) {
+        colliders.push({ rect: [w.at[0] + px * sx * (DOOR_W / 2 + 1.1), w.at[1] + pz * sx * (DOOR_W / 2 + 1.1), dx ? (T + 2.4) / 2 : 1.1, dx ? 1.1 : (T + 2.4) / 2, 0.01] });
+      }
     }
 
     // the room's walls: round its box, its entrance side open where the archway is (that side's the
@@ -641,7 +699,7 @@ export function buildHall(scene, wings) {
     const props = theme === 'casino' ? 'credenza' : theme === 'saloon' ? 'backbar' : null;
     const keepFar = props ? [[mid - 22, mid + 22]] : [];
     const run = (ax, az, bx, bz, n, opts = {}) => colliders.push(...wallRun(kit, { ax, az, bx, bz, floor: FLOOR, h, n, theme, cove, door: DOOR_H, ...opts }));
-    const gap = [[dz ? w.at[0] : w.at[1], DOOR_W]];
+    const gap = [[dz ? w.at[0] : w.at[1], w.door ?? DOOR_W]];
     if (dz) {
       run(b.min.x, ent, b.max.x, ent, [0, dz], { gaps: gap, skin: true });
       run(b.min.x, far, b.max.x, far, [0, -dz], { keep: keepFar });
@@ -687,6 +745,7 @@ export function buildHall(scene, wings) {
 
   return {
     colliders,
+    secrets,
     update(t) {
       for (const a of archs) {
         const k = 0.85 + 0.15 * Math.sin(t * 2.2 + a.ph);

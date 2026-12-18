@@ -9,10 +9,10 @@ import { DEFAULT_LOOK, BASE } from './avatar.js';
 import { celebrate, winLevel } from './fx.js';
 import { emit } from './events.js';
 import { immerse } from './room3d.js';
+import { OUCH, say as line } from './brawl-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const DECKS = 6;
 const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -167,6 +167,13 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   let shoe = newShoe();
   let count = 0; // the running Hi-Lo count
   let phase = 'bet'; // bet | deal | insurance | play | bots | dealer | escort
+  // a table shut mid-hand (you got knocked off your stool: brawl.js) stops dealing right there: the
+  // round's waits never come back, instead of playing on at a table that isn't there
+  let life = 0;
+  const wait = (ms) => {
+    const at = life;
+    return new Promise((r) => setTimeout(() => at === life && r(), ms));
+  };
   let bet = 0; // per hand
   let nHands = 1;
   let side = { pairs: 0, trips: 0 };
@@ -1278,6 +1285,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     if (!el || (phase !== 'bet' && !force)) return;
     const dying = el;
     const t = table;
+    life++;
     el = null;
     table = null;
     view3d?.dispose();
@@ -1308,6 +1316,25 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     /** mid-hand (or being walked out): you can't leave yet */
     busy: () => !!el && phase !== 'bet',
     refresh: render,
+    /** 💥 brawl.js: the regulars sat here between hands. Punched, they're cross; shot at, they're gone */
+    people: () =>
+      table?.wing && phase === 'bet'
+        ? seats
+            .filter((s) => s.bot?.t3 && !s.bot.leaving)
+            .map((s) => ({
+              name: s.bot.name,
+              root: s.bot.t3.a.root,
+              wing: table.wing,
+              k: s.bot.t3.a.root.scale.x,
+              hit(kind) {
+                const bot = s.bot;
+                if (!bot || bot.leaving) return;
+                if (kind === 'shot') leave(s);
+                else table.botGesture(bot.t3, 'facepalm', 1.4);
+                botSay(bot, line(kind === 'shot' ? OUCH.botShot : OUCH.botPunch), 2400);
+              },
+            }))
+        : [],
     /** the phone or settings opened over the table: stop drawing it */
     pause: () => table?.pause(),
     resume: () => table?.resume(),

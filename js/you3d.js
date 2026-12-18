@@ -44,6 +44,16 @@ export function pose(a, t, { walk = 0, phase = 0, sit = 0, hands = 0 }) {
 }
 
 /**
+ * 💥 Knocked about (brawl.js), on top of whatever posed them this frame: fall 0..1 lays them flat on
+ * their back, wobble rocks them from a punch. k: avatar units → the root's (its scale).
+ */
+export function knockOver(root, fall, wobble, k) {
+  root.rotation.order = 'YXZ'; // (so x tips them over backwards, whichever way they face)
+  root.rotation.x = -fall * 1.5 - wobble * 0.5;
+  root.position.y -= fall * 1.15 * k;
+}
+
+/**
  * Your body. look(): your current style (it's rebuilt when you change clothes).
  * hidden(): true while something else is you (the phone's selfie, the dream, an overlay).
  */

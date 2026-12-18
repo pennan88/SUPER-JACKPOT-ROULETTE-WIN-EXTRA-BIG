@@ -4526,6 +4526,24 @@ body.world:is(.in-heist, .kitchen-on, .hangover-on):not(.dreaming) .topbar { vis
 .w3-bubble.pop { opacity: 1; }
 .w3-bubble.off { opacity: 0 !important; }
 
+/* 💥 bar fight (brawl.js): hearts, bullets, the red flash when you're hit, and the card when you're dead */
+.bw-hud { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.bw-hearts, .bw-ammo { position: absolute; right: 16px; font: 800 15px Inter, system-ui, sans-serif; color: #fff4d6; text-shadow: 0 1px 4px #000; }
+.bw-hearts { bottom: 74px; font-size: 22px; letter-spacing: 2px; }
+.bw-ammo { bottom: 46px; }
+.bw-flash { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 35%, rgba(200, 0, 20, 0.75)); }
+.bw-flash.on { animation: bwFlash 0.6s ease-out; }
+@keyframes bwFlash { from { opacity: 1; } }
+.bw-dead { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: radial-gradient(ellipse at center, rgba(40, 0, 6, 0.25), rgba(20, 0, 4, 0.8)); }
+body.bw-dying .bw-dead { display: flex; animation: bwIn 0.6s ease-out; }
+@keyframes bwIn { from { opacity: 0; transform: scale(1.15); } }
+.bw-dead b { max-width: 760px; font: 900 clamp(26px, 4.5vw, 46px)/1.1 Impact, 'Arial Black', sans-serif; text-transform: uppercase; color: #fff; -webkit-text-stroke: 1.5px #000; paint-order: stroke fill; text-shadow: 0 4px 0 #6a0010; }
+.bw-dead small { max-width: 560px; font: 600 15px Inter, system-ui, sans-serif; color: #ffd9de; text-shadow: 0 1px 3px #000; }
+body.bw-dying .fp-cross, body.bw-dying .fp-aim { visibility: hidden; }
+.bw-btn { position: absolute; right: 18px; bottom: 110px; width: 64px; height: 64px; border-radius: 50%; border: 2px solid rgba(255, 244, 214, 0.6); background: rgba(20, 6, 14, 0.6); font-size: 30px; pointer-events: auto; touch-action: manipulation; }
+.bw-btn[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) { .bw-flash.on, body.bw-dying .bw-dead { animation: none; } }
+
 /* ---------- ⌨️ the controls card, top right under the bar (js/controls.js) and the crosshair on the consoles ----------
    What your keys and mouse do right now: the floor's, or the game you're sat at. ? or its button folds it. */
 .ctl-card {
