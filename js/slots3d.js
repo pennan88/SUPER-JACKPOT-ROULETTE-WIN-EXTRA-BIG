@@ -222,33 +222,59 @@ function bellyTexture() {
   g.fillText('★ WIN BIG ★', 256, 132);
   return tex(c);
 }
-// casino carpet: gold lattice, pink medallions
-function carpetTexture() {
-  const [c, g] = canvas(256, 256);
-  g.fillStyle = '#3a0a2c';
-  g.fillRect(0, 0, 256, 256);
-  g.strokeStyle = 'rgba(255,200,90,0.55)';
-  g.lineWidth = 4;
-  g.beginPath();
-  g.moveTo(128, 8);
-  g.lineTo(248, 128);
-  g.lineTo(128, 248);
-  g.lineTo(8, 128);
-  g.closePath();
-  g.stroke();
-  const dot = (x, y, r, col) => {
-    g.fillStyle = col;
+// casino carpet: a deep plum weave, a fine double gold lattice and a little rosette in each diamond
+// (busy up close, calm from across the room: no big blobs to read as floor tiles)
+function carpetTexture(anisotropy = 8) {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  g.fillStyle = '#2c0822';
+  g.fillRect(0, 0, S, S);
+  // the pile: faint speckle so it isn't a flat colour
+  for (let i = 0; i < 2600; i++) {
+    g.fillStyle = Math.random() < 0.5 ? 'rgba(90,20,60,0.35)' : 'rgba(10,0,8,0.35)';
+    g.fillRect(Math.random() * S, Math.random() * S, 2, 2);
+  }
+  const diamond = (inset) => {
     g.beginPath();
-    g.arc(x, y, r, 0, Math.PI * 2);
-    g.fill();
+    g.moveTo(S / 2, inset);
+    g.lineTo(S - inset, S / 2);
+    g.lineTo(S / 2, S - inset);
+    g.lineTo(inset, S / 2);
+    g.closePath();
+    g.stroke();
   };
-  dot(128, 128, 26, 'rgba(255,61,138,0.55)');
-  dot(128, 128, 10, 'rgba(255,200,90,0.8)');
-  for (const [x, y] of [[0, 0], [256, 0], [0, 256], [256, 256]]) dot(x, y, 30, 'rgba(255,200,90,0.35)');
-  for (const [x, y] of [[128, 40], [216, 128], [128, 216], [40, 128]]) dot(x, y, 5, 'rgba(61,214,255,0.7)');
+  g.strokeStyle = 'rgba(214,160,72,0.55)';
+  g.lineWidth = 3;
+  diamond(0);
+  g.strokeStyle = 'rgba(214,160,72,0.28)';
+  g.lineWidth = 2;
+  diamond(18);
+  // a rosette in the middle: eight muted petals round a gold boss
+  g.save();
+  g.translate(S / 2, S / 2);
+  for (let i = 0; i < 8; i++) {
+    g.rotate(Math.PI / 4);
+    g.fillStyle = i % 2 ? 'rgba(170,40,90,0.55)' : 'rgba(120,24,70,0.6)';
+    g.beginPath();
+    g.ellipse(0, -30, 11, 26, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.fillStyle = 'rgba(214,160,72,0.7)';
+  g.beginPath();
+  g.arc(0, 0, 9, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+  // a small gold knot where the lattice crosses
+  for (const [x, y] of [[S / 2, 0], [S, S / 2], [S / 2, S], [0, S / 2]]) {
+    g.fillStyle = 'rgba(214,160,72,0.5)';
+    g.beginPath();
+    g.arc(x, y, 7, 0, Math.PI * 2);
+    g.fill();
+  }
   const t = tex(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(9, 9.5);
+  t.anisotropy = anisotropy; // the floor's seen edge-on: without this it smears to mush a few steps away
   return t;
 }
 
@@ -258,12 +284,33 @@ function buildSymbols(clip) {
   const gold = phys({ color: 0xffc53a, metalness: 1, roughness: 0.2, clearcoat: 0.6 });
   const label = makeLabel(clip);
   const T = {};
+  // the still parts that share a material are welded into one mesh (a lantern's nine bits are two
+  // draws, not nine: 49 symbols on the board add up); named parts move on their own, so they stay
   const group = (...parts) => {
     const g = new THREE.Group();
+    const same = new Map();
     for (const [geo, mat, fn] of parts) {
       const m = new THREE.Mesh(geo, mat);
       fn?.(m);
-      g.add(m);
+      if (m.name) {
+        g.add(m);
+        continue;
+      }
+      if (!same.has(mat)) same.set(mat, []);
+      same.get(mat).push(m);
+    }
+    for (const [mat, ms] of same) {
+      const keys = (x) => `${!!x.index}|${Object.keys(x.attributes).sort()}`;
+      if (ms.length > 1 && ms.every((m) => keys(m.geometry) === keys(ms[0].geometry))) {
+        const geos = ms.map((m) => (m.updateMatrix(), m.geometry.clone().applyMatrix4(m.matrix)));
+        const merged = mergeGeometries(geos);
+        geos.forEach((x) => x.dispose());
+        if (merged) {
+          g.add(new THREE.Mesh(merged, mat));
+          continue;
+        }
+      }
+      ms.forEach((m) => g.add(m));
     }
     return g;
   };
@@ -345,7 +392,8 @@ function buildSymbols(clip) {
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText('🐲', 128, 140);
-    const face = new THREE.MeshStandardMaterial({ map: tex(c), roughness: 0.4, emissive: 0xffffff, emissiveMap: tex(c), emissiveIntensity: 0.35, clippingPlanes: clip });
+    const ft = tex(c);
+    const face = new THREE.MeshStandardMaterial({ map: ft, roughness: 0.4, emissive: 0xffffff, emissiveMap: ft, emissiveIntensity: 0.35, clippingPlanes: clip });
     const disc = new THREE.CircleGeometry(0.41, 48);
     const side = new THREE.CylinderGeometry(0.43, 0.43, 0.14, 48, 1, true);
     side.rotateX(Math.PI / 2);
@@ -869,7 +917,14 @@ export class DragonRush3D {
     // (clipping planes are in the scene's units: the window's edges, where the rig put them)
     this.clip = [new THREE.Plane(new THREE.Vector3(0, -1, 0), TOP), new THREE.Plane(new THREE.Vector3(0, 1, 0), TOP)].map((p) => p.applyMatrix4(this.rig.matrixWorld));
     this.kinds = buildSymbols(this.clip);
+    // one of every symbol, far under the floor where it's never drawn: the casino compiles their
+    // shaders with the room's (world.js warm()), not on the spin a rare marker first lands
+    const warmup = new THREE.Group();
+    for (const k of Object.values(this.kinds)) warmup.add(k.clone());
+    warmup.position.y = -1e4;
+    this.scene.add(warmup);
 
+    this.inCasino = !!wing;
     this.buildSky();
     this.buildDragon();
     this.buildGate();
@@ -957,10 +1012,14 @@ export class DragonRush3D {
 
     const sun = new THREE.Mesh(new THREE.PlaneGeometry(46, 46), new THREE.MeshBasicMaterial({ map: glowTexture('rgba(255,250,220,1)', 'rgba(255,160,120,0)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     sun.position.set(-30, 6, -110);
-    s.add(sun);
     const disc = new THREE.Mesh(new THREE.CircleGeometry(6, 48), new THREE.MeshBasicMaterial({ color: 0xfff1d6, transparent: true, opacity: 0.9 }));
     disc.position.set(-30, 6, -109);
-    s.add(disc);
+    // the far view (sun, mountains, pagodas): in the casino the courtyard's walls hide all of it,
+    // so it isn't drawn there at all
+    const far = new THREE.Group();
+    far.visible = !this.inCasino;
+    far.add(sun, disc);
+    s.add(far);
 
     // mountain ranges, far → near, with two pagodas on the middle range
     const ranges = [
@@ -980,7 +1039,7 @@ export class DragonRush3D {
       sh.lineTo(220, -60);
       const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: r.color }));
       m.position.z = r.z;
-      s.add(m);
+      far.add(m);
     }
     const pagoda = () => {
       const sh = new THREE.Shape();
@@ -1004,7 +1063,7 @@ export class DragonRush3D {
       const m = new THREE.Mesh(pg, new THREE.MeshBasicMaterial({ color: 0x6a1a58 }));
       m.position.set(x, y, z);
       m.scale.setScalar(k);
-      s.add(m);
+      far.add(m);
     });
 
     // clouds
@@ -1020,20 +1079,18 @@ export class DragonRush3D {
       cg.fillRect(0, 0, 256, 128);
     }
     const cloudTex = tex(cc);
-    this.clouds = [];
-    for (let i = 0; i < 16; i++) {
-      const z = -20 - Math.random() * 60;
-      const m = new THREE.Mesh(
-        new THREE.PlaneGeometry(1, 0.5),
-        new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, depthWrite: false, opacity: 0.35 + Math.random() * 0.4, color: new THREE.Color().setHSL(0.93 + Math.random() * 0.08, 0.7, 0.9) }),
-      );
+    // the clouds and the sky lanterns are one draw each (instanced), not one per cloud and lantern
+    const drift = (geo, mat, n, make) => {
+      const mesh = new THREE.InstancedMesh(geo, mat, n);
+      mesh.frustumCulled = false; // (they drift: a bounding sphere worked out once would go stale)
+      s.add(mesh);
+      return { mesh, list: Array.from({ length: n }, (_, i) => make(mesh, i)) };
+    };
+    this.clouds = drift(new THREE.PlaneGeometry(1, 0.5), new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, depthWrite: false, opacity: 0.55 }), 16, (mesh, i) => {
+      mesh.setColorAt(i, new THREE.Color().setHSL(0.93 + Math.random() * 0.08, 0.7, 0.75 + Math.random() * 0.2));
       const k = 14 + Math.random() * 22;
-      m.scale.set(k, k, 1);
-      m.position.set(-90 + Math.random() * 180, -4 + Math.random() * 26, z);
-      m.userData.v = 0.4 + Math.random() * 0.9;
-      s.add(m);
-      this.clouds.push(m);
-    }
+      return { p: new THREE.Vector3(-90 + Math.random() * 180, -4 + Math.random() * 26, -20 - Math.random() * 60), k: new THREE.Vector3(k, k, 1), v: 0.4 + Math.random() * 0.9 };
+    });
 
     // rising sky lanterns
     const [lc, lg] = canvas(64, 96);
@@ -1049,16 +1106,10 @@ export class DragonRush3D {
     lg.fillRect(22, 28, 20, 4);
     lg.fillRect(22, 64, 20, 4);
     const lanternTex = tex(lc);
-    this.lanterns = [];
-    for (let i = 0; i < 44; i++) {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 1), new THREE.MeshBasicMaterial({ map: lanternTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    this.lanterns = drift(new THREE.PlaneGeometry(0.66, 1), new THREE.MeshBasicMaterial({ map: lanternTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 44, () => {
       const k = 0.8 + Math.random() * 1.2;
-      m.scale.setScalar(k);
-      m.position.set(-40 + Math.random() * 80, -14 + Math.random() * 40, -8 - Math.random() * 40);
-      m.userData = { v: 0.4 + Math.random() * 0.8, ph: Math.random() * 6 };
-      s.add(m);
-      this.lanterns.push(m);
-    }
+      return { p: new THREE.Vector3(-40 + Math.random() * 80, -14 + Math.random() * 40, -8 - Math.random() * 40), k: new THREE.Vector3(k, k, k), v: 0.4 + Math.random() * 0.8, ph: Math.random() * 6 };
+    });
 
     // golden sparkles in the air
     const n = 260;
@@ -1145,20 +1196,23 @@ export class DragonRush3D {
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x8e0f1f, roughness: 0.45, metalness: 0.2 });
 
     // the window: a warm cream panel with lattice cells
-    const [pc, pg] = canvas(COLS * 64, ROWS * 64);
+    // (128 px a cell: sat on the stool the window's a third of your view, and 64 went soft)
+    const P = 128;
+    const [pc, pg] = canvas(COLS * P, ROWS * P);
     pg.fillStyle = '#fbeede';
     pg.fillRect(0, 0, pc.width, pc.height);
     for (let c = 0; c < COLS; c++) {
       pg.fillStyle = c % 2 ? 'rgba(255,214,170,0.35)' : 'rgba(255,255,255,0.35)';
-      pg.fillRect(c * 64, 0, 64, pc.height);
+      pg.fillRect(c * P, 0, P, pc.height);
       for (let r = 0; r < ROWS; r++) {
         pg.strokeStyle = 'rgba(190,90,60,0.16)';
-        pg.lineWidth = 2;
-        roundRect(pg, c * 64 + 5, r * 64 + 5, 54, 54, 10);
+        pg.lineWidth = 4;
+        roundRect(pg, c * P + 10, r * P + 10, P - 20, P - 20, 20);
         pg.stroke();
       }
     }
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.2, W + 0.2), new THREE.MeshStandardMaterial({ map: tex(pc), roughness: 0.9, emissive: 0xffffff, emissiveMap: tex(pc), emissiveIntensity: 0.25 }));
+    const panelTex = tex(pc);
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.2, W + 0.2), new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.9, emissive: 0xffffff, emissiveMap: panelTex, emissiveIntensity: 0.25 }));
     panel.position.z = -0.62;
     s.add(panel);
 
@@ -1240,7 +1294,8 @@ export class DragonRush3D {
     qg.textAlign = 'center';
     qg.textBaseline = 'middle';
     qg.fillText('龍', 128, 136);
-    const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 1.25), new THREE.MeshStandardMaterial({ map: tex(qc), roughness: 0.4, metalness: 0.2, emissive: 0xffffff, emissiveMap: tex(qc), emissiveIntensity: 0.3 }));
+    const qt = tex(qc);
+    const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 1.25), new THREE.MeshStandardMaterial({ map: qt, roughness: 0.4, metalness: 0.2, emissive: 0xffffff, emissiveMap: qt, emissiveIntensity: 0.3 }));
     // just proud of the roof's front face (-1.4 + 1.6 depth + 0.08 bevel = 0.28), or the two z-fight and flicker
     plaque.position.set(0, roofY + 0.5, 0.34);
     s.add(plaque);
@@ -1361,10 +1416,36 @@ export class DragonRush3D {
       for (const g of geos) g.dispose();
     }
 
+    // soft shadows on the carpet under every cabinet and stool, so nothing floats (one draw, no
+    // real shadow maps: those cost every light every frame)
+    const [sc, sg] = canvas(128, 128);
+    sg.shadowColor = '#000';
+    sg.shadowBlur = 22;
+    sg.shadowOffsetX = 512; // (the shape's drawn off the canvas: only its blurred shadow lands on it)
+    sg.fillStyle = '#000';
+    roundRect(sg, 30 - 512, 30, 68, 68, 18);
+    sg.fill();
+    const blobs = [];
+    const blob = (w, d, M) => blobs.push(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).applyMatrix4(M));
+    const at = (x, z, yaw = 0) => new THREE.Matrix4().makeRotationY(yaw).setPosition(x, F + 0.03, z);
+    blob(11, 3.6, at(0, -0.1));
+    blob(2.6, 2.6, at(STOOL.x, STOOL.z));
+    for (const [x, z, yaw] of BANK) {
+      blob(4.4, 3.8, at(x, z, yaw).multiply(new THREE.Matrix4().makeTranslation(0, 0, -0.3)));
+      blob(2.4, 2.4, at(x + Math.sin(yaw) * BANK_STOOL, z + Math.cos(yaw) * BANK_STOOL));
+    }
+    s.add(
+      new THREE.Mesh(
+        mergeGeometries(blobs),
+        new THREE.MeshBasicMaterial({ map: up(tex(sc)), transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
+      ),
+    );
+    blobs.forEach((g) => g.dispose());
+
     // casino carpet, loud on purpose
     const carpet = new THREE.Mesh(
       new THREE.PlaneGeometry(40, 42),
-      new THREE.MeshStandardMaterial({ map: up(carpetTexture()), roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+      new THREE.MeshStandardMaterial({ map: up(carpetTexture(Math.min(16, this.renderer.capabilities.getMaxAnisotropy()))), roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
     );
     carpet.rotation.x = -Math.PI / 2;
     carpet.position.set(0, F + 0.01, 11);
@@ -2004,8 +2085,11 @@ export class DragonRush3D {
   }
 
   // ---------- icons for the HTML (paytable, win tally) ----------
+  // (filled in a moment later: the ~20 symbol shaders compile in the background first, where the
+  // browser can, instead of freezing the casino for a second as you walk up to the machine)
   icons(size = 96) {
     if (this._icons) return this._icons;
+    const out = (this._icons = {});
     const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
     r.setSize(size, size);
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -2018,18 +2102,23 @@ export class DragonRush3D {
     scene.add(key);
     const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
     cam.position.set(0, 0, 2.3);
-    const out = {};
-    for (const id of Object.keys(this.kinds)) {
+    const all = Object.keys(this.kinds).map((id) => {
       const o = this.kinds[id].clone();
       scene.add(o);
-      r.render(scene, cam);
-      out[id] = r.domElement.toDataURL();
-      scene.remove(o);
-    }
-    pm.dispose();
-    r.dispose();
-    r.forceContextLoss();
-    return (this._icons = out);
+      return [id, o];
+    });
+    const draw = () => {
+      for (const [id, o] of all) {
+        for (const [, x] of all) x.visible = x === o;
+        r.render(scene, cam);
+        out[id] = r.domElement.toDataURL();
+      }
+      pm.dispose();
+      r.dispose();
+      r.forceContextLoss();
+    };
+    r.compileAsync(scene, cam).then(draw, draw);
+    return out;
   }
 
   // ---------- loop ----------
@@ -2171,15 +2260,19 @@ export class DragonRush3D {
     this.mode += (this.modeTarget - this.mode) * 0.02;
     this.boost *= Math.pow(0.35, dt);
     this.sky.material.uniforms.uFree.value = this.mode;
-    for (const c of this.clouds) {
-      c.position.x += c.userData.v * dt * (1 + this.boost * 3);
-      if (c.position.x > 100) c.position.x = -100;
-    }
-    for (const l of this.lanterns) {
-      l.position.y += l.userData.v * dt;
-      l.position.x += Math.sin(t * 0.6 + l.userData.ph) * dt * 0.3;
-      if (l.position.y > 28) l.position.y = -14;
-    }
+    const q0 = this._q.identity();
+    this.clouds.list.forEach((c, i) => {
+      c.p.x += c.v * dt * (1 + this.boost * 3);
+      if (c.p.x > 100) c.p.x = -100;
+      this.clouds.mesh.setMatrixAt(i, this._m.compose(c.p, q0, c.k));
+    });
+    this.lanterns.list.forEach((l, i) => {
+      l.p.y += l.v * dt;
+      l.p.x += Math.sin(t * 0.6 + l.ph) * dt * 0.3;
+      if (l.p.y > 28) l.p.y = -14;
+      this.lanterns.mesh.setMatrixAt(i, this._m.compose(l.p, q0, l.k));
+    });
+    this.clouds.mesh.instanceMatrix.needsUpdate = this.lanterns.mesh.instanceMatrix.needsUpdate = true;
     this.dust.rotation.y = Math.sin(t * 0.05) * 0.1;
     this.updateDragon(dt);
     this.updateBank(dt, now);

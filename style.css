@@ -1484,7 +1484,11 @@ html:has(> body.in-slots) { overflow: hidden; }
   box-shadow: 0 6px 0 #4a0414, 0 0 0 3px #7a1030, 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.35);
   text-shadow: 0 3px 0 #5a0414;
 }
-.dr-buy { font-size: 22px; cursor: pointer; animation: buyGlow 1.8s ease-in-out infinite; }
+.dr-buy { font-size: 22px; cursor: pointer; }
+/* the glow breathes on a layer of its own (opacity: the compositor runs it), not by repainting a blurred box-shadow every frame */
+.dr-buy::after { content: ''; position: absolute; inset: -4px; border-radius: 18px; box-shadow: 0 0 34px rgba(255, 200, 80, 0.8); opacity: 0; pointer-events: none; animation: buyGlowOn 1.8s ease-in-out infinite; }
+@keyframes buyGlowOn { 50% { opacity: 1; } }
+.dr-buy:is(:disabled, .armed)::after { animation: none; }
 .dr-buy small { font-size: 14px; letter-spacing: 0.3em; color: #ffe8a0; }
 .dr-buy b {
   margin-top: 6px;

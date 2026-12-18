@@ -35,9 +35,11 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
  *                 ball went (catch up); ride: you were in the room before it went (your chips can be on it)
  * @param onTick   () => repaint the SPIN button
  * @param cellOf   (key) => the betting spot's element, if there is one
+ * @param onGhosts ([[key, [{ name, color, amount }]]]) => draw everybody else's chips on the 3D table
  * @param onDerby  (derby, id) => the room's 🏁 goat derby (as sent: check it), and which entrant is you; null: no room
+ * @param onBj     (bj, id) => the room's 🃏 blackjack table (the server deals: blackjack.js sync), and which player is you; null: no room
  */
-export function createOnline({ bar, store, sound, toast, phone, look: myLook, state, onRound, onTick, cellOf, onDerby }) {
+export function createOnline({ bar, store, sound, toast, phone, look: myLook, state, onRound, onTick, cellOf, onDerby, onGhosts, onBj }) {
   const me = { name: '', secret: '', token: newToken(), room: null, won: 0, ...store.get('fr.online', {}) };
   delete me.shared; // (there used to be a private-wheel switch: one wheel, one ball, now)
   const save = () => store.set('fr.online', me);
@@ -121,6 +123,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
       if (first) return giveUp("Can't get into that room right now. It may be full.");
       room = null;
       onDerby(null);
+      onBj?.(null);
       paint();
       // the browser retries by itself, unless it was turned away
       if (s.readyState === EventSource.CLOSED) retry = setTimeout(connect, 5000);
@@ -144,6 +147,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     chat = [];
     unread = 0;
     onDerby(null);
+    onBj?.(null);
     save();
     paint();
   }
@@ -219,6 +223,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
       onRound(r.n, { late, ride: !!before && before.round !== r.round });
     }
     onDerby(r.derby, id);
+    onBj?.(r.bj ?? null, id); // (an older server has no table: null)
     paint();
   }
 
@@ -335,6 +340,8 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     const now = JSON.stringify([...spots]);
     if (now === ghostsDrawn) return;
     ghostsDrawn = now;
+    // and as real chips on the 3D table (table3d.js setGhosts)
+    onGhosts?.([...spots].map(([key, list]) => [key, list.map(({ p, amount }) => ({ name: p.name, color: color(p.id), amount }))]));
     document.querySelectorAll('.on-ghosts').forEach((el) => el.remove());
     for (const [key, list] of spots) {
       const el = document.createElement('span');
@@ -477,6 +484,9 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
         : null,
     /** 💥 you hit somebody in your room (brawl.js): 'punch' | 'shot' */
     hit: (to, kind) => (inRoom() ? post('hit', { to, kind }) : Promise.resolve(false)),
+    /** 🃏 a move at the room's blackjack table: act 'sit' | 'leave' | 'bet' | 'hit' | 'stand' | 'double' | 'split' | 'kick'
+     *  (extra: { seat } or { amount }). Resolves true if the dealer took it */
+    bj: (act, extra = {}) => (inRoom() ? post('bj', { act, ...extra }) : Promise.resolve(false)),
     /** news for the room (the derby's result, from one browser) */
     tell(item) {
       news = [...news, item].slice(-5);

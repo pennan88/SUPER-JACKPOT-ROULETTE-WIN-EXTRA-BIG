@@ -227,6 +227,53 @@ export function createTable3d({ wheel, has, buttons }) {
     root.add(g);
     spots.set(key, { group: g, amount });
   }
+  // 👯 your friends' chips: their own little stacks round the spot's corners (yours stays in the
+  // middle), ringed and tagged in their colour
+  const ghosts = new Map(); // key -> { group, sig }
+  const ringGeo = new THREE.TorusGeometry(CHIP_R + 0.03, 0.03, 6, 28);
+  const ringMats = new Map(); // a colour -> its material, made once
+  function setGhosts(list) {
+    // list: [[key, [{ name, color, amount }]]]
+    const want = new Map(list);
+    for (const [key, g] of ghosts) {
+      if (want.has(key) && JSON.stringify(want.get(key)) === g.sig) continue;
+      root.remove(g.group);
+      g.group.traverse((o) => o.isSprite && (o.material.map?.dispose(), o.material.dispose()));
+      ghosts.delete(key);
+    }
+    for (const [key, who] of want) {
+      const at = spotOf(key);
+      if (!at || ghosts.has(key)) continue;
+      const group = new THREE.Group();
+      who.slice(0, 4).forEach((p, j) => {
+        const a = Math.PI / 4 + (j * Math.PI) / 2;
+        const g = new THREE.Group();
+        g.position.set(Math.cos(a) * 0.36, 0, Math.sin(a) * 0.36);
+        const coins = breakdown(p.amount, 5).reverse();
+        coins.forEach((v, i) => {
+          const m = chip(v);
+          m.scale.setScalar(0.8);
+          m.position.y = CHIP_H * 0.8 * (i + 0.5);
+          m.rotation.y = i * 1.3;
+          g.add(m);
+        });
+        if (!ringMats.has(p.color)) ringMats.set(p.color, new THREE.MeshBasicMaterial({ color: p.color }));
+        const ring = new THREE.Mesh(ringGeo, ringMats.get(p.color));
+        ring.rotation.x = -Math.PI / 2;
+        ring.scale.setScalar(0.8);
+        ring.position.y = 0.02;
+        g.add(ring);
+        const tag = labelSprite((Array.from(p.name)[0] || '?') + ' $' + short(p.amount), { h: 0.26, color: p.color });
+        tag.position.y = CHIP_H * 0.8 * coins.length + 0.24;
+        g.add(tag);
+        group.add(g);
+      });
+      group.position.set(at[0], TABLE_Y, at[1]);
+      root.add(group);
+      ghosts.set(key, { group, sig: JSON.stringify(who) });
+    }
+  }
+
   const spotPos = (key) => {
     const at = spotOf(key);
     if (!at) return null;
@@ -485,6 +532,7 @@ export function createTable3d({ wheel, has, buttons }) {
     setAim,
     setMarks,
     setSpot,
+    setGhosts,
     spotPos,
     setRack,
     rackTop,

@@ -33,6 +33,11 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
+  { v: '2.8', name: 'Same Table', date: 'Dec 18, 2026', items: [
+    ['🃏', "Blackjack with friends is one game now: one dealer, one shoe, the same regulars, everyone's hands in turn. No more parallel universes."],
+    ['🎡', "Your friends' roulette chips are on the table, in their colour. Now you know who bet the rent on 17."],
+    ['🐉', 'Dragon Rush runs smoother (no freeze walking up, no hitch on a rare symbol) and got a new carpet. The old one has been dealt with.'],
+  ] },
   { v: '2.7', name: 'Pull Up A Stool', date: 'Dec 18, 2026', items: [
     ['🃏', 'Blackjack: sit on any free stool, right next to your friends. You see their cards and their chips, they see yours. Someone on the stool you want? Punch them. They will leave.'],
     ['🐉', "A friend on Dragon Rush: the reels show what they're getting. On the bull: there they are. And then there they aren't."],
