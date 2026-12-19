@@ -227,7 +227,7 @@ Close the tab while you're drunk and the next time you open it, you **wake up in
 Drink the $5 water to feel fine, or put your sunglasses on and go back to the casino **hungover**: for a minute everything is too bright, throbbing, and every sound is too loud.
 
 ### 📱 YOUR PHONE
-Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into your hand, tilting as you move. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap. It works **mid-game** too: the wheel, the reels and the goats keep going while you text, the bull, beer pong and the heist wait for you.
+Tap **📱 Phone** in the top bar (or press `P`) and a **3D phone** rises into your hand, tilting as you move. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap. It works **anywhere, any time**, and the casino never stops for it: the wheel spins, the bull bucks, the waiter walks on, and you can keep walking with **WASD** (and turning with **Q**/**E**) while you text. Your friends see it too: your phone comes up in your hand, your head goes down and your finger taps away.
 
 - **🗺️ Map**: the whole casino floor as a little **3D diorama**: the roulette table with its wheel spinning, the Dragon Rush cabinets flashing, Dave hanging around, and **you**, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail, then the phone goes away and you're in. The 🃏 blackjack table and 🐂 Ol' Payout are on the floor too.
 - **🏦 Bank**: your casino chips and your wallet, cashing out, and adding fake funds (below).
@@ -434,7 +434,7 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 | **🍾 Drinks** | Open the menu. Big bottles bring bottle girls and your song 💃 |
 | `T` (during a party) | Tap the beat to sync the dancers |
 | **Click Dave** | Ask for your money back (he will not give it back) |
-| `P` | Take your phone out / put it away. You hold it in your left hand and tap with your right index finger, which follows the mouse. Drunk, the phone sways, your finger lags, and you tap whatever it's actually over |
+| `P` | Take your phone out / put it away. You hold it in your left hand and tap with your right index finger, which follows the mouse. Drunk, the phone sways, your finger lags, and you tap whatever it's actually over. WASD still walks you while it's out |
 | **📱 Phone** | Map, bank, your style, the store, goals, settings |
 | **👛 Wallet** / **level ring** | Open the bank / your goals |
 | **💧 Water $5** | Sober up a little (overpriced, as is tradition) |

@@ -193,7 +193,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     paintBar();
     if (posting || performance.now() < holdUntil) return;
     const s = state();
-    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: !!s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, down: !!s.down, swing: s.swing | 0, game: s.game ?? null };
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: !!s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, phone: !!s.phone, down: !!s.down, swing: s.swing | 0, game: s.game ?? null };
     const now = JSON.stringify(body);
     if (now === sent && !news.length) return;
     const telling = news.splice(0, 5);

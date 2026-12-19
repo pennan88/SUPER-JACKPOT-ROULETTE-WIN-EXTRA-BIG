@@ -3046,7 +3046,7 @@ body:is(.in-heist, .vip-party-on):not(.phone-on) .phone-spare { display: block; 
 body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 /* the phone layer */
 .phone-layer { position: fixed; inset: 0; z-index: 56; touch-action: none; } /* the phone scrolls its own lists (phone.js assistScroll) */
-.ph-dim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); backdrop-filter: blur(2px); opacity: 0; transition: opacity 0.35s; }
+.ph-dim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.12); opacity: 0; transition: opacity 0.35s; } /* light: the casino carries on behind your phone */
 .phone-layer.on .ph-dim { opacity: 1; }
 .ph-stage { position: absolute; inset: 0; pointer-events: none; }
 .ph-gl, .ph-css { position: absolute !important; inset: 0; }

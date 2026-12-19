@@ -1048,6 +1048,13 @@ wheel.fp.blocked = () =>
   !!document.querySelector('dialog[open]') ||
   // (an event that walks you to it has you until you're there: then its scene has the screen)
   (FP_BLOCKERS.some((c) => document.body.classList.contains(c)) && !(wheel.fp.route && wheel.fp.routeLock));
+// 📱 on your phone and nothing else: the mouse is your finger, but WASD (and Q / E) still walk you
+// about. Texting and walking, like everybody does
+wheel.fp.legsFree = () =>
+  document.body.classList.contains('phone-on') &&
+  !document.documentElement.classList.contains('ld-on') &&
+  !document.querySelector('dialog[open]') &&
+  !FP_BLOCKERS.some((c) => c !== 'phone-on' && document.body.classList.contains(c));
 
 /** What a ray hits: a bet, a chip stack, a table button or a slot machine. */
 function pickWorld(ray) {
@@ -1559,7 +1566,7 @@ const waiter = (inWorld() ? startWaiter3d : startWaiter)({
   door: [doorway(place.kitchen.wing, 4).x, doorway(place.kitchen.wing, 4).z],
   floor: FLOOR,
   hall: HALL,
-  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-wing', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)),
+  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'in-wing', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)),
   onClink: () => sound.clink(),
   pickDrink: booze.pickDrink,
   getTarget: booze.target,
@@ -2013,9 +2020,10 @@ phone = createPhone({
     balance -= v;
     render();
   },
-  // luck doesn't wait for you to finish texting; games of skill (the bull, beer pong, the heist) do
-  pause3d: () => !spinning && !derby.isOpen() && pause3dRooms(),
-  resume3d: () => resume3dRooms(),
+  // the casino doesn't stop for your phone: the wheel spins, the bull bucks, the waiter walks on.
+  // (your hands are on the phone, so the games just don't hear you: their keys check phone-on)
+  pause3d: () => {},
+  resume3d: () => {},
   // always, unless you're unconscious, elbow deep in dishes, or watching an ad
   canOpen: () => !document.querySelector('dialog[open]') && !['bonus-active', 'kitchen-on', 'hangover-on'].some((c) => document.body.classList.contains(c)),
   roomVisible: () => !derby?.isOpen(), // it's all one casino: whatever room you're in is on screen (bar the derby, for now)
@@ -2315,6 +2323,7 @@ online = createOnline({
     // 🚶 where you are in the casino (others3d.js, on their screens)
     ...(inWorld() ? whereAmI(settings.look()) : {}),
     ...(brawl?.state() ?? {}), // 🔫 the gun in your hand, 💀 you on the carpet
+    phone: !!phone?.isOpen(), // 📱 head down, thumb going (others3d.js)
     game: blackjack.shared?.() ?? slots.shared?.() ?? rodeo.shared?.() ?? null, // 🎲 what friends see you playing
   }),
   onRound: sharedRound,

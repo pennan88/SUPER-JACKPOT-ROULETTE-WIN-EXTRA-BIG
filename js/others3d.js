@@ -21,7 +21,7 @@
 // walked into the 👯 room first (the lower id), the same answer in every browser.
 
 import * as THREE from 'three';
-import { disposeAvatar } from './avatar.js';
+import { disposeAvatar, buildHandPhone, DEFAULT_LOOK } from './avatar.js';
 import { EYE_H, FLOOR, allWings, frameHooks, toWorld, wingAt, world } from './world.js';
 import { figure, pose, knockOver, AV_EYE, AV_SOLE, AV_K } from './you3d.js';
 import { buildRevolver } from './brawl.js';
@@ -134,7 +134,7 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
         const a = figure(o.look || undefined);
         const tag = nameTag(o.name || 'Somebody', colorOf(o.id));
         W.scene.add(a.root, tag);
-        p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: yaw + Math.PI, phase: 0, sit: 0, guest: null, fall: 0, knock: null, gun: null, swing: o.swing, jab: 9 };
+        p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: yaw + Math.PI, phase: 0, sit: 0, guest: null, fall: 0, knock: null, gun: null, swing: o.swing, jab: 9, phone: null, ph: 0, tapAt: Math.random() * 6 };
         people.set(o.id, p);
       }
 
@@ -198,6 +198,27 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
       }
       if (p.gun) p.gun.visible = !!o.gun;
       if (o.gun && p.sit < 0.5) p.a.armR.g.rotation.x = -1.45;
+      // 📱 on their phone: up it comes in the left hand, head down, the right finger going tap tap tap
+      // (wherever they are: walking, sat at a game, waiting on the bull. Not flat on the carpet)
+      p.ph += ((o.phone && p.fall < 0.5 ? 1 : 0) - p.ph) * Math.min(1, dt * 6);
+      if (p.ph > 0.01 && !p.phone) {
+        p.phone = buildHandPhone({ ...DEFAULT_LOOK, ...(o.look || {}) }, p.a.armL.g);
+        p.phone.rotation.set(0.95, Math.PI, 0); // screen towards their face, tipped up to their eyes
+      }
+      if (p.phone) p.phone.visible = p.ph > 0.35;
+      if (p.ph > 0.01) {
+        const k = p.ph;
+        const L = p.a.armL.g.rotation;
+        L.x = THREE.MathUtils.lerp(L.x, -1.2, k);
+        L.z = THREE.MathUtils.lerp(L.z, 0.55, k);
+        if (!o.gun) {
+          const R = p.a.armR.g.rotation;
+          const tap = Math.max(0, Math.sin((t + p.tapAt) * 13)) * 0.12; // (a thumb that never rests)
+          R.x = THREE.MathUtils.lerp(R.x, -1.05 - tap, k);
+          R.z = THREE.MathUtils.lerp(R.z, -0.5, k);
+        }
+      }
+      p.a.head.rotation.x = 0.45 * p.ph; // eyes down
       // 👊 they swung (or fired): a jab straight out and back, or the gun kicking up
       if (o.swing !== p.swing) (p.swing = o.swing), (p.jab = 0);
       if ((p.jab += dt) < JAB) {

@@ -1101,8 +1101,9 @@ function buildBack(id, body, bx, bz) {
  * Build your character. Same skeleton as Dave: { root, body, head, armL, armR, legs }.
  * The root sits at the waist; feet are 1.46 below it (times the scale).
  */
-/** A little phone in your character's hand, to show off a case and wallpaper on the turntable. */
-function buildHandPhone(look, arm) {
+/** A little phone in your character's hand, to show off a case and wallpaper on the turntable.
+ *  (others3d.js: a friend on theirs, in the casino) */
+export function buildHandPhone(look, arm) {
   const g = new THREE.Group();
   g.position.set(0, -1.12, 0.1);
   g.rotation.x = 1.1; // the arm is raised; keep the phone upright, screen towards the viewer
