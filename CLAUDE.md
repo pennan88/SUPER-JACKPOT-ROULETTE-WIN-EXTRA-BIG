@@ -79,7 +79,9 @@ Super Jackpot Roulette is a browser casino game, played in **first-person 3D**. 
   - `whereAmI()` sends `pos: [x, y, z, yaw, 0 walking | 1 sat | 2 at a spot]` through `js/online.js`.
   - Blackjack gives a friend the stool they're on via `room.guestSeat(id, game, name)` / `guestGone()`. Other games can add the same interface.
 - **A room with several stools:** `room.seats()` → `[{ at, taken, key }]` and `room.takeSeat(key)` (blackjack). world.js `seatPick` / `nearestSeat` / `sitDown` pick one, and the game moves its view there.
-- **Friends' games:** each game's `shared()` (blackjack, slots, rodeo) goes out as `state.game` (sanitized by `cleanGame` in `server/rooms.mjs`). others3d.js hands it to `room.watch(game, name, look)` of the room they're in: Dragon Rush shows their grid, the bull (rodeo3d.js) carries them.
+- **Shared blackjack:** in a room, `server/rooms.mjs` deals (`r.bj`, `POST /rooms/CODE/bj`, the snapshot's `bj`); js/blackjack.js `sync()` draws it and sends acts through `online.bj()`. Solo play is the local game.
+- **Friends' roulette chips:** online.js `onGhosts` → table3d.js `setGhosts()`.
+- **Friends' games:** each game's `shared()` (slots, rodeo) goes out as `state.game` (sanitized by `cleanGame` in `server/rooms.mjs`). others3d.js hands it to `room.watch(game, name, look)` of the room they're in: Dragon Rush shows their grid, the bull (rodeo3d.js) carries them.
 - **`B`, third person:** `view.third` in you3d.js. Any game that takes you switches it off.
 - **`js/phone3d.js`:** the phone, held in your left hand, with your right index finger tapping. Drunk, it's harder to use: sway, lag, and taps land where the finger actually is.
 - **`js/fpcontrols.js`:** WASD and Shift to run, mouse, drag or Q/E to look, the crosshair, and map routes.

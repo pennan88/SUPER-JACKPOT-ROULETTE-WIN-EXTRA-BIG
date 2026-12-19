@@ -1,7 +1,7 @@
 // 👯 Self-check for the room server, over real http: node scripts/check-rooms.mjs
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createRooms, REGULARS, returns } from '../server/rooms.mjs';
+import { createRooms, REGULARS, returns, total } from '../server/rooms.mjs';
 
 const server = http.createServer(createRooms({ betMs: 400, spinMs: 300, graceMs: 100, derbyMs: 400, raceMs: 300 }));
 await new Promise((ok) => server.listen(0, ok));
@@ -295,6 +295,160 @@ locked.close();
 a.leave();
 server.closeAllConnections();
 server.close();
+
+// 🃏 blackjack: the server deals, one shoe for the whole table
+{
+  assert.deepEqual([total(['AS', 'KH']), total(['AS', 'AD', '9C']), total(['10S', '6H', 'QD'])], [{ total: 21, soft: true }, { total: 21, soft: true }, { total: 26, soft: false }]);
+  let shoe = [];
+  const table = http.createServer(createRooms({ graceMs: 100, bjBetMs: 300, bjTurnMs: 250, bjNpcMs: 20, bjDealerMs: 20, bjDoneMs: 150, bjShoe: () => [...shoe, ...Array(40).fill('2C')], bjNpcs: 0 }));
+  await new Promise((ok) => table.listen(0, ok));
+  base = `http://localhost:${table.address().port}/rooms/`;
+  const x = await join('CARD', 'x'.repeat(16));
+  const y = await join('CARD', 'y'.repeat(16));
+  const bj = (me, act, extra = {}) => me.post('bj', { act, ...extra });
+  assert.equal(await bj(x, 'sit', { seat: 0 }), 409); // say who you are first
+  await x.post('state', { name: 'Xi' });
+  await y.post('state', { name: 'Yu' });
+  await until('both', () => x.room?.players.length === 2);
+  const xid = x.room.players.find((p) => p.name === 'Xi').id;
+  const yid = x.room.players.find((p) => p.name === 'Yu').id;
+  const seatAt = (deg) => x.room.bj.seats.find((s) => s.seat === deg);
+  const phaseIs = (ph) => until(`blackjack ${ph}`, () => x.room?.bj.phase === ph && y.room?.bj.phase === ph);
+
+  // stools: real ones, free ones, one each
+  assert.equal(await bj(x, 'sit', { seat: 0 }), 204);
+  assert.equal(await bj(y, 'sit', { seat: 0 }), 409);
+  assert.equal(await bj(y, 'sit', { seat: 45 }), 400);
+  assert.equal(await bj(y, 'sit', { seat: '60' }), 400);
+  assert.equal(await bj(y, 'sit', { seat: 60 }), 204);
+  assert.equal(await bj(y, 'sit', { seat: -60 }), 409);
+  assert.equal(await bj(y, 'dance'), 400);
+  assert.equal(await bj(x, 'hit'), 409); // no round
+  for (const amount of [3, 100001, 7.5, '10', null]) assert.equal(await bj(x, 'bet', { amount }), 400, String(amount));
+  await until('two at the table', () => x.room.bj.seats.length === 2 && seatAt(0)?.who === xid && seatAt(60)?.who === yid);
+
+  // round 1: Yu (60, dealt first) 10H 2C, Xi 5S 6D, the dealer 9C and 7H face down
+  shoe = ['10H', '5S', '9C', '2C', '6D', '7H', 'KD', '10S', '6C'];
+  assert.equal(await bj(x, 'bet', { amount: 10 }), 204);
+  await phaseIs('bets');
+  assert.ok(x.room.bj.left > 0);
+  assert.equal(await bj(y, 'bet', { amount: 20 }), 204); // everybody's in: dealt now, not at the bell
+  await phaseIs('play');
+  assert.deepEqual(x.room.bj.dealer, ['9C', null]);
+  assert.ok(!JSON.stringify(x.seen.at(-1).bj).includes('7H'), 'the hole card leaked');
+  assert.deepEqual(x.room.bj.turn, { seat: 60, hand: 0 });
+  assert.deepEqual(seatAt(0).hands[0].cards, ['5S', '6D']);
+  const round1 = x.room.bj.round;
+  assert.equal(await bj(x, 'hit'), 409); // not your turn
+  assert.equal(await bj(y, 'double', { amount: 5 }), 204); // (any two: 12 + KD, bust, and done)
+  await until("Xi's turn", () => x.room.bj.turn?.seat === 0);
+  assert.equal(await bj(y, 'hit'), 409);
+  assert.equal(await bj(x, 'split'), 409); // 5 and 6 are no pair
+  assert.equal(await bj(x, 'double'), 204); // 11 + 10S
+  await phaseIs('done');
+  assert.deepEqual(x.room.bj.dealer, ['9C', '7H', '6C']);
+  assert.deepEqual(seatAt(60).hands.map((h) => [h.cards.length, h.bet, h.result, h.pays]), [[3, 40, 'bust', 0]]);
+  assert.deepEqual(seatAt(0).hands.map((h) => [h.cards.join(), h.bet, h.result, h.pays]), [['5S,6D,10S', 20, 'win', 2]]);
+  assert.equal(x.room.bj.round, round1);
+  await phaseIs('idle');
+  assert.deepEqual(seatAt(0).hands, []);
+
+  // round 2: nobody moves, the clock stands for them; nobody waits forever
+  shoe = ['10H', '5S', '9C', '2C', '6D', '7H', 'KD'];
+  await bj(x, 'bet', { amount: 10 });
+  await bj(y, 'bet', { amount: 10 });
+  await phaseIs('play');
+  await phaseIs('done');
+  assert.deepEqual(x.room.bj.seats.map((s) => s.hands.map((h) => [h.result, h.pays])), [[['win', 2]], [['win', 2]]]); // 12 and 11 against 26
+  assert.ok(x.room.bj.round > round1);
+  await phaseIs('idle');
+
+  // round 3: Yu gets up mid-hand: she stands, the stool's free, and it's Xi's turn
+  shoe = ['10H', '5S', '9C', '2C', '6D', '7H', '3C'];
+  await bj(x, 'bet', { amount: 10 });
+  await bj(y, 'bet', { amount: 10 });
+  await until('Yu to play', () => x.room.bj.turn?.seat === 60);
+  assert.equal(await bj(y, 'leave'), 204);
+  await until('Xi to play', () => x.room.bj.turn?.seat === 0 && seatAt(60).who === null);
+  assert.equal(await bj(y, 'sit', { seat: 60 }), 409); // (her cards are still on the felt)
+  assert.equal(await bj(x, 'stand'), 204);
+  await phaseIs('done');
+  assert.deepEqual(seatAt(60).hands.map((h) => h.result), ['lose']); // 12 against 19
+  await phaseIs('idle');
+  assert.equal(seatAt(60), undefined);
+
+  // a countdown: Yu's back but doesn't bet, so the bell deals Xi in alone
+  shoe = ['AS', '9C', 'KH', '7H'];
+  assert.equal(await bj(y, 'sit', { seat: -82 }), 204);
+  await bj(x, 'bet', { amount: 10 });
+  await phaseIs('bets');
+  await phaseIs('done'); // (a blackjack plays itself)
+  assert.deepEqual(x.room.bj.seats.map((s) => [s.seat, s.hands.length]), [[0, 1], [-82, 0]]);
+  assert.deepEqual(seatAt(0).hands.map((h) => [h.result, h.pays]), [['bj', 2.5]]);
+  assert.deepEqual(x.room.bj.dealer, ['9C', '7H']); // nobody left to beat: no more cards
+  await phaseIs('idle');
+
+  // the dealer peeks: blackjack against blackjack is a push, and nobody plays
+  assert.equal(await bj(y, 'leave'), 204);
+  shoe = ['AS', 'AD', 'KH', 'KC'];
+  await bj(x, 'bet', { amount: 10 });
+  await phaseIs('done');
+  assert.deepEqual(seatAt(0).hands.map((h) => [h.result, h.pays]), [['push', 1]]);
+  await phaseIs('idle');
+
+  // a split: two hands, the second gets its card when its turn comes; only once
+  shoe = ['8S', '9C', '8H', '7H', '3D', 'KD', '10C'];
+  await bj(x, 'bet', { amount: 25 });
+  await phaseIs('play');
+  assert.equal(await bj(x, 'split'), 204);
+  await until('two hands', () => seatAt(0).hands.length === 2);
+  assert.deepEqual(seatAt(0).hands.map((h) => h.cards), [['8S', '3D'], ['8H']]);
+  assert.equal(await bj(x, 'stand'), 204);
+  await until('the second hand', () => x.room.bj.turn?.hand === 1);
+  assert.deepEqual(seatAt(0).hands[1].cards, ['8H', 'KD']);
+  assert.equal(await bj(x, 'split'), 409);
+  assert.equal(await bj(x, 'stand'), 204);
+  await phaseIs('done');
+  assert.deepEqual(seatAt(0).hands.map((h) => [h.bet, h.result, h.pays]), [[25, 'win', 2], [25, 'win', 2]]); // the dealer: 26
+  await phaseIs('idle');
+
+  // walking out of the room frees the stool (after the grace)
+  assert.equal(await bj(y, 'sit', { seat: -60 }), 204);
+  await until('Yu sat', () => x.room.bj.seats.length === 2);
+  y.leave();
+  await until('Yu gone', () => x.room.players.length === 1);
+  assert.deepEqual(x.room.bj.seats.map((s) => s.seat), [0]);
+  x.leave();
+  table.closeAllConnections();
+  table.close();
+
+  // 🤖 regulars sit down with the first player, bet and play by themselves, and leave when punched
+  const npcs = http.createServer(createRooms({ bjBetMs: 200, bjTurnMs: 200, bjNpcMs: 10, bjDealerMs: 10, bjDoneMs: 100, bjNpcs: 2 }));
+  await new Promise((ok) => npcs.listen(0, ok));
+  base = `http://localhost:${npcs.address().port}/rooms/`;
+  const z = await join('PALS', 'z'.repeat(16));
+  await z.post('state', { name: 'Zo' });
+  assert.equal(await bj(z, 'sit', { seat: 0 }), 204);
+  await until('the regulars', () => z.room?.bj.seats.length === 3);
+  const regs = z.room.bj.seats.filter((s) => s.npc);
+  assert.equal(regs.length, 2);
+  assert.ok(regs.every((s) => s.who === null && typeof s.npc === 'string' && s.seat !== 0));
+  assert.equal(await bj(z, 'kick', { seat: 0 }), 400); // that's a person
+  assert.equal(await bj(z, 'kick', { seat: regs[0].seat }), 204);
+  await until('one went home', () => z.room.bj.seats.length === 2);
+  assert.equal(await bj(z, 'bet', { amount: 5 }), 204);
+  await until('the regular bets', () => z.room.bj.seats.find((s) => s.npc)?.bet > 0 || z.room.bj.phase === 'play');
+  await until('the deal', () => z.room.bj.phase === 'play');
+  assert.equal(await bj(z, 'kick', { seat: regs[1].seat }), 409); // not mid-hand
+  await until('the end', () => z.room.bj.phase === 'done', 3000);
+  const reg = z.room.bj.seats.find((s) => s.npc).hands[0];
+  assert.ok(reg.done && [0, 1, 2, 2.5].includes(reg.pays));
+  const peeked = z.room.bj.dealer.length === 2 && total(z.room.bj.dealer).total === 21; // (then nobody plays)
+  assert.ok(peeked || total(reg.cards).total >= 17, reg.cards.join());
+  z.leave();
+  npcs.closeAllConnections();
+  npcs.close();
+}
 
 // 🤖 the regulars: every bet they make is a fair one minus the zero, and they play on with nobody watching
 for (const [code, people] of Object.entries(REGULARS))

@@ -11,7 +11,8 @@
 //
 // Sat at a game: every browser plays its own game, so a friend's stool is the same stool as yours.
 // A room that has more stools than yours lends them one (room.guestSeat(id) → { at, face, behind,
-// free } in the room's units, or null; room.guestGone(id): they got up. blackjack.js does), and
+// free } in the room's units, or null; room.guestGone(id): they got up. blackjack.js does: its table
+// is the room's, dealt by the room server, so there it's the stool they're really on), and
 // anywhere else, if you're both on the one spot, they're drawn a step to the side: never inside you.
 //
 // 👯 One seat, one person: a room with the one seat (Dragon Rush's stool, the end of the pong table,

@@ -2089,6 +2089,7 @@ blackjack = createBlackjack({
   onClose: () => {},
   booze,
   highLimit: () => goals.perk('highlimit'),
+  online: () => online, // 👯 in a room, the room's server deals (online.js onBj → sync)
   onRound: ({ net, staked, multiple, mult }) => {
     stake.blackjack = 0;
     levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, multiple, mult);
@@ -2319,7 +2320,9 @@ online = createOnline({
   onRound: sharedRound,
   onTick: renderSpinBtn,
   cellOf: (key) => (Object.hasOwn(cells, key) ? cells[key] : null),
+  onGhosts: (list) => table?.setGhosts(list),
   onDerby: (d, id) => derby.sync(d, id),
+  onBj: (t, id) => blackjack.sync(t, id), // 🃏 one table, one shoe, everybody's cards
 });
 // 👯 and everybody else in your room, walking round the casino too
 // (and keeps you off a stool, a cabinet or a bull a friend's already on: wing.takenBy)

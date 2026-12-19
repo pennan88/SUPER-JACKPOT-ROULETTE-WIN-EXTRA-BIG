@@ -15,12 +15,19 @@
 //   POST /rooms/CODE/chat             { t, text } say something to the room (kept in memory: the last 30, gone when the room empties)
 //   POST /rooms/CODE/hit              { t, to, kind: 'punch' | 'shot' } 💥 you hit another player (js/brawl.js): everybody
 //                                     gets a `hit` { from, to, kind } event, and the one it hit falls over in their own browser
+//   POST /rooms/CODE/bj               { t, act, seat?, amount? } 🃏 the room's blackjack table: act 'sit' (seat: a stool's
+//                                     angle), 'leave', 'bet' (amount 5…100000), 'hit', 'stand', 'double', 'split', 'kick'
+//                                     (seat: a regular's stool, between hands). The snapshot's `bj` is the table:
+//                                     { phase: idle | bets | play | dealer | done, left, round, dealer: [cards] (the hole
+//                                     card null till the dealer plays), turn: { seat, hand } | null,
+//                                     seats: [{ seat, who: player id | null, npc: name | null, bet, hands: [{ cards, bet, done, result, pays }] }] }
 //   POST /rooms/list                  { t, pass } → { rooms: [{ code, names, full }] }, newest first (the pass from any /enter)
 //   GET  /healthz
 //
 // Money is whatever each browser says it is (it's fake, and it lives in their localStorage anyway).
 // The only thing the server decides is the winning number and when the wheel spins, and for the 🏁 goat
-// derby, the lanes, the seed and when the race starts (every browser runs the same race from the seed).
+// derby, the lanes, the seed and when the race starts (every browser runs the same race from the seed);
+// and at 🃏 blackjack, the cards: the server deals, so a table is one shoe and one dealer for everybody.
 // note: rooms live in memory, so run exactly one instance; players rejoin by themselves after a
 // restart. Add a shared store (Redis) if one instance is ever not enough.
 
@@ -124,6 +131,48 @@ export function returns(key, n) {
   return [RED.has(n) ? 'red' : 'black', n % 2 ? 'odd' : 'even', n > 18 ? 'high' : 'low'].includes(key) ? 2 : 0;
 }
 
+// ---------- 🃏 blackjack: one table, one shoe ----------
+// Six decks, the dealer stands on all 17s, blackjack pays 3 to 2, double on any two, split once.
+// No insurance, surrender or side bets at a shared table (keep it simple: your own table has them).
+const BJ_ACTS = 20; // a second, per player
+const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+// the regulars who play cards (js/blackjack.js REGULARS: every browser dresses them by name)
+const BJ_REGULARS = [
+  ['Crypto Kevin', [50, 100, 250, 500]],
+  ['Grandma Edna', [5, 10, 25]],
+  ['Big Tony', [100, 250, 500]],
+  ['Tourist Tim', [10, 25, 50]],
+  ['Lucky Linda', [25, 50, 100]],
+  ['Chad', [100, 200, 500]],
+  ['Sweaty Steve', [5, 10, 25]],
+  ["Dave's cousin Rob", [25, 50, 100]],
+  ['The Professor', [50, 100]],
+  ['Party Pam', [25, 50, 100]],
+];
+const rankOf = (c) => c.slice(0, -1);
+const cardValue = (c) => (rankOf(c) === 'A' ? 11 : 'JQK'.includes(rankOf(c)) || rankOf(c) === '10' ? 10 : +rankOf(c));
+/** A hand's best total (aces as 11 till that busts) and whether an ace still counts 11. */
+export function total(cards) {
+  let t = 0;
+  let aces = 0;
+  for (const c of cards) {
+    t += cardValue(c);
+    if (rankOf(c) === 'A') aces++;
+  }
+  while (t > 21 && aces) (t -= 10), aces--;
+  return { total: t, soft: aces > 0 };
+}
+const natural = (h) => !h.split && h.cards.length === 2 && total(h.cards).total === 21; // (21 after a split is just 21)
+function newShoe() {
+  const s = [];
+  for (let d = 0; d < 6; d++) for (const suit of 'SHDC') for (const r of RANKS) s.push(r + suit);
+  for (let i = s.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [s[i], s[j]] = [s[j], s[i]];
+  }
+  return s;
+}
+
 const hmac = (key, text) => createHmac('sha256', key).update(text).digest('hex');
 const same = (a, b) => timingSafeEqual(Buffer.from(hmac('same', a)), Buffer.from(hmac('same', b)));
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -138,8 +187,12 @@ const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
  * @param raceMs  how long a race is given (most take 15–25s; the browsers finish it either way)
  * @param regulars rooms with computer gamblers in them, always open (REGULARS)
  * @param botMs   a second, to the regulars
+ * @param bjBetMs / bjTurnMs / bjNpcMs / bjDealerMs / bjDoneMs  🃏 blackjack: the betting countdown, a
+ *                player's turn (then they stand), a regular's think, a dealer's card, the results on the felt
+ * @param bjShoe   () => a fresh shoe of card codes, dealt from the front (tests force one)
+ * @param bjNpcs   how many regulars sit down with the first player (null: 0…4)
  */
-export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceMs = 8000, derbyMs = 20000, raceMs = 30000, regulars = {}, botMs = 1000 } = {}) {
+export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceMs = 8000, derbyMs = 20000, raceMs = 30000, regulars = {}, botMs = 1000, bjBetMs = 10000, bjTurnMs = 15000, bjNpcMs = 900, bjDealerMs = 700, bjDoneMs = 4000, bjShoe = newShoe, bjNpcs = null } = {}) {
   const rooms = new Map();
   let ids = 0;
   let rounds = Date.now(); // never repeats, even after a restart
@@ -160,6 +213,14 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
         raceId: r.derby.raceId,
         seed: r.derby.seed, // how the race goes: only once it's started
         entrants: r.derby.phase === 'racing' ? r.derby.entrants : entries(r),
+      },
+      bj: {
+        phase: r.bj.phase,
+        left: r.bj.phase === 'idle' ? 0 : Math.max(0, r.bj.endsAt - Date.now()),
+        round: r.bj.round,
+        dealer: r.bj.hidden ? [r.bj.dealer[0], null] : r.bj.dealer, // the hole card's nobody's business yet
+        turn: r.bj.turn,
+        seats: [...r.bj.seats].map(([seat, s]) => ({ seat, who: s.who?.id ?? null, npc: s.npc?.name ?? null, bet: s.bet, hands: s.hands })),
       },
     };
   }
@@ -250,10 +311,207 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     return 204;
   }
 
+  // ---------- 🃏 the blackjack table: idle → bets (a countdown) → play (turn by turn) → dealer → done → idle ----------
+  // Seats are the stools' angles, dealt in SEATS order (the dealer's left first). A seat: who (a player),
+  // or npc (a regular), the bet on it till the deal, and its hands
+  function bjPhase(r, name, ms, then) {
+    const t = r.bj;
+    clearTimeout(t.timer);
+    t.phase = name;
+    t.endsAt = Date.now() + ms;
+    t.timer = then ? setTimeout(then, ms) : null;
+    changed(r);
+  }
+  const draw = (t) => (t.shoe.length ? t.shoe : (t.shoe = bjShoe())).shift();
+  const humans = (t) => [...t.seats.values()].filter((s) => s.who);
+  const seatOf = (t, p) => [...t.seats].find(([, s]) => s.who === p) || [];
+  // nobody real at the table between hands: the regulars go home too (and come back with the next one)
+  const tidy = (t) => t.phase === 'idle' && !humans(t).length && t.seats.clear();
+
+  function bjSit(r, p, deg) {
+    const t = r.bj;
+    if (!SEATS.has(deg)) return 400;
+    const s = t.seats.get(deg);
+    if (seatOf(t, p)[1] || s?.who || s?.npc || s?.hands.length) return 409; // one stool each, and one person a stool
+    if (!humans(t).length && ![...t.seats.values()].some((x) => x.npc)) {
+      const free = [...SEATS].filter((d) => d !== deg && !t.seats.has(d));
+      const names = [...BJ_REGULARS];
+      for (let n = Math.min(free.length, bjNpcs ?? randomInt(5)); n > 0; n--) {
+        const [d] = free.splice(randomInt(free.length), 1);
+        const [[name, bets]] = names.splice(randomInt(names.length), 1);
+        t.seats.set(d, { who: null, npc: { name, bets }, bet: 0, hands: [] });
+      }
+    }
+    t.seats.set(deg, { who: p, npc: null, bet: 0, hands: [] });
+    return 204;
+  }
+  // up off the stool (or gone home): mid-hand, they stand on what they've got and it plays out
+  function bjLeave(r, p) {
+    const t = r.bj;
+    const [deg, s] = seatOf(t, p);
+    if (!s) return 409;
+    s.who = null;
+    s.bet = 0;
+    for (const h of s.hands) h.done = true;
+    if (!s.hands.length) t.seats.delete(deg);
+    if (t.turn?.seat === deg) bjNext(r);
+    maybeDeal(r);
+    tidy(t);
+    return 204;
+  }
+  function bjBet(r, p, amount) {
+    const t = r.bj;
+    const [, s] = seatOf(t, p);
+    if (!s || (t.phase !== 'idle' && t.phase !== 'bets')) return 409;
+    if (!Number.isInteger(amount) || amount < 5 || amount > 100000) return 400;
+    s.bet = amount;
+    if (t.phase === 'idle') {
+      for (const x of t.seats.values()) if (x.npc) x.bet = x.npc.bets[randomInt(x.npc.bets.length)];
+      bjPhase(r, 'bets', bjBetMs, () => deal(r));
+    }
+    maybeDeal(r);
+    return 204;
+  }
+  // every real player at the table has bet: no waiting for the clock. Nobody has any more: no round
+  function maybeDeal(r) {
+    const t = r.bj;
+    if (t.phase !== 'bets') return;
+    const hs = humans(t);
+    if (!hs.some((s) => s.bet)) bjReset(r);
+    else if (hs.every((s) => s.bet)) deal(r);
+  }
+  function deal(r) {
+    const t = r.bj;
+    const playing = [...SEATS].filter((d) => t.seats.get(d)?.bet > 0);
+    if (!playing.some((d) => t.seats.get(d).who)) return bjReset(r);
+    if (t.shoe.length < (6 * 52) / 4) t.shoe = bjShoe(); // three quarters through: a fresh shoe
+    t.round = ++rounds;
+    for (const d of playing) {
+      const s = t.seats.get(d);
+      s.hands = [{ cards: [], bet: s.bet, done: false, result: null, pays: null }];
+      s.bet = 0;
+    }
+    t.dealer = [];
+    // round the table twice, the dealer last each time (the second one face down)
+    for (let i = 0; i < 2; i++) {
+      for (const d of playing) t.seats.get(d).hands[0].cards.push(draw(t));
+      t.dealer.push(draw(t));
+    }
+    t.hidden = true;
+    for (const d of playing) for (const h of t.seats.get(d).hands) h.done = natural(h);
+    if (cardValue(t.dealer[0]) >= 10 && natural({ cards: t.dealer })) return bjDealer(r); // the dealer peeks: blackjack, game over
+    bjNext(r);
+  }
+  // whose turn it is: the first hand round the table that isn't done
+  function bjNext(r) {
+    const t = r.bj;
+    for (const d of SEATS) {
+      const s = t.seats.get(d);
+      for (const [i, h] of (s?.hands ?? []).entries()) {
+        if (h.done) continue;
+        if (h.cards.length < 2) {
+          h.cards.push(draw(t)); // a split hand gets its second card when its turn comes
+          if (h.aces) h.done = true; // (split aces: one card each, and that's it)
+        }
+        if (total(h.cards).total >= 21) h.done = true;
+        if (h.done) continue;
+        t.turn = { seat: d, hand: i };
+        // a player thinks till the clock runs out (then they stand); a regular just plays
+        if (s.who) bjPhase(r, 'play', bjTurnMs, () => ((h.done = true), bjNext(r)));
+        else bjPhase(r, 'play', bjNpcMs, () => npcMove(r, h));
+        return;
+      }
+    }
+    bjDealer(r);
+  }
+  // 🤖 the regulars hit till 17, and hit a soft 17
+  function npcMove(r, h) {
+    const v = total(h.cards);
+    if (v.total < 17 || (v.total === 17 && v.soft)) h.cards.push(draw(r.bj));
+    else h.done = true;
+    bjNext(r);
+  }
+  function bjMove(r, p, act) {
+    const t = r.bj;
+    const s = t.seats.get(t.turn?.seat);
+    if (t.phase !== 'play' || !s?.who || s.who !== p) return 409; // not your turn
+    const h = s.hands[t.turn.hand];
+    if (act === 'hit') h.cards.push(draw(t));
+    else if (act === 'stand') h.done = true;
+    else if (act === 'double') {
+      if (h.cards.length !== 2) return 409;
+      h.bet *= 2;
+      h.cards.push(draw(t));
+      h.done = true;
+    } else {
+      if (h.cards.length !== 2 || s.hands.length > 1 || cardValue(h.cards[0]) !== cardValue(h.cards[1])) return 409; // a pair, once
+      const aces = rankOf(h.cards[0]) === 'A';
+      s.hands = h.cards.map((c) => ({ cards: [c], bet: h.bet, done: false, result: null, pays: null, split: true, aces }));
+    }
+    bjNext(r);
+    return 204;
+  }
+  function bjDealer(r) {
+    const t = r.bj;
+    t.turn = null;
+    t.hidden = false;
+    const n = t.dealer.length;
+    // anybody still in it (not bust, not paid a blackjack already): the dealer draws to 17
+    if ([...t.seats.values()].some((s) => s.hands.some((h) => total(h.cards).total <= 21 && !natural(h)))) while (total(t.dealer).total < 17) t.dealer.push(draw(t));
+    bjPhase(r, 'dealer', bjDealerMs * (1 + t.dealer.length - n), () => bjSettle(r));
+  }
+  // pays: what a hand's bet comes back as (0 lost, 1 push, 2 won, 2.5 blackjack)
+  function bjSettle(r) {
+    const t = r.bj;
+    const d = total(t.dealer).total;
+    const dBJ = natural({ cards: t.dealer });
+    for (const s of t.seats.values())
+      for (const h of s.hands) {
+        const v = total(h.cards).total;
+        const bj = natural(h);
+        [h.result, h.pays] = v > 21 ? ['bust', 0] : bj && !dBJ ? ['bj', 2.5] : dBJ && !bj ? ['lose', 0] : bj || v === d ? ['push', 1] : d > 21 || v > d ? ['win', 2] : ['lose', 0];
+        h.done = true;
+      }
+    bjPhase(r, 'done', bjDoneMs, () => bjReset(r));
+  }
+  function bjReset(r) {
+    const t = r.bj;
+    for (const [d, s] of t.seats) {
+      s.hands = [];
+      s.bet = 0;
+      if (!s.who && !s.npc) t.seats.delete(d);
+    }
+    Object.assign(t, { dealer: [], hidden: false, turn: null });
+    bjPhase(r, 'idle', 0);
+    tidy(t);
+  }
+  function bj(r, p, b) {
+    if (!p.state) return 409; // say who you are first
+    const now = Date.now();
+    p.bjAt = (p.bjAt || []).filter((at) => now - at < 1000);
+    if (p.bjAt.length >= BJ_ACTS) return 429;
+    p.bjAt.push(now);
+    const t = r.bj;
+    let status = 400;
+    if (b.act === 'sit') status = bjSit(r, p, b.seat);
+    else if (b.act === 'leave') status = bjLeave(r, p);
+    else if (b.act === 'bet') status = bjBet(r, p, b.amount);
+    else if (['hit', 'stand', 'double', 'split'].includes(b.act)) status = bjMove(r, p, b.act);
+    else if (b.act === 'kick') {
+      // 💥 a regular got punched (js/brawl.js): they're off home, between hands
+      const s = SEATS.has(b.seat) ? t.seats.get(b.seat) : null;
+      status = !s?.npc ? 400 : s.hands.length ? 409 : (t.seats.delete(b.seat), maybeDeal(r), 204);
+    }
+    if (status === 204) changed(r);
+    return status;
+  }
+
   function drop(code, r, t) {
     const p = r.players.get(t);
     r.players.delete(t);
+    if (p) bjLeave(r, p);
     if (!r.players.size) {
+      clearTimeout(r.bj.timer);
       clearTimeout(r.derby.timer);
       clearTimeout(r.timer);
       clearTimeout(r.flush);
@@ -323,7 +581,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
 
   // ---------- http ----------
   function open(code) {
-    const r = { players: new Map(), feed: [], chat: [], typing: false, phase: 'idle', since: 0, endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null } };
+    const r = { players: new Map(), feed: [], chat: [], typing: false, phase: 'idle', since: 0, endsAt: 0, round: 0, n: null, timer: null, flush: null, derby: { phase: 'idle', endsAt: 0, deal: seed(), seed: null, raceId: 0, entrants: [], timer: null }, bj: { phase: 'idle', endsAt: 0, round: 0, shoe: [], dealer: [], hidden: false, turn: null, seats: new Map(), timer: null } };
     rooms.set(code, r);
     return r;
   }
@@ -468,7 +726,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     res.setHeader('Access-Control-Allow-Origin', '*'); // no cookies, and the rest needs the code: any page may play
     const url = new URL(req.url, 'http://x');
     const listing = url.pathname === '/rooms/list';
-    const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin|derby|chat|hit)$/.exec(url.pathname) || [];
+    const [, code, what] = /^\/rooms\/([A-Z0-9]{4,8})\/(enter|events|state|spin|derby|chat|hit|bj)$/.exec(url.pathname) || [];
     if (!code && !listing) return reply(res, 404);
 
     if (what === 'events') {
@@ -497,6 +755,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     if (what === 'derby') return reply(res, derby(r, p, body));
     if (what === 'chat') return reply(res, chat(r, p, body));
     if (what === 'hit') return reply(res, hit(r, p, body));
+    if (what === 'bj') return reply(res, bj(r, p, body));
     if (what === 'state') update(r, p, body);
     else ready(r, p);
     reply(res, 204);
