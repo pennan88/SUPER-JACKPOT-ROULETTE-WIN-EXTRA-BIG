@@ -121,9 +121,11 @@ function inflatableWhale() {
 
 /**
  * Hang the perk décor in the roulette scene.
+ * @param felt()  put the right felt on the table. Not ours to pick: if you own The House, its owner
+ *                chose one (house.js), and that beats the high-roller velvet (and the classic green)
  * @returns { set({ highroller, whale }) }
  */
-export function createPerkDecor(wheel) {
+export function createPerkDecor(wheel, { felt = null } = {}) {
   let ropes = null;
   let whale = null;
   wheel.onFrame((dt, t) => {
@@ -142,7 +144,8 @@ export function createPerkDecor(wheel) {
   });
   return {
     set({ highroller, whale: whaleOn }) {
-      wheel.scenery.setFelt?.(highroller ? 'highroller' : 'classic');
+      if (felt) felt();
+      else wheel.scenery.setFelt?.(highroller ? 'highroller' : 'classic');
       if (highroller && !ropes) wheel.scene.add((ropes = velvetRopes()));
       if (ropes) ropes.visible = !!highroller;
       if (whaleOn && !whale) {

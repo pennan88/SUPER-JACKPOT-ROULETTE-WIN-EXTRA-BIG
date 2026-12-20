@@ -1,7 +1,9 @@
 // 🎰 The loading screen. A plain (non-module) script so it runs the moment the markup exists,
 // long before the 40-odd game modules and three.js have come down the wire.
-// main.js fires `sjr:ready` when the table is built; we fire `sjr:enter` when the player walks in
-// (from inside their click or key press, so main.js can start the lobby music on it).
+// main.js fires `sjr:building` once it's building the casino's rooms behind this curtain (with
+// `sjr:progress` as it goes, detail 0..1) and `sjr:ready` when they're all built; we fire `sjr:enter`
+// when the player walks in (from inside their click or key press, so main.js can start the lobby
+// music on it).
 (() => {
   const el = document.getElementById('loader');
   if (!el) return;
@@ -44,6 +46,7 @@
 
   const t0 = performance.now();
   let shown = 0;
+  let built = 0; // how far main.js has got building the rooms (sjr:progress)
   let ready = false;
   let open = false;
   let done = false;
@@ -51,7 +54,7 @@
   const frame = () => {
     if (done) return;
     const creep = 92 * (1 - Math.exp(-(performance.now() - t0) / 3500));
-    const target = ready ? 100 : Math.min(92, Math.max(creep, (loaded / EXPECTED) * 92));
+    const target = ready ? 100 : Math.min(92, Math.max(creep, (loaded / EXPECTED) * 92, built * 92));
     shown += (target - shown) * (ready ? 0.18 : 0.06);
     if (ready && shown > 99.4) shown = 100;
     el.style.setProperty('--p', (shown / 100).toFixed(4));
@@ -71,8 +74,14 @@
   }
 
   addEventListener('sjr:ready', () => (ready = true), { once: true });
+  addEventListener('sjr:progress', (e) => (built = Math.max(built, +e.detail || 0)));
   // If the game never reports in (a module failed to load), don't trap the player behind the curtain.
-  addEventListener('load', () => setTimeout(() => (ready = true), 8000), { once: true });
+  // Once it's said it's building the rooms it's alive: it's waited for (main.js says ready by its own
+  // deadline, CURTAIN, and leaves what's left for as you come up to each room), up to a point.
+  let building = false;
+  addEventListener('sjr:building', () => (building = true), { once: true });
+  addEventListener('load', () => setTimeout(() => !building && (ready = true), 8000), { once: true });
+  addEventListener('sjr:building', () => setTimeout(() => (ready = true), 45000), { once: true });
 
   function enter() {
     if (!open || done) return;
@@ -97,11 +106,14 @@
   play.addEventListener('click', enter);
   el.querySelector('.ld-frame').addEventListener('click', enter);
 
-  // Walking in: a shower of coins and chips out of the middle of the screen.
+  // Walking in: a shower of coins and chips out of the middle of the screen. (Each one's a layer of
+  // its own for the GPU to paint and fly about, on the very frames it first shows you the casino:
+  // a handful fewer reads the same and leaves it room for that.)
   function burst() {
     const kinds = ['gold', 'gold', 'gold', 'red', 'black', 'purple'];
     const reach = Math.max(innerWidth, innerHeight) * 0.75;
-    for (let i = 0; i < 46; i++) {
+    const all = document.createDocumentFragment(); // (in one go)
+    for (let i = 0; i < 30; i++) {
       const s = document.createElement('i');
       const a = Math.random() * Math.PI * 2;
       const d = reach * (0.35 + Math.random() * 0.65);
@@ -110,7 +122,8 @@
         `--x:${(Math.cos(a) * d).toFixed(0)}px;--y:${(Math.sin(a) * d * 0.8).toFixed(0)}px;` +
         `--r:${Math.floor(Math.random() * 1080 - 540)}deg;--s:${Math.floor(18 + Math.random() * 30)}px;` +
         `--d:${(0.7 + Math.random() * 0.5).toFixed(2)}s`;
-      el.appendChild(s);
+      all.appendChild(s);
     }
+    el.appendChild(all);
   }
 })();

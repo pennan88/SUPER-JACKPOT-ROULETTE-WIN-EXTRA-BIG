@@ -9,6 +9,7 @@ import { Stage3D, texFrom } from './kitchen3d.js';
 import { buildAvatar, animateAvatar, disposeAvatar, DEFAULT_LOOK } from './avatar.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Kit, materialSet } from './decor3d.js';
+import { sew } from './others3d.js';
 
 const lerp = THREE.MathUtils.lerp;
 const clamp = THREE.MathUtils.clamp;
@@ -22,13 +23,18 @@ function mesh(geo, mat, x = 0, y = 0, z = 0) {
 }
 const box = (w, h, d, mat, x, y, z) => mesh(new THREE.BoxGeometry(w, h, d), mat, x, y, z);
 const cyl = (rt, rb, h, mat, x, y, z, seg = 20) => mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat, x, y, z);
+// (painted by the CPU: a graphics-card canvas makes the card build shaders of its own for the
+// gradients and the words the first time, and the dashboard's repainted all ride long)
 function paint(w, h, draw) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  draw(c.getContext('2d'), w, h);
+  draw(c.getContext('2d', { willReadFrequently: true }), w, h);
   return c;
 }
+// what the dashboard can't spell: emoji are a slow first paint for a canvas, and the bull's a slot
+// machine, it only ever learnt the ASCII
+const plainText = (s) => String(s).replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '').trim();
 const calm = () => document.body.classList.contains('reduce-motion');
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -122,6 +128,9 @@ export class RodeoRing extends Stage3D {
     for (const m of this.me.body.children) if (m !== this.me.head && m.position.y >= 1.45 && !m.isGroup) m.visible = false;
     // shortcut: finds the hat where avatar.js's buildHat puts it (0.34 up the head); update if that moves
     this.hat = this.me.head.children.find((o) => o.isGroup && o.position.y === 0.34) || null;
+    // forty-odd little meshes sewn into two or three (others3d.js), each drawn again into the spotlight's
+    // shadow: the ride was the most draws in the ring. (The hidden head and collar stay as they are)
+    sew(this.me);
     this.lean = 0;
     this.warn = 0;
     this.stage = 0;
@@ -180,14 +189,23 @@ export class RodeoRing extends Stage3D {
     }), this.renderer);
     const hay = new THREE.MeshStandardMaterial({ map: hayTex, roughness: 1 });
     const bale = new THREE.BoxGeometry(1.2, 0.6, 0.65);
+    // (all seventeen bales are one draw, and one more for their shadows)
+    const spots = [];
     for (let i = 0; i < 13; i++) {
       const a = ((i / 12) * 2 - 1) * 1.95; // -110° … 110°, round the back
-      for (let row = 0; row < (i % 3 === 1 ? 2 : 1); row++) {
-        const b = mesh(bale, hay, Math.sin(a) * 4.6, 0.3 + row * 0.6, -Math.cos(a) * 4.6);
-        b.rotation.y = -a + (row ? 0.2 : 0);
-        s.add(b);
-      }
+      for (let row = 0; row < (i % 3 === 1 ? 2 : 1); row++) spots.push([Math.sin(a) * 4.6, 0.3 + row * 0.6, -Math.cos(a) * 4.6, -a + (row ? 0.2 : 0)]);
     }
+    const bales = new THREE.InstancedMesh(bale, hay, spots.length);
+    const o = new THREE.Object3D();
+    spots.forEach(([x, y, z, turn], i) => {
+      o.position.set(x, y, z);
+      o.rotation.set(0, turn, 0);
+      o.updateMatrix();
+      bales.setMatrixAt(i, o.matrix);
+    });
+    bales.castShadow = bales.receiveShadow = true;
+    bales.computeBoundingSphere();
+    s.add(bales);
     for (const side of [-1, 1]) {
       const pile = mesh(new THREE.SphereGeometry(1, 16, 10), hay, side * HAY_X, 0, 0.6);
       pile.scale.set(1.15, 0.45, 0.95);
@@ -290,7 +308,11 @@ export class RodeoRing extends Stage3D {
       g.fillText('PAYOUT', 128, 118);
     }), this.renderer);
     const topper = cab;
-    head.add(mesh(new THREE.BoxGeometry(0.8, 0.55, 0.5), [topper, topper, topper, topper, new THREE.MeshBasicMaterial({ map: sign }), topper], 0, 0, 0.1));
+    // (the topper in one piece, and the sign on its face: two draws, not one a side)
+    head.add(mesh(new THREE.BoxGeometry(0.8, 0.55, 0.5), topper, 0, 0, 0.1));
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.55), new THREE.MeshBasicMaterial({ map: sign }));
+    face.position.set(0, 0, 0.351);
+    head.add(face);
     this.eyes = new THREE.MeshStandardMaterial({ color: 0x220000, emissive: 0x801010 });
     for (const side of [-1, 1]) {
       head.add(mesh(new THREE.SphereGeometry(0.06, 12, 8), this.eyes, side * 0.3, 0.19, 0.36));
@@ -392,6 +414,7 @@ export class RodeoRing extends Stage3D {
     this.opMan = buildAvatar({ ...DEFAULT_LOOK, skin: '#c68642', hat: 'cowboy', facial: 'mustache', shirt: '#8b1c2c', pants: '#7a5a3a', shoes: '#8a5a2b', hairColor: '#1c120c' });
     this.opMan.root.scale.setScalar(SCALE);
     this.opMan.root.position.y = 1.53 * SCALE;
+    sew(this.opMan, [this.opMan.head]); // (a few draws, not forty: and his head still looks about)
     op.add(this.opMan.root);
     op.add(box(0.32, 0.95, 0.28, dark, 0.05, 0.475, 0.5)); // the control box
     const lever = (this.opLever = new THREE.Group());
@@ -459,7 +482,15 @@ export class RodeoRing extends Stage3D {
       this.seat.add(a.root);
       a.root.position.set(0, 0.12, 0);
       a.legs.forEach((l, i) => l.rotation.set(-0.35, 0, i ? 0.95 : -0.95)); // astride
-      this.ghost = { a, seen: performance.now(), flying: false };
+      sew(a); // (a few draws, like you)
+      // (shown once their shaders are in, compiled off the frame: no freeze as they climb on)
+      a.root.visible = false;
+      const gh = (this.ghost = { a, seen: performance.now(), flying: false, ready: false });
+      this.ready(a.root).then(() => {
+        if (this.ghost !== gh || this.disposed) return;
+        gh.ready = true;
+        a.root.visible = true;
+      });
     }
     if (!this.ghost || this.ghost.flying) return;
     this.stage = g?.stage ?? 0;
@@ -586,11 +617,18 @@ export class RodeoRing extends Stage3D {
     this.riding = false;
   }
 
+  /** 📣 BUCK MODE, 8 SECONDS!: up on the dashboard in front of you for a moment (rodeo.js banner) */
+  flash(text, cls = '') {
+    const t = plainText(text);
+    this.flashing = t ? { text: t, cls, until: performance.now() + 1500 } : null;
+  }
+
   // the dashboard on the bull's head: drawn again only when what it says has changed
   drawDash() {
     const r = this.readout || { m: 1, cash: 0, text: '' };
     const needle = Math.round(clamp(this.lean, -1, 1) * 40);
-    const k = `${r.m.toFixed(2)}|${needle}|${this.warn}|${r.cash}|${r.text}|${this.climbing}`;
+    const fl = this.flashing && performance.now() < this.flashing.until ? this.flashing : null;
+    const k = `${r.m.toFixed(2)}|${needle}|${this.warn}|${r.cash}|${r.text}|${this.climbing}|${fl?.text ?? ''}`;
     if (k === this.dashKey) return;
     this.dashKey = k;
     const g = this.dashCanvas.getContext('2d');
@@ -620,10 +658,10 @@ export class RodeoRing extends Stage3D {
     g.fillStyle = '#fff';
     g.fillRect(nx - 6, 124, 12, 54);
     g.font = '800 40px system-ui, sans-serif';
-    g.fillStyle = this.warn ? '#ff8a8a' : '#ffd27a';
-    // a buck to the right means lean left, and vice versa
-    const say = this.climbing ? 'Climbing on…' : this.warn > 0 ? '◀ LEAN LEFT' : this.warn < 0 ? 'LEAN RIGHT ▶' : r.text || `SPACE · JUMP OFF $${r.cash.toLocaleString('en-US')}`;
-    g.fillText(say, W / 2, 212);
+    g.fillStyle = this.warn ? '#ff8a8a' : fl ? FLASH[fl.cls] || FLASH[''] : '#ffd27a';
+    // a buck to the right means lean left, and vice versa (that comes first: it's what keeps you on)
+    const say = this.climbing ? 'Climbing on…' : this.warn > 0 ? '◀ LEAN LEFT' : this.warn < 0 ? 'LEAN RIGHT ▶' : fl?.text || r.text || `SPACE · JUMP OFF $${r.cash.toLocaleString('en-US')}`;
+    g.fillText(say, W / 2, 212, W - 40);
     this.dashTex.needsUpdate = true;
   }
 
@@ -751,3 +789,4 @@ export class RodeoRing extends Stage3D {
 }
 
 const BLOCK = new THREE.Vector3(-1.45, EYE + 0.75, 0.95); // your eyes on the top step
+const FLASH = { '': '#fff4d6', win: '#ffdf7a', lose: '#ff8a9a' }; // the dashboard's news, by how it went

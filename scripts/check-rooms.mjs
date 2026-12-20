@@ -448,6 +448,23 @@ server.close();
   z.leave();
   npcs.closeAllConnections();
   npcs.close();
+
+  // 🤖 a room with regulars of its own: Big Tony's at the wheel, so he isn't dealt in at the table
+  // too, and a stool's left over for Marco (he plays cards: js/others3d.js sits him on it)
+  const vegas = http.createServer(createRooms({ regulars: REGULARS, botMs: 1e6, bjNpcs: 4 }));
+  await new Promise((ok) => vegas.listen(0, ok));
+  base = `http://localhost:${vegas.address().port}/rooms/`;
+  const v = await join('VEGAS', 'v'.repeat(16));
+  await v.post('state', { name: 'Vi' });
+  assert.equal(await bj(v, 'sit', { seat: 0 }), 204);
+  await until('the regulars', () => v.room?.bj.seats.length > 1);
+  const floor = REGULARS.VEGAS.map((r) => r.name.replace(/🤖/gu, '').trim());
+  const dealt = v.room.bj.seats.filter((s) => s.npc).map((s) => s.npc);
+  assert.equal(dealt.length, 5 - 1 - REGULARS.VEGAS.filter((r) => r.place === 'blackjack').length, dealt.join());
+  assert.ok(dealt.every((n) => !floor.some((f) => n === f || n.startsWith(f + ' '))), dealt.join());
+  v.leave();
+  vegas.closeAllConnections();
+  vegas.close();
 }
 
 // 🤖 the regulars: every bet they make is a fair one minus the zero, and they play on with nobody watching
@@ -482,6 +499,23 @@ assert.ok(Date.now() - started > 600, "didn't wait for the person at the table")
 assert.ok(c.room.players.filter((p) => p.name.endsWith('🤖')).every((p) => p.look?.skin));
 assert.equal(await c.post('chat', { text: 'anybody here?' }), 204);
 await until('an answer', () => c.chat.some((m) => m.name.endsWith('🤖')));
+// 🚶 they're regulars (bot, and nobody else can say so), and now and then one goes for a stroll: with
+// nothing on the table and not at it, so nobody waits for them
+assert.equal(await c.post('state', { name: 'Al', ...seat, bot: true, walk: { seed: 1, ms: 5, ago: 0 } }), 204);
+await new Promise((r) => setTimeout(r, 150));
+assert.ok(!('bot' in bot(c.room, 'Al')) && !('walk' in bot(c.room, 'Al')));
+assert.ok(REGULARS.VEGAS.every(({ name }) => bot(c.room, name).bot === true));
+await until('a stroll', () => c.seen.some((r) => r.players.some((p) => p.walk)), 20000);
+for (const r of c.seen) for (const p of r.players.filter((q) => q.walk)) {
+  assert.ok(Number.isInteger(p.walk.seed) && p.walk.ms > 0 && p.walk.ago >= 0, 'a stroll says where and how long');
+  assert.ok(!p.seat && !p.bets.length, `${p.name} went walkabout with chips down`);
+}
+// 💥 and you can hit one: everybody sees it, and they've got something to say about it
+const tony = bot(c.room, 'Big Tony 🤖');
+const said = c.chat.length;
+assert.equal(await c.post('hit', { to: tony.id, kind: 'punch' }), 204);
+await until('the punch', () => c.hits.some((h) => h.to === tony.id && h.kind === 'punch'));
+await until('a complaint', () => c.chat.slice(said).some((m) => m.name === tony.name), 5000);
 c.leave();
 await new Promise((r) => setTimeout(r, 400)); // (past the grace)
 const next = await join('VEGAS', B);

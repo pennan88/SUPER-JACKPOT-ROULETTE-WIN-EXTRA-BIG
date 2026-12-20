@@ -60,9 +60,20 @@ assert.equal(stakes.findIndex((s) => stopReason(s, 1e9) === 'max'), 13);
 assert.equal(total(SYSTEMS.grandma.bets(new Map([['red', 30]]), 2)), 120); // ×4 after two losses
 
 // 🌌 the heat-death meter
-assert.equal(stepsToBroke(1000, 10), 6); // 10 → 640 fits, 1,280 doesn't
-assert.equal(stepsToBroke(10, 10), 0);
-assert.equal(stepsToBroke(5, 10), 0);
+// (losses in a row the money survives: $10 + 20 + … + 320 = $630 lost, then $640 won't fit in $370)
+assert.equal(stepsToBroke(1000, red10), 6);
+assert.equal(stepsToBroke(1000, red10, SYSTEMS.martingale, 3), 3); // $80, 160, 320 fit; $640 doesn't
+assert.equal(stepsToBroke(10, red10), 1); // one spin, then it's over
+assert.equal(stepsToBroke(5, red10), 0);
+// not everything doubles: Fibonacci $10, 10, 20, 30, 50, 80, 130, 210, 340 = $880, then $550 > $120
+assert.equal(stepsToBroke(1000, red10, SYSTEMS.fibonacci), 9);
+// Reverse drops back to the base after a loss: a hundred $10 losses
+assert.equal(stepsToBroke(1000, red10, SYSTEMS.reverse, 0, 1000), 100);
+// …but on a hot streak the first loss is the big one ($80, then $10s)
+assert.equal(stepsToBroke(1000, red10, SYSTEMS.reverse, -3, 1000), 1 + 92);
+assert.equal(stepsToBroke(1e9, red10, SYSTEMS.reverse), 99); // (we stop counting)
+// Grandma: $30 split three ways, doubled: 30 + 60 + 120 + 240 + 480 = $930
+assert.equal(stepsToBroke(1000, new Map([['red', 30]]), SYSTEMS.grandma), 5);
 const covers = (key) => ({ red: [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36], n1: [1], n6: [6], n19: [19], n33: [33] })[key];
 assert.equal(chance(red10, covers), 18 / 37);
 assert.equal(chance(new Map([['red', 5], ['n1', 5]]), covers), 18 / 37); // 1 is red: no extra chance

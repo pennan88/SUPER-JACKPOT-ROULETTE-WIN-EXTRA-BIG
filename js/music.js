@@ -103,18 +103,9 @@ export class LobbyMusic {
     comp.ratio.value = 3;
     this.out.connect(comp).connect(this.getDest ? this.getDest() : c.destination);
 
-    // Generated "showroom" reverb
-    const len = c.sampleRate * 1.8;
-    const ir = c.createBuffer(2, len, c.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = ir.getChannelData(ch);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.5);
-    }
-    this.verb = c.createConvolver();
-    this.verb.buffer = ir;
-    const wet = c.createGain();
-    wet.gain.value = 0.3;
-    this.verb.connect(wet).connect(this.out);
+    // the reverb send: the band plays into it from the first note, and the room's echo comes in a
+    // moment later (see addReverb)
+    this.verb = c.createGain();
 
     this.dry = c.createGain();
     this.dry.connect(this.out);
@@ -125,10 +116,30 @@ export class LobbyMusic {
     this.noise = nb;
   }
 
+  // Generated "showroom" reverb. Making it (the noise, and the browser working the convolver out)
+  // was most of the time it took the band to strike up, all in one go as you walked in; now it's
+  // a job of its own a moment after the first note, while the music's still fading up.
+  addReverb() {
+    if (this.wet || !this.ctx) return;
+    const c = this.ctx;
+    const len = c.sampleRate * 1.8;
+    const ir = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.5);
+    }
+    const conv = c.createConvolver();
+    conv.buffer = ir;
+    this.wet = c.createGain();
+    this.wet.gain.value = 0.3;
+    this.verb.connect(conv).connect(this.wet).connect(this.out);
+  }
+
   start() {
     this.setup();
     if (this.playing) return;
     this.playing = true;
+    if (!this.wet) setTimeout(() => this.addReverb(), 600);
     const now = this.ctx.currentTime;
     this.out.gain.cancelScheduledValues(now);
     this.out.gain.setValueAtTime(this.out.gain.value, now);

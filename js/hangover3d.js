@@ -2,11 +2,15 @@
 // the sun is unreasonable, there's a traffic cone in your bed, and your phone won't stop buzzing.
 
 import * as THREE from 'three';
-import { Stage3D, texFrom } from './kitchen3d.js';
+import { Stage3D, texFrom, screenCase } from './kitchen3d.js';
 import { buildAvatar } from './avatar.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+
+// where your eyes are, lying in bed, and the hotel's tablet propped on your knees (its bottom edge)
+const BED_EYE = [0.2, 1.35, 5.4];
+const TABLET = [-0.55, 0.8, 3.0];
 
 function canvas(w, h, draw) {
   const c = document.createElement('canvas');
@@ -371,6 +375,9 @@ export class HangoverScene extends Stage3D {
     this.phone.rotation.set(1.05, -0.3, 0);
     s.add(this.phone);
     this.phoneBase = this.phone.position.clone();
+    // the hotel's guest tablet, propped on your knees: this morning's damage comes up on it
+    this.tablet = screenCase(body.material, TABLET, BED_EYE, 1.0, 1.4, 0.06);
+    s.add(this.tablet);
     const glass = new THREE.Mesh(
       new THREE.CylinderGeometry(0.17, 0.14, 0.5, 18, 1, true),
       new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, transparent: true, opacity: 0.35, side: THREE.DoubleSide })
@@ -441,20 +448,32 @@ export class HangoverScene extends Stage3D {
     }
 
     this.look = new THREE.Vector3(0, 2.6, -7);
-    this.camera.position.set(0.2, 1.35, 5.4);
+    this.camera.position.set(...BED_EYE);
     this.buzzT = 1.5;
+    this.woke = null; // the room's clock when you opened your eyes (till then it's still dark)
+  }
+
+  /** You open your eyes: the blinds start opening, and so on. */
+  wake() {
+    this.woke ??= this.clock.elapsedTime;
+  }
+
+  /** This morning's card, on the tablet on your knees. */
+  pinCard(el) {
+    this.pin(el, { at: TABLET, width: 0.95, px: 380, face: BED_EYE, align: 'bottom', body: this.tablet, pad: 0.04 });
   }
 
   update(dt, t) {
+    const T = this.woke == null ? 0 : t - this.woke; // how long you've been awake. too long.
     // the blinds open by themselves. why would they do that.
-    const open = smooth((t - 1.2) / 4.5);
+    const open = smooth((T - 1.2) / 4.5);
     this.slats.forEach((sl, i) => (sl.rotation.x = open * (1.35 + Math.sin(i * 1.7) * 0.08)));
     this.rayMat.opacity = open * (this.shades ? 0.12 : 0.32);
     this.dust.material.opacity = open * 0.8;
     this.sun.intensity = open * (this.shades ? 1.2 : 3.2);
     this.hemi.intensity = 0.25 + open * 0.9;
     // exposure blows out when the blinds open, then settles to merely too bright
-    const peak = this.shades ? 0.85 : t < 6.2 ? 0.3 + open * 2.1 : 1.35 + Math.max(0, 7.8 - t) * 0.6;
+    const peak = this.shades ? 0.85 : T < 6.2 ? 0.3 + open * 2.1 : 1.35 + Math.max(0, 7.8 - T) * 0.6;
     this.exposure += (peak - this.exposure) * (1 - Math.exp(-dt * 3));
     this.renderer.toneMappingExposure = this.exposure;
 
@@ -483,8 +502,8 @@ export class HangoverScene extends Stage3D {
       a.legs[1].rotation.x = Math.max(0, Math.sin(t * 6)) * -0.2; // tap, tap, tap
     }
 
-    // the phone buzzes. it's Dave.
-    if ((this.buzzT -= dt) < 0) {
+    // the phone buzzes. it's Dave. (he waits till you're awake. he's considerate like that.)
+    if (this.woke != null && (this.buzzT -= dt) < 0) {
       this.buzzT = rand(2.5, 4.5);
       this.buzzing = 0.45;
       this.onBuzz?.();
@@ -495,7 +514,7 @@ export class HangoverScene extends Stage3D {
     } else this.phone.position.copy(this.phoneBase);
 
     // groggy head: slow sway, a bit of a tilt, the room breathes
-    this.camera.position.set(0.2 + Math.sin(t * 0.35) * 0.12, 1.35 + Math.sin(t * 0.5) * 0.05, 5.4);
+    this.camera.position.set(BED_EYE[0] + Math.sin(t * 0.35) * 0.12, BED_EYE[1] + Math.sin(t * 0.5) * 0.05, BED_EYE[2]);
     this.camera.lookAt(this.look.x + Math.sin(t * 0.27) * 0.5, this.look.y + Math.sin(t * 0.41) * 0.2, this.look.z);
     this.camera.rotateZ(Math.sin(t * 0.3) * 0.05 - 0.06);
     const base = this.camera.aspect < 1.25 ? Math.min(78, this.fov * (1.25 / this.camera.aspect)) : this.fov;

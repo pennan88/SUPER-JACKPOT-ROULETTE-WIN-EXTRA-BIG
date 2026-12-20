@@ -6,7 +6,7 @@
 // The maths lives in goat-math.js.
 
 import { emit } from './events.js';
-import { GoatPen, WEAR } from './goat3d.js';
+import { GoatPen, WEAR, warmGoatPen } from './goat3d.js';
 import { newGoat, decay, mood, refuses, feed, pet, nap, train, canTrain, goatLevel, cleanName, FOODS, DRILLS, NAME_MAX, NAP, TRAIN_COST } from './goat-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -296,6 +296,14 @@ export function createGoat({ store, sound, toast, phone, take, give, wallet, onW
       if (!g) return `${header('🐐 Goat', 'adopt one, from a man called Earl')}<div class="ph-scroll gt-app">${adoptHtml()}</div>`;
       up();
       return `${header('🐐 Goat', 'feed it · train it · race it')}<div class="gt-pen"></div><div class="ph-scroll gt-app gt-body">${bodyHtml()}</div>`;
+    },
+    /** 📱 the pen, built once on the phone's hidden screen while the browser's idle (`v`: this
+     *  page, laid out there), so its first open has no shaders left to compile */
+    *warm(v) {
+      if (!v) return;
+      let box = v.querySelector('.gt-pen');
+      if (!box) v.appendChild((box = Object.assign(document.createElement('div'), { className: 'gt-pen' }))); // (no goat yet: Earl's one)
+      yield* warmGoatPen(box, g);
     },
     mount(v) {
       host = v;

@@ -29,7 +29,8 @@ export const PRIZES = [
 export const prize = (score) => PRIZES.find(([s]) => score >= s)?.[1] || 0;
 
 // ---------- 🗼 STACK THE HOUSE ----------
-export const STACK = { step: 0.2, cap: 10, sway: 2, kick: 4 };
+// (range: how far the chip rides either side of the tower, in chip widths)
+export const STACK = { step: 0.2, cap: 10, sway: 2, kick: 4, range: 1.5 };
 
 /** The cage pays this × your bet once `n` chips sit on the base chip. */
 export const stackMult = (n) => Math.min(STACK.cap, Math.round((1 + STACK.step * n) * 10) / 10);

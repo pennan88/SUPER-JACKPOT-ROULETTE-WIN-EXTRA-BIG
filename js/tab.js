@@ -1,8 +1,8 @@
-// 🧾 THE BAR TAB: drinks from the menu go on your tab. When it gets too big the waiter
-// brings a very long receipt. Can't pay? There's a sink in the back with your name on it.
+// 🧾 THE BAR TAB: drinks from the menu go on your tab. When it gets too big the waiter walks
+// you round the back, where the till prints a very long receipt. Can't pay? The sink's right there.
 
 import { emit } from './events.js';
-import { ReceiptScene, DishScene } from './kitchen3d.js';
+import { DishScene } from './kitchen3d.js';
 
 const TAB_LIMIT = 100; // the waiter shows up once the tab (fees and all) hits this
 const PLATE_PAY = 20;
@@ -25,7 +25,7 @@ const CHEF_LINES = [
  * @param pause3d / resume3d  only one 3D room renders at a time
  * @param earn     (v) => void, the chef's tip
  */
-// place: the casino's kitchen, a room off the hall (main.js venues): the bouncer walks you to the sink
+// place: the casino's kitchen, a room off the hall (main.js venues): the till and the sink are in it
 export function createTab({ store, sound, music, toast, booze, getBalance, spend, earn, pause3d, resume3d, isBusy, place = null }) {
   let state = store.get('fr.tab', { items: [], banUntil: 0 });
   const save = () => store.set('fr.tab', state);
@@ -94,9 +94,16 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
   }
   setInterval(() => banLeft() || chip.classList.contains('banned') ? render() : null, 1000);
   chip.addEventListener('click', () => {
-    if (state.items.length) settle();
-    else toast(`🚫 Banned from the bar for ${banLeft()}s. The chef says hi.`);
+    if (!state.items.length) return toast(`🚫 Banned from the bar for ${banLeft()}s. The chef says hi.`);
+    if (open) return;
+    if (eventOn()) return toast("🧾 The waiter will bring it round once you're done here.");
+    settle();
   });
+
+  // something's got you (the morning after, the heist, the show, a dream…): the bill waits till it's
+  // over. Two of them at once was you in two rooms at once, and that went about as well as it sounds
+  const EVENTS = ['hangover-on', 'in-heist', 'in-show', 'dreaming', 'bw-dying', 'bonus-active', 'vip-party-on', 'in-derby'];
+  const eventOn = () => EVENTS.some((c) => document.body.classList.contains(c));
 
   // ---------- ordering ----------
   function canOrder() {
@@ -130,9 +137,13 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
     settleTimer = setTimeout(() => (isBusy() ? waitThenSettle(3000) : settle()), ms);
   }
 
-  // ---------- the overlay both scenes live in ----------
+  // ---------- the kitchen: a room of the casino (or, on its own, a canvas of its own) ----------
+  // The bill prints at the till on the kitchen counter, and the sink's right there: one scene, one
+  // trip round the back. Its bits of page (the card reader, the ticket screen) are pinned onto
+  // things in the kitchen (Stage3D.pin), so nothing's laid over the casino.
   let el = null;
   let scene = null;
+  const hooks = {}; // what the sink tells the shift (set once you're washing)
   const onKey = (e) => {
     if (e.code === 'Space' || e.code === 'Escape') {
       e.preventDefault();
@@ -141,25 +152,15 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
   };
 
   function openOverlay(cls) {
-    el = document.createElement('div');
+    const me = (el = document.createElement('div'));
     el.className = `kitchen ${cls}`;
     el.innerHTML = `<div class="k-stage"></div><div class="k-ui"></div>`;
     document.body.appendChild(el);
     document.body.classList.add('kitchen-on');
-    requestAnimationFrame(() => el.classList.add('on'));
+    requestAnimationFrame(() => me.classList.add('on'));
     addEventListener('keydown', onKey, true);
-    pause3d();
+    if (!place) pause3d(); // (in the casino the kitchen's just another room: everything carries on)
     open = true;
-  }
-
-  // where: build it in that room of the casino instead of a canvas of its own
-  function swapScene(make, where = null) {
-    if (scene && !place?.release(scene)) scene.dispose();
-    el.querySelector('.k-ui').innerHTML = '';
-    const stage = el.querySelector('.k-stage');
-    scene = where ? where.build(() => make(stage)) : make(stage);
-    el.classList.toggle('world-event', !!scene.wing);
-    if (scene.wing) resume3d(); // the receipt had the screen; now the casino does again
   }
 
   function closeOverlay() {
@@ -168,6 +169,7 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
     const s = scene;
     el = null;
     scene = null;
+    for (const k of Object.keys(hooks)) delete hooks[k];
     dying.classList.remove('on');
     removeEventListener('keydown', onKey, true);
     setTimeout(() => {
@@ -180,105 +182,127 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
     }, 450);
   }
 
-  // ---------- 1. the receipt ----------
+  // ---------- 1. the receipt, at the till ----------
   function settle() {
     if (open || !state.items.length) return;
+    if (eventOn()) return waitThenSettle(3000);
     clearTimeout(settleTimer);
     const { rows, total } = bill();
     openOverlay('k-receipt');
-    swapScene(
-      (stage) =>
-        new ReceiptScene(stage, {
+    const me = el;
+    const make = () =>
+      new DishScene(me.querySelector('.k-stage'), {
+        drunk: booze.level(),
+        receipt: {
           rows,
           onTick: () => sound.blip(2200 + Math.random() * 900, 0.018, 'square', 0.025),
           onPrinted: () => {
-            scene.stamp('UNPAID', '#d11a2a');
+            scene?.stamp('UNPAID', '#d11a2a');
             sound.blip(90, 0.25, 'square', 0.18);
             setTimeout(() => choices(total), 450);
           },
-        })
-    );
-    el.querySelector('.k-ui').innerHTML = `<div class="k-caption">🧾 The waiter hands you the bill and does not leave.</div>`;
+        },
+        onPlate: (n) => hooks.plate?.(n),
+        onGross: (name) => hooks.gross?.(name),
+        onScrub: () => hooks.scrub?.(),
+      });
+    // (the kitchen's put up a moment later: not on the same task as whatever ran the tab up; and in
+    // the casino it's readied before you're walked round, so walking in on it doesn't freeze anything)
+    setTimeout(() => {
+      if (el !== me) return;
+      scene = place ? place.build(make, { warm: true }) : make();
+      el.classList.toggle('world-event', !!scene.wing);
+      if (scene.wing) toast('🧾 The waiter walks you round the back. Your bill is printing at the till.');
+      else toast('🧾 The waiter hands you the bill and does not leave.');
+      // it prints once you're stood at the counter to watch
+      (scene.wing ? place.ready() : Promise.resolve()).then(() => el === me && scene?.print());
+    }, 30);
   }
 
   function choices(total) {
-    if (!el) return;
+    if (!el || !scene) return;
     const bal = getBalance();
     const broke = bal < total;
     const ui = el.querySelector('.k-ui');
-    ui.innerHTML = `
-      <div class="k-choices">
+    ui.insertAdjacentHTML(
+      'beforeend',
+      `<div class="k-choices">
         <div class="k-total">You owe <b>${money(total)}</b></div>
         <button type="button" class="btn gold k-pay${broke ? ' broke' : ''}">💳 Pay ${money(total)}${broke ? ` <small>(you have ${money(bal)})</small>` : ''}</button>
         <button type="button" class="btn k-wash">🧽 Wash dishes instead</button>
         <p class="k-fine">Dishes pay ${money(PLATE_PAY)} a plate, ${money(GROSS_PAY)} for anything gross you flick off. ${SHIFT} seconds. No gloves.</p>
-      </div>`;
-    ui.querySelector('.k-pay').addEventListener('click', (e) => {
+      </div>`
+    );
+    const box = ui.querySelector('.k-choices');
+    scene.pinReader(box); // on the card reader's screen, beside the till
+    box.querySelector('.k-pay').addEventListener('click', (e) => {
       if (getBalance() < total) {
         e.currentTarget.classList.remove('nope');
         void e.currentTarget.offsetWidth;
         e.currentTarget.classList.add('nope');
         sound.blip(160, 0.2, 'sawtooth', 0.1);
-        return toast(pick(['💳 Declined. Obviously.', '💳 Your fake card laughed at you.', '💳 Declined. The waiter points at the kitchen.']));
+        return toast(pick(['💳 Declined. Obviously.', '💳 Your fake card laughed at you.', '💳 Declined. The waiter points at the sink.']));
       }
       spend(total);
       sound.cash();
       scene.stamp('PAID', '#1f8a4c');
-      ui.innerHTML = '';
+      box.remove();
       state.items = [];
       save();
-      setTimeout(() => scene?.tearOff(() => closeOverlay()), 700);
+      setTimeout(() => (scene ? scene.tearOff(() => closeOverlay()) : closeOverlay()), 700);
       toast(pick(['🧾 Tab settled. The waiter almost smiled.', '🧾 Paid in full. He still won\'t bring water.']));
     });
-    ui.querySelector('.k-wash').addEventListener('click', () => washDishes(total));
+    box.querySelector('.k-wash').addEventListener('click', () => {
+      box.remove();
+      washDishes(total);
+    });
   }
 
-  // ---------- 2. the sink ----------
+  // ---------- 2. the sink, right there ----------
   function washDishes(owed) {
     let plates = 0;
     let gross = 0;
     let left = SHIFT;
     let chefT = 0;
+    const me = el;
     const earned = () => plates * PLATE_PAY + gross * GROSS_PAY;
     el.classList.replace('k-receipt', 'k-dishes');
-    swapScene(
-      (stage) =>
-        new DishScene(stage, {
-          drunk: booze.level(),
-          onPlate: (n) => {
-            plates = n;
-            sound.blip(1320, 0.12, 'triangle', 0.12);
-            sound.blip(1760, 0.18, 'triangle', 0.1, 0.08);
-            if (n === 1) shout('ONE PLATE. Wow. Only a hundred to go.');
-            else if (n % 4 === 0) shout(pick(['Not bad, rookie!', 'You\'re hired. (Unpaid.)', 'Look at that SHINE ✨']));
-            hud();
-          },
-          onGross: (name) => {
-            gross++;
-            sound.blip(300, 0.1, 'sawtooth', 0.06);
-            shout(`Ew. ${name[0].toUpperCase()}${name.slice(1)}. +${money(GROSS_PAY)}`);
-            hud();
-          },
-          onScrub: () => sound.blip(180 + Math.random() * 120, 0.05, 'triangle', 0.03),
-        }),
-      place
-    );
+    hooks.plate = (n) => {
+      plates = n;
+      sound.blip(1320, 0.12, 'triangle', 0.12);
+      sound.blip(1760, 0.18, 'triangle', 0.1, 0.08);
+      if (n === 1) shout('ONE PLATE. Wow. Only a hundred to go.');
+      else if (n % 4 === 0) shout(pick(['Not bad, rookie!', 'You\'re hired. (Unpaid.)', 'Look at that SHINE ✨']));
+      hud();
+    };
+    hooks.gross = (name) => {
+      gross++;
+      sound.blip(300, 0.1, 'sawtooth', 0.06);
+      shout(`Ew. ${name[0].toUpperCase()}${name.slice(1)}. +${money(GROSS_PAY)}`);
+      hud();
+    };
+    hooks.scrub = () => sound.blip(180 + Math.random() * 120, 0.05, 'triangle', 0.03);
+    scene.startShift(); // your eyes go down into the sink, and the first plate comes over
     const ui = el.querySelector('.k-ui');
-    ui.innerHTML = `
-      <div class="k-hud">
+    ui.insertAdjacentHTML(
+      'beforeend',
+      `<div class="k-hud">
         <div class="k-title">🧽 KITCHEN DUTY</div>
         <div class="k-timer"><i></i></div>
         <div class="k-stats"><b class="k-time">${SHIFT}s</b><span class="k-plates">🍽️ 0</span><span class="k-owed"></span></div>
-      </div>
-      <div class="k-chef"></div>
-      <div class="k-hint">Hold and drag to scrub 🧽</div>`;
+        <div class="k-chef"></div>
+        <div class="k-hint">Hold and drag to scrub 🧽</div>
+      </div>`
+    );
+    const board = ui.querySelector('.k-hud');
+    scene.pinTickets(board); // the ticket screen behind the sink
     const hud = () => {
-      ui.querySelector('.k-plates').textContent = `🍽️ ${plates}`;
-      ui.querySelector('.k-owed').innerHTML = `<b>${money(Math.min(owed, earned()))}</b> / ${money(owed)}`;
-      ui.querySelector('.k-owed').classList.toggle('done', earned() >= owed);
+      board.querySelector('.k-plates').textContent = `🍽️ ${plates}`;
+      board.querySelector('.k-owed').innerHTML = `<b>${money(Math.min(owed, earned()))}</b> / ${money(owed)}`;
+      board.querySelector('.k-owed').classList.toggle('done', earned() >= owed);
     };
     const shout = (text) => {
-      const c = ui.querySelector('.k-chef');
+      const c = board.querySelector('.k-chef');
       if (!c) return;
       c.textContent = `👨‍🍳 ${text}`;
       c.classList.remove('pop');
@@ -289,19 +313,19 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
     hud();
     shout('Tab too big? Plates too dirty. Get scrubbing!');
     // (in the casino you scrub on the casino's own canvas: the kitchen's drawn there)
-    (scene.wing ? scene.renderer.domElement : el.querySelector('.k-stage')).addEventListener('pointerdown', () => ui.querySelector('.k-hint')?.remove(), { once: true });
+    (scene.wing ? scene.renderer.domElement : el.querySelector('.k-stage')).addEventListener('pointerdown', () => board.querySelector('.k-hint')?.remove(), { once: true });
     music.duck?.(0.4, SHIFT + 2);
 
-    // the clock starts once you're at the sink (in the casino, you're walked there first)
-    (scene.wing ? place.ready() : Promise.resolve()).then(() => el && shift());
+    // the clock starts once your eyes are down in the sink
+    setTimeout(() => el === me && shift(), 1100);
     function shift() {
       const started = performance.now();
       const clock = setInterval(() => {
-        if (!el) return clearInterval(clock);
+        if (el !== me) return clearInterval(clock);
         left = Math.max(0, SHIFT - (performance.now() - started) / 1000);
-        ui.querySelector('.k-time').textContent = `${Math.ceil(left)}s`;
-        ui.querySelector('.k-timer i').style.width = `${(left / SHIFT) * 100}%`;
-        ui.querySelector('.k-timer').classList.toggle('late', left < 6);
+        board.querySelector('.k-time').textContent = `${Math.ceil(left)}s`;
+        board.querySelector('.k-timer i').style.width = `${(left / SHIFT) * 100}%`;
+        board.querySelector('.k-timer').classList.toggle('late', left < 6);
         if ((chefT += 0.1) > 4.5) shout(pick(CHEF_LINES));
         if (left <= 0) {
           clearInterval(clock);
@@ -327,18 +351,19 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
         verdict = `<h3>The manager gave up on you.</h3><p>You scrubbed off <b>${money(got)}</b> of <b>${money(owed)}</b>. The rest is written off, but you're <b>banned from the bar for ${BAN_MS / 1000}s</b>.</p>`;
       }
       save();
-      ui.querySelector('.k-chef')?.remove();
+      // the verdict comes up on the ticket screen, where the clock was
+      board.remove();
       ui.insertAdjacentHTML(
         'beforeend',
-        `<div class="k-result">
-          <div class="k-result-card">
-            ${verdict}
-            <div class="k-tally"><span>🍽️ ${plates} plate${plates === 1 ? '' : 's'}</span><span>🦐 ${gross} gross thing${gross === 1 ? '' : 's'}</span></div>
-            <button type="button" class="btn gold wide k-done">Back to the casino</button>
-          </div>
+        `<div class="k-result-card">
+          ${verdict}
+          <div class="k-tally"><span>🍽️ ${plates} plate${plates === 1 ? '' : 's'}</span><span>🦐 ${gross} gross thing${gross === 1 ? '' : 's'}</span></div>
+          <button type="button" class="btn gold wide k-done">Back to the casino</button>
         </div>`
       );
-      ui.querySelector('.k-done').addEventListener('click', closeOverlay);
+      const card = ui.querySelector('.k-result-card');
+      scene?.pinTickets(card);
+      card.querySelector('.k-done').addEventListener('click', closeOverlay);
     }
   }
 

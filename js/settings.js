@@ -2,7 +2,7 @@
 // turntable, a character editor, a store for hats and bling, and the actual settings (sound, music,
 // Dave, motion).
 
-import { AvatarStage, BASE, CATALOG, SLOTS, REQUIRED_SLOTS, DEFAULT_LOOK, portrait } from './avatar.js';
+import { AvatarStage, BASE, CATALOG, SLOTS, REQUIRED_SLOTS, DEFAULT_LOOK, portrait, portraitAsync } from './avatar.js';
 import { itemLevel } from './levels.js';
 import { emit } from './events.js';
 
@@ -31,16 +31,27 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
   };
   const listeners = [];
 
-  // your face, for the Style app's icon
+  // your face, for the Style app's icon. A new look's face is taken in the background (now: there
+  // and then, at load): you, built and compiled and photographed all at once, was a tenth of a
+  // second of frozen casino as you came round with a new tattoo
   let face = '';
-  function refreshFace() {
+  let faceFor = 0;
+  function refreshFace(now = false) {
+    const n = ++faceFor;
+    if (!now) {
+      portraitAsync(look).then(
+        (url) => n === faceFor && (face = url),
+        () => {} // (no WebGL for portraits: the last face, or the emoji, will do)
+      );
+      return;
+    }
     try {
       face = portrait(look);
     } catch {
       face = ''; // no WebGL for portraits: the emoji will do
     }
   }
-  refreshFace();
+  refreshFace(true);
 
   let host = null; // the phone view the app is drawn in
   let stage = null;

@@ -58,9 +58,13 @@ export function initWorld({ renderer, camera, scene, fp }) {
  * @param floor   the room's floor height (its units)
  * @param box     [x0, z0, x1, z1] the room's floor, its units; its camera looks down -z and you
  *                come in at z1 (behind the game view)
+ * @param doorAt  where along z1 the archway is, the room's x (default 0). The derby lot has its
+ *                archway at its far end, so it runs off the other way along the hall's wall
  * @param height  how tall the room is, hall units
  * @param clip    'box' (default: nothing of the room shows outside it) | 'near' (just not into
  *                the hall: for an open-air room with a sky)
+ * @param inHall  a room built in the hall itself, on the carpet (the 🕹️ arcade): hall3d.js stands its
+ *                walls round its box, dressed on both sides, and leaves the hall's own wall whole
  * Where something happens to you (main.js venues: the studio, the vault, the hotel, the kitchen):
  * @param forceSeat()  true: you're in the scene's own view, glided there once you've walked in
  * @param focus()      true: and once you're all the way in, the scene is all that's drawn
@@ -71,7 +75,7 @@ export function addWing(cfg) {
   const { id, at, out, eye, floor, box, height = 46 } = cfg;
   const s = EYE_H / eye;
   const [x0, z0, x1, z1] = box;
-  const E = new THREE.Vector3(0, floor, z1);
+  const E = new THREE.Vector3(cfg.doorAt ?? 0, floor, z1);
   const M = new THREE.Matrix4()
     .makeTranslation(at[0], FLOOR, at[1])
     .multiply(new THREE.Matrix4().makeRotationY(OUT[out]))
@@ -182,6 +186,15 @@ export function distTo(wing, p = W.fp.pos) {
   const dz = Math.max(wing.box.min.z - p.z, 0, p.z - wing.box.max.z);
   return Math.hypot(dx, dz);
 }
+/**
+ * Could eyes at p see into this room at all? A room off the hall's wall: yes (the hall's walls hide
+ * it from behind anyway). A room built in the hall (inHall: the 🕹️ arcade) has walls all round it
+ * standing on the carpet, so only from its archway's side of them, or from in the archway itself.
+ */
+export function opensTo(wing, p) {
+  if (!wing.inHall) return true;
+  return (p.x - wing.at[0]) * wing.dir[0] + (p.z - wing.at[1]) * wing.dir[1] < 0.1 || wing.arch.containsPoint(p);
+}
 /** The middle of a room's archway, and a spot a few steps into the hall in front of it. */
 export function doorway(wing, into = 0) {
   return new THREE.Vector3(wing.at[0] + wing.dir[0] * into, 0, wing.at[1] + wing.dir[1] * into);
@@ -227,7 +240,9 @@ function extraColliders() {
 // ---------- the rooms coming and going as you walk about ----------
 let lifeT = 0;
 const NEAR = 55; // build a room once you're this close to it (so you see into it from the hall)
-// …and the rest get built ahead of time, one at a time, while the browser has nothing else to do.
+// (they're all built behind the loading curtain by prebuild(), really: this is for one that wasn't,
+// like a table that wouldn't have you at the time). Without prebuild() the rest get built ahead of
+// time, one at a time, while the browser has nothing else to do.
 // A room that's built stays built: tearing it down threw its shaders away, and building it again
 // as you walked back froze the casino for a moment
 const FAR = 85; // (the rooms things happen in are put away past this, so the next time's a fresh start)
@@ -241,6 +256,8 @@ function life(dt) {
   const now = performance.now();
   for (const w of wings) {
     const d = distTo(w, p);
+    // near enough to see into (and it stays that way till you're well off: no popping at the line)
+    w.near = d < NEAR || (!!w.near && d < FAR);
     const why = w.gate?.() || '';
     w.blocked = !!why && !w.inside;
     if (w.blocked && d < (w.tell ?? 14) && now > (w.told ?? 0)) {
@@ -248,12 +265,16 @@ function life(dt) {
       w.onBlocked?.(why);
     }
     const open = w.isOpen?.() ?? !!w.room;
-    // (a room you can see into but not enter yet, like the studio between shows, still gets built)
-    const mayBuild = !open && now > w.retry && (!w.blocked || w.peek);
+    // (a room you can see into but not enter yet, like the studio between shows, still gets built;
+    // and nothing's built here while prebuild() is building them all behind the loading curtain, or
+    // in the moment you walk in from behind it)
+    const mayBuild = !open && !prebuilding && !walkingIn() && now > w.retry && (!w.blocked || w.peek);
     if (mayBuild && d < NEAR) {
       buildIn(w.id, () => w.open?.());
       if (!(w.isOpen?.() ?? !!w.room)) w.retry = now + 8000; // it said no (banned, …): don't nag
-    } else if (mayBuild && !idleBuild && now > nextIdle && !w.noPrebuild) {
+    // (once prebuild()'s been, one that wasn't built then waits till you come up to it: built in
+    // the background, it was a freeze while you stood at a table)
+    } else if (mayBuild && !prebuildRan && !idleBuild && now > nextIdle && !w.noPrebuild) {
       idleBuild = true;
       idle(() => {
         idleBuild = false;
@@ -262,7 +283,7 @@ function life(dt) {
         buildIn(w.id, () => w.open?.());
         if (!(w.isOpen?.() ?? !!w.room)) w.retry = performance.now() + 8000;
       });
-    } else if (open && w.closeFar && d > FAR && !w.busy?.()) w.close?.();
+    } else if (open && w.closeFar && d > FAR && !w.busy?.() && !prebuilding) w.close?.();
     const inside = d === 0 && open;
     if (inside !== w.inside) {
       w.inside = inside;
@@ -441,6 +462,9 @@ export function standUp(force = false) {
 export const sittingIn = () => wings.find((x) => x.sitting) ?? null;
 /** Called every frame once the camera is where it'll be drawn from: (dt) => … */
 export const frameHooks = [];
+/** Called every frame once the casino's drawn, before the rooms' cameras catch up: (renderer, camera) => …
+ * (the win banner, the coins, YOU DIED: flair3d.js draws them over it all, in this same canvas) */
+export const overHooks = [];
 
 // one studio-light reflection map per renderer, made once and kept: making it (PMREM) compiles
 // shaders on the spot, which froze the casino for a second every time you walked up to a room
@@ -467,30 +491,188 @@ export function setBaseFov(fov) {
 // ---------- drawing it all ----------
 const frustum = new THREE.Frustum();
 const pv = new THREE.Matrix4();
+const _eye = new THREE.Vector3();
 const NO_PLANES = [];
-function lightsOf(w) {
-  if ((w.lightsAge += 1) < 90) return w.lights;
+
+// 📱 what you're holding up in front of your eyes (your phone): a box on the screen, { x0, y0, x1,
+// y1 } from -1 to 1, that nothing shows through. Whatever's wholly behind it isn't drawn: a room
+// you'd only see through an archway that's behind it, and the things in the room you're in (the
+// cards and chips under it too). Things that cast shadows still cast them: they're only left out
+// of the picture, after the shadows are drawn, so no shadow goes missing round its edges.
+let cover = null;
+let culling = false; // (only the casino's own draws: never the phone's screens)
+export function setCover(box) {
+  cover = box;
+}
+// ...and while it's out, the casino's shadows hold still: they're drawn already, you're looking at
+// your phone, and redrawing them every frame is a draw for everything that casts one, every light.
+// (A room that's never had its shadows drawn still gets them, once.)
+// A game of skill waits for you meanwhile (it's paused), but it's still there behind your phone,
+// standing still: the rooms you could see as it came out go on being drawn. (Any other paused room
+// isn't: one that's getting ready, say, or a new one built while you look.)
+let still = false;
+export function setStill(on) {
+  if (on && !still) for (const w of wings) w.held = w.drawn ? w.room : null;
+  if (!on) for (const w of wings) w.held = null;
+  still = !!on;
+}
+const shows = (w) => w.room && (!w.room.paused || (still && w.held === w.room));
+
+// 🚪 Walking in (loader.js sjr:enter): for a moment the GPU's got its hands full, blowing the curtain
+// away and showing you the casino for the first time, and whatever else was sent its way then made
+// those first frames wait (a hitch, the second you walked in). So nothing new's started in the
+// background meanwhile (a room's warm-up, a look round, pictures going over: what's going waits),
+// no room's built as you come up to it, and the shadows, drawn behind the curtain, hold still while
+// the flash is over them. The first frames you see are just the casino.
+const SETTLE = 1500; // ms after you walk in
+const HOLD_SHADOWS = 700; // …the shadows hold still for this much of it
+let walkedIn = -1e9;
+if (typeof addEventListener === 'function') addEventListener('sjr:enter', () => (walkedIn = performance.now()));
+/** You've only just walked in: background warm-ups wait till this says false (a second or so). */
+export const walkingIn = (ms = SETTLE) => performance.now() - walkedIn < ms;
+const settled = async () => {
+  while (walkingIn()) await sleep(100);
+};
+const holdShadows = () => still || walkingIn(HOLD_SHADOWS);
+const _cv = new THREE.Vector4();
+const _cs = new THREE.Sphere();
+const _cm = new THREE.Matrix4();
+const plainCompile = THREE.Material.prototype.onBeforeCompile;
+const plainRender = THREE.Object3D.prototype.onBeforeRender;
+/** Is this box (world units, seen through the view-projection m) wholly behind the cover? */
+function covered(box, m) {
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    _cv.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z, 1).applyMatrix4(m);
+    if (_cv.w < 0.01) return false; // (part of it's behind your eyes: can't tell, draw it)
+    const x = _cv.x / _cv.w;
+    const y = _cv.y / _cv.w;
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  return x0 > cover.x0 && x1 < cover.x1 && y0 > cover.y0 && y1 < cover.y1;
+}
+/** Where a box shows on the screen (seen through the view-projection m): { x0, y0, x1, y1 }, -1…1.
+ *  Part of it behind your eyes: the whole screen (can't tell, so it might be anywhere). */
+const _door = { x0: 0, y0: 0, x1: 0, y1: 0 };
+const _rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
+function onScreen(box, m, out) {
+  out.x0 = out.y0 = Infinity;
+  out.x1 = out.y1 = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    _cv.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z, 1).applyMatrix4(m);
+    if (_cv.w < 0.01) {
+      out.x0 = out.y0 = -1;
+      out.x1 = out.y1 = 1;
+      return out;
+    }
+    const x = _cv.x / _cv.w;
+    const y = _cv.y / _cv.w;
+    out.x0 = Math.min(out.x0, x);
+    out.x1 = Math.max(out.x1, x);
+    out.y0 = Math.min(out.y0, y);
+    out.y1 = Math.max(out.y1, y);
+  }
+  return out;
+}
+const overlaps = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+let kx = 1;
+let ky = 1;
+/** Is this thing (a plain mesh: its bounds are where it's drawn) wholly behind the cover? */
+function hidden(o) {
+  if (!o.isMesh || o.isSkinnedMesh || !o.frustumCulled || o.morphTargetInfluences || o.onBeforeRender !== plainRender) return false;
+  const ms = o.material;
+  for (const m of Array.isArray(ms) ? ms : [ms]) if (!m || m.isShaderMaterial || m.displacementMap || m.onBeforeCompile !== plainCompile) return false;
+  const s = o.boundingSphere !== undefined ? o.boundingSphere : o.geometry.boundingSphere; // (worked out already: it passed the frustum test)
+  if (!s || s.radius <= 0) return false;
+  _cs.copy(s).applyMatrix4(o.matrixWorld);
+  // 🚪 the hall, from inside a room (drawAll): not in here with you, and your archway's out of sight
+  const away = !!portal && !portal.box.intersectsSphere(_cs);
+  if (away && !portal.door) return true;
+  _cv.set(_cs.center.x, _cs.center.y, _cs.center.z, 1).applyMatrix4(_cm);
+  const w = _cv.w - _cs.radius;
+  if (w < 0.01) return false;
+  const rx = (_cs.radius * kx) / w;
+  const ry = (_cs.radius * ky) / w;
+  const x = _cv.x / _cv.w;
+  const y = _cv.y / _cv.w;
+  // ...or it is in sight, but this isn't in the bit of the hall it frames
+  const d = away && portal.door;
+  if (d && (x + rx < d.x0 || x - rx > d.x1 || y + ry < d.y0 || y - ry > d.y1)) return true;
+  return !!cover && x - rx > cover.x0 && x + rx < cover.x1 && y - ry > cover.y0 && y + ry < cover.y1;
+}
+function trim(items) {
+  let n = 0;
+  for (let i = 0; i < items.length; i++) if (!hidden(items[i].object)) items[n++] = items[i];
+  items.length = n;
+}
+// three.js draws the shadows between sorting what's to be drawn and drawing it: that's the moment
+const hooked = new WeakSet();
+function hookCover(r) {
+  if (hooked.has(r.shadowMap)) return;
+  hooked.add(r.shadowMap);
+  const shadows = r.shadowMap.render;
+  r.shadowMap.render = function (lights, scene, cam) {
+    shadows.call(this, lights, scene, cam);
+    if ((!cover && !portal) || !culling || !r.renderLists) return;
+    culling = false; // (once: a draw inside this draw is none of our business)
+    _cm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const P = cam.projectionMatrix.elements;
+    kx = Math.abs(P[0]) * 1.15; // (a ball off to one side looks a bit wider than it is)
+    ky = Math.abs(P[5]) * 1.15;
+    const list = r.renderLists.get(scene, 0);
+    trim(list.opaque);
+    trim(list.transmissive);
+    trim(list.transparent);
+  };
+}
+/** The casino's own draw: whatever's behind your phone left out (and, for the hall drawn from inside a
+ *  room, whatever's behind that room's walls: portal). */
+let portal = null; // { box, door }: drawAll, round the hall's draw
+function drawCovered(r, scene, cam) {
+  hookCover(r);
+  culling = !!cover || !!portal;
+  try {
+    r.render(scene, cam);
+  } finally {
+    culling = false;
+  }
+}
+// a room that gets its own shaders ready (the events: heist3d.js Primer) isn't drawn till it says so
+const shy = (w) => w.room.primed === false;
+function lightsOf(w, room = w.room) {
+  const mine = room === w.room;
+  if (mine && (w.lightsAge += 1) < 90) return w.lights;
+  const list = [];
+  room.scene.traverse((o) => (o.isPointLight || o.isSpotLight) && list.push(o));
+  if (!mine) return list; // (a spare's, looked round once behind the curtain: see dryRun)
   w.lightsAge = 0;
-  w.lights = [];
-  w.room.scene.traverse((o) => (o.isPointLight || o.isSpotLight) && w.lights.push(o));
-  return w.lights;
+  return (w.lights = list);
 }
 // solo: the room is all there is (you're deep in a scene that was never built to be seen from
 // outside, like the heist's three sets): no clipping, its own sky, nothing of the hall
-function drawWing(w, solo = false) {
+function drawWing(w, solo = false, eyes = null, room = w.room) {
   const { renderer: r, camera } = W;
-  const room = w.room;
   const scene = room.scene;
   const rc = w.rc;
-  rc.matrix.multiplyMatrices(w.Minv, camera.matrixWorld);
+  // (eyes: a camera in the room's own units instead of yours, for a rehearsal: see dryRun)
+  if (eyes) rc.matrix.copy(eyes.matrixWorld);
+  else rc.matrix.multiplyMatrices(w.Minv, camera.matrixWorld);
+  const lens = eyes || camera;
   rc.matrixWorld.copy(rc.matrix);
   rc.matrixWorldInverse.copy(rc.matrix).invert();
-  rc.projectionMatrix.copy(camera.projectionMatrix);
-  rc.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+  rc.projectionMatrix.copy(lens.projectionMatrix);
+  rc.projectionMatrixInverse.copy(lens.projectionMatrixInverse);
   // the room's lights and haze were made for its own units: the eyes see them s times bigger
   const s = w.s;
   const saved = [];
-  for (const l of lightsOf(w)) {
+  const lights = lightsOf(w, room); // (and these same ones put back after: a spare's aren't w.lights)
+  for (const l of lights) {
     saved.push(l.intensity, l.distance);
     l.intensity *= Math.pow(s, l.decay ?? 2);
     if (l.distance > 0) l.distance *= s;
@@ -510,24 +692,105 @@ function drawWing(w, solo = false) {
   // a room's shadows are redrawn every frame only in the room you're in; the ones you see from the
   // hall get theirs refreshed now and then (from out there nobody can tell)
   r.shadowMap.autoUpdate = false;
-  r.shadowMap.needsUpdate = w.inside || w.seat > 0 || (w.shadowT = (w.shadowT ?? 0) - 1) <= 0;
+  const fresh = !((w.shadowT ?? 0) > 0); // (asked to be drawn whole again: see dryRun, moveIn)
+  const due = !!eyes || w.inside || w.seat > 0 || (w.shadowT = (w.shadowT ?? 0) - 1) <= 0;
   if (w.shadowT <= 0) w.shadowT = 20;
-  r.render(scene, rc);
-  r.clippingPlanes = NO_PLANES;
-  r.toneMappingExposure = exp;
-  scene.background = bg;
-  if (fog?.isFogExp2) fog.density = fogWas[0];
-  else if (fog) [fog.near, fog.far] = fogWas;
-  let i = 0;
-  for (const l of w.lights) {
-    l.intensity = saved[i++];
-    l.distance = saved[i++];
+  // (your phone's out: they hold still, see setStill; never a rehearsal's, that's for the shaders.
+  // Or you've just walked in: the same, unless they're due to be drawn whole, after a look round)
+  const hold = w.shadowed && (still || (walkingIn(HOLD_SHADOWS) && !fresh));
+  r.shadowMap.needsUpdate = due && !(hold && !eyes);
+  if (r.shadowMap.needsUpdate && room === w.room) w.shadowed = true;
+  try {
+    // (a rehearsal sees through its own eyes, not yours: nothing of it's behind your phone)
+    if (eyes) r.render(scene, rc);
+    else drawCovered(r, scene, rc);
+  } finally {
+    // (whatever happened, the room's left the way it was made: a light left s times up is a white-out)
+    r.clippingPlanes = NO_PLANES;
+    r.toneMappingExposure = exp;
+    scene.background = bg;
+    if (fog?.isFogExp2) fog.density = fogWas[0];
+    else if (fog) [fog.near, fog.far] = fogWas;
+    let i = 0;
+    for (const l of lights) {
+      l.intensity = saved[i++];
+      l.distance = saved[i++];
+    }
   }
+}
+
+// 🌀 Something has the whole of your eyes for a while (the blackout dream: dream.js). It's drawn by
+// this same renderer, every frame, instead of the casino; the casino holds its breath meanwhile
+let takeover = null;
+/** fn(dt) draws each frame instead of the casino; null gives the casino its frames back. */
+export function takeScreen(fn) {
+  takeover = fn;
 }
 
 /** One frame of the whole casino. Called by the hall (wheel.js) after you've moved. */
 export function renderWorld(dt) {
-  const { renderer: r, camera } = W;
+  if (takeover) return void takeover(dt);
+  W.drawnAt = performance.now(); // (the casino's being drawn: see drawing())
+  goOn(dt);
+  drawFrame();
+  lineUp();
+}
+
+/**
+ * 🌅 The casino's first frame after something else had your eyes (the dream: dream.js), a piece a
+ * frame, while that something still has the screen and nothing of it shows (the dream's white is
+ * over it all). Step 0: the casino catches up (who's where, the rooms' clocks, your seat, no
+ * drawing); then the hall, a slice at a time; then each room you'd see; then the event you're in,
+ * as it's seen once your eyes are all the way into it; last, one whole frame. A first look at a
+ * place costs (its pictures to the GPU, each shader's first use, every material set up): this way
+ * it's paid a bit per frame, not all in one. False once that whole frame's been drawn.
+ */
+export function primeWorld(step, dt) {
+  const { renderer: r, camera, scene } = W;
+  goOn(dt);
+  if (step === 0) return true;
+  const parts = [];
+  const slices = hallSlices();
+  for (let i = 0; i < slices.length; i++) parts.push(['hall', i]);
+  for (const w of inView()) parts.push(['wing', w]);
+  for (const w of wings) if (w.room && !w.room.paused && !shy(w) && w.focus?.()) parts.push(['solo', w]);
+  const part = parts[step - 1];
+  if (!part) {
+    drawFrame();
+    lineUp();
+    return false;
+  }
+  r.setClearColor(W.bg, 1);
+  r.clear();
+  if (part[0] === 'hall') {
+    // the rest of the hall's hidden for now (never a light: the shaders are made for every light)
+    const hide = slices.filter((_, i) => i !== part[1]).flat();
+    for (const o of hide) o.visible = false;
+    try {
+      r.clippingPlanes = NO_PLANES;
+      r.shadowMap.autoUpdate = true;
+      r.render(scene, camera);
+    } finally {
+      for (const o of hide) o.visible = true;
+    }
+  } else drawWing(part[1], part[0] === 'solo');
+  r.clippingPlanes = NO_PLANES;
+  r.shadowMap.autoUpdate = true;
+  return true;
+}
+// the hall's things in three piles (the ones that are showing and have no light in them)
+const HALL_SLICES = 3;
+function hallSlices() {
+  const kids = W.scene.children.filter((o) => o.visible && !o.isLight && !o.getObjectByProperty('isLight', true));
+  const n = Math.ceil(kids.length / HALL_SLICES) || 1;
+  const out = [];
+  for (let i = 0; i < kids.length; i += n) out.push(kids.slice(i, i + n));
+  return out;
+}
+
+// the casino goes on: who's where, the rooms' clocks, your seat, your body
+function goOn(dt) {
+  const { camera } = W;
   life(dt);
   // the rooms go on with their lives (their own clocks), and their cameras find their game views:
   // the ones you can see, the one you're in, and any with a game on. The rest wait (their clocks
@@ -544,9 +807,14 @@ export function renderWorld(dt) {
   seat(dt);
   camera.updateMatrixWorld();
   for (const f of frameHooks) f(dt); // your body, other people: where the camera's just put you
+}
 
+// the casino, drawn, and whatever's drawn over it
+function drawFrame() {
+  const { renderer: r, camera } = W;
   // all the way into an event's scene: draw just that, with its own sky (see drawWing)
-  const solo = wings.find((w) => w.room && !w.room.paused && w.seat >= 0.999 && w.focus?.());
+  // (once its shaders are ready: till then the casino's drawn as usual, a moment at most)
+  const solo = wings.find((w) => shows(w) && !shy(w) && w.seat >= 0.999 && w.focus?.() && warm(w));
   if (solo) {
     const bg = solo.room.scene.background;
     r.setClearColor(bg?.isColor ? bg : W.bg, 1);
@@ -556,8 +824,12 @@ export function renderWorld(dt) {
     r.clippingPlanes = NO_PLANES;
     r.shadowMap.autoUpdate = true;
   } else drawAll();
+  for (const f of overHooks) f(r, camera);
+}
 
-  // every room's camera now says what was drawn: their raycasts, labels and consoles line up
+// every room's camera now says what was drawn: their raycasts, labels and consoles line up
+function lineUp() {
+  const { camera } = W;
   for (const w of wings) {
     const room = w.room;
     if (!room) continue;
@@ -571,14 +843,39 @@ export function renderWorld(dt) {
   }
 }
 
-function drawAll() {
-  const { renderer: r, camera, scene } = W;
+// a room's drawn if you're in it, or can see its archway (and some of the room past it)
+// (a room that's just been built isn't drawn till its shaders are ready: see warm())
+function inView() {
+  const { camera } = W;
   pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   frustum.setFromProjectionMatrix(pv);
   const mine = here();
-  // a room's drawn if you're in it, or can see its archway (and some of the room past it)
-  // (a room that's just been built isn't drawn till its shaders are ready: see warm())
-  const list = wings.filter((w) => w.room && !w.room.paused && (w === mine || (frustum.intersectsBox(w.arch) && frustum.intersectsBox(w.box) && warm(w))));
+  // From inside a room you only see the rest through its own archway: with that out of sight there's
+  // nothing else to see, and a room off the same wall as yours never shows (its archway's edge-on to
+  // yours). Its walls hid it anyway; now it isn't drawn behind them either.
+  // The rooms things happen in only once you're near (the studio's set is built behind the curtain
+  // now, but it's no more drawn from the far end of the hall than it was). A room that's just been
+  // built isn't drawn till its shaders are ready, even the one you're in (you woke up in the hotel).
+  // One whose archway's wholly behind your phone isn't drawn at all. One built in the hall (the
+  // arcade) only from its archway's side: from round the back its own walls are all there is to see
+  const shut = !!mine && !frustum.intersectsBox(mine.arch);
+  const beside = (w) => !!mine && w.out === mine.out && (mine.dir[0] ? w.at[0] === mine.at[0] : w.at[1] === mine.at[1]);
+  const eye = _eye.setFromMatrixPosition(camera.matrixWorld);
+  // ...and through it, only what's framed by it: a room whose archway is off to the side of yours on
+  // the screen is behind your own walls (looking back out of the derby lot or the arcade, or round
+  // and round on the bull, that was every room across the hall drawn for nothing)
+  const door = mine && !shut ? onScreen(mine.arch, pv, _door) : null;
+  const framed = (w) => !door || overlaps(onScreen(w.arch, pv, _rect), door);
+  const seen = (w) =>
+    w === mine ||
+    (!shut && !beside(w) && (!w.noPrebuild || w.near || w.seat > 0) && opensTo(w, eye) && frustum.intersectsBox(w.arch) && frustum.intersectsBox(w.box) && framed(w) && !(cover && covered(w.arch, pv)));
+  return wings.filter((w) => shows(w) && !shy(w) && seen(w) && warm(w, w === mine));
+}
+
+function drawAll() {
+  const { renderer: r, camera, scene } = W;
+  const mine = here();
+  const list = inView();
   for (const w of wings) w.drawn = list.includes(w);
   // far rooms first, the one you're in last (its glass and glow over everything behind)
   const eye = camera.position;
@@ -589,37 +886,636 @@ function drawAll() {
   const last = mine && list[list.length - 1] === mine ? list.pop() : null;
   for (const w of list) drawWing(w);
   r.clippingPlanes = NO_PLANES;
-  r.shadowMap.autoUpdate = true; // the hall's own shadows: every frame
-  r.render(scene, camera);
+  r.shadowMap.autoUpdate = !(holdShadows() && W.shadowed); // the hall's own shadows: every frame
+  r.shadowMap.needsUpdate = false;
+  W.shadowed = true;
+  // from inside a room the hall's only seen through your archway (see inView): what's neither in
+  // here with you nor framed by it is behind your walls, and isn't drawn (its shadows still are)
+  portal = portalOf(mine);
+  try {
+    drawCovered(r, scene, camera);
+  } finally {
+    portal = null;
+  }
   if (last) drawWing(last);
   r.shadowMap.autoUpdate = true;
 }
+// (pv and frustum are this frame's: inView's just been)
+const _pbox = new THREE.Box3();
+const _pdoor = { x0: 0, y0: 0, x1: 0, y1: 0 };
+function portalOf(mine) {
+  if (!mine) return null;
+  // (the room's walls, its people, your own body: in it, or near enough, they're drawn)
+  _pbox.copy(mine.box).expandByScalar(2);
+  return { box: _pbox, door: frustum.intersectsBox(mine.arch) ? onScreen(mine.arch, pv, _pdoor) : null };
+}
 
-// A room that's just been built has shaders the GPU's never seen. Drawn straight away, the first
-// frame waits for all of them to compile (that's the half-second freeze as you walk up to a room);
-// so they're compiled in the background first, as they'll be drawn (its lights, its clipping
-// planes), and the room's drawn once they're done. false: not yet.
+// A room that's just been built has shaders the GPU's never seen and pictures it's never been sent.
+// Drawn straight away, the first frame waits for all of it (that's the freeze as you walk up to a
+// room); so its shaders are compiled in the background first, as they'll be drawn (its lights, its
+// clipping planes, its shadows), its pictures go over a few at a time, and the room's drawn once
+// that's done. false: not yet. (Behind the loading curtain prebuild() does all of this for every room.)
+// One the curtain couldn't wait for (a new player's browser, with no shaders saved yet) is seen to
+// as you come up to it, not while you're stood at a table across the hall: its shaders and its first
+// look round can't be cut small enough to go unnoticed. (mine: you're in it)
 const blank = new THREE.Scene();
-function warm(w) {
+function warm(w, mine = false) {
+  if (w.room.primed) return true; // (it got its own shaders ready: heist3d.js Primer)
   if (w.warmFor === w.room) return w.warmReady;
+  if (!(mine || w.near || w.seat > 0)) return false;
+  if (!mine && !(w.seat > 0) && walkingIn()) return false; // (you've just walked in: in a moment)
   const room = (w.warmFor = w.room);
   w.warmReady = false;
-  const r = W.renderer;
   const done = () => w.warmFor === room && (w.warmReady = true);
-  try {
-    // an empty render sets the renderer up with this room's clipping planes (they're part of a shader)
-    r.clippingPlanes = w.planes;
-    r.render(blank, w.rc);
-    r.compileAsync(room.scene, w.rc).then(done, done);
-  } catch {
-    done();
-  } finally {
-    r.clippingPlanes = NO_PLANES;
-  }
-  setTimeout(done, 4000); // whatever happens, not forever
+  warmUp(w, room).then(done, done);
+  setTimeout(done, 15000); // whatever happens, not forever
   return false;
 }
 
+/** A room's shaders compiled, its pictures sent and a look round it, a few things at a time. */
+async function warmUp(w, room, budget = 6) {
+  // (a compile behind the curtain that was cut short as it lifted gets asked for again: all of it)
+  if (!(await compileAll(w, room, undefined, 3))) await compileAll(w, room, undefined, 3);
+  // its shaders are in, so nothing drawn now waits for the GPU to make one; the rest doesn't take long
+  const rest = async () => {
+    await upload(roots(room), budget);
+    const still = () => w.room === room;
+    if (!(await dryRun(w, room, true, still)) && still()) await dryRun(w, room, true, still);
+  };
+  await Promise.race([rest(), sleep(4000)]);
+}
+const roots = (room) => [room.scene, ...(room.unseen?.() || [])];
+
+/** A room built ahead of time moving in (a spare from behind the curtain, the studio's set coming
+ *  back): it's warm already, unless something new's been put in it since, or the curtain lifted
+ *  before it was looked round (then it's warmed like a new room, before it's drawn). */
+export function moveIn(w, room, changed = false) {
+  attach(w, room);
+  if (changed) {
+    compiled.delete(room);
+    looked.delete(room);
+    lookedWhole.delete(room);
+  }
+  const ready = !changed && lookedWhole.has(room);
+  w.warmFor = ready ? room : null;
+  w.warmReady = ready;
+  w.shadowT = 0; // (its shadows drawn afresh: a look round in pieces leaves only the last piece's)
+}
+
+// ---------- shaders, a handful at a time ----------
+// A whole room's shaders asked for at once is seconds of work for the GPU on a new player's browser
+// (nothing saved yet), and every frame waits behind it, long after. Asked for a handful at a time
+// (the next lot once one's done), the GPU never has much in hand, and it stops when it's told to:
+// the curtain's lifting, and what's left is done as you come up to the room.
+const LOT = 12; // new materials in a lot
+const AHEAD = 2; // lots the GPU has in hand at once
+
+// things in lots, `size` new materials in each
+function lotsOf(list, size = LOT) {
+  const out = [];
+  const had = new Set();
+  let cur = [];
+  let fresh = 0;
+  for (const o of list) {
+    for (const m of [].concat(o.material || [])) if (!had.has(m)) (had.add(m), fresh++);
+    cur.push(o);
+    if (fresh >= size) {
+      out.push(cur);
+      cur = [];
+      fresh = 0;
+    }
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+// jobs (each () => a promise), `ahead` at a time. stop(): true → the rest aren't started (→ false)
+async function metered(jobs, stop = () => false, ahead = AHEAD) {
+  const going = new Set();
+  for (const job of jobs) {
+    while (going.size >= ahead) await Promise.race(going);
+    if (walkingIn()) await settled(); // (you've just walked in: the next lot waits a moment)
+    if (stop()) {
+      await Promise.all(going);
+      return false;
+    }
+    let p;
+    try {
+      p = Promise.race([job(), sleep(10000)]); // (a GPU that never says it's done: on we go)
+    } catch {
+      continue;
+    }
+    const q = p.catch(() => {}).then(() => going.delete(q));
+    going.add(q);
+  }
+  await Promise.all(going);
+  return true;
+}
+
+// its shaders as they'll be drawn from the hall (clipped to the room), and, for a room things happen
+// in, as they're drawn once you're all the way in (on its own, no planes); and its shadows.
+// (Once per room: the casino asking again later finds them on their way, or done. stop: see metered;
+// cut short, it's forgotten, so the next ask starts again: what's done already is quick)
+const compiled = new WeakMap();
+function compileAll(w, room, stop = undefined, ahead = AHEAD) {
+  let job = compiled.get(room);
+  if (!job) {
+    const extra = room.unseen?.() || [];
+    const jobs = [...compileFor(room.scene, w.rc, w.planes, extra), ...compileShadows(room.scene, w.rc, extra)];
+    if (w.focus) jobs.push(...compileFor(room.scene, w.rc, NO_PLANES, extra));
+    job = metered(jobs, stop, ahead).then((whole) => {
+      if (!whole && compiled.get(room) === job) compiled.delete(room);
+      return whole;
+    });
+    compiled.set(room, job);
+  }
+  return job;
+}
+
+// (a handful of things, to compile as if they were a scene)
+const few = (list) => ({ traverse: (f) => list.forEach((o) => f(o)), traverseVisible() {} });
+
+// → jobs, a lot of things each, in the scene's lights and haze
+function compileFor(scene, cam, planes, extra = []) {
+  // a thing with clipping planes of its own (Dragon Rush's symbols, cut off at the reel window)
+  // has one shader for those and the room's together: each lot's compiled with as many as it'll have
+  const byClips = new Map();
+  const clips = (o) => {
+    let k = 0;
+    for (const m of [].concat(o.material || [])) k = Math.max(k, (!m.clipIntersection && m.clippingPlanes?.length) || 0);
+    return k;
+  };
+  const put = (o) => {
+    if (!o.material) return;
+    const k = clips(o);
+    (byClips.get(k) ?? byClips.set(k, []).get(k)).push(o);
+  };
+  scene.traverse(put);
+  // and the things it brings out later that aren't in it yet (Dragon Rush's special symbols)
+  for (const u of extra) u.traverse(put);
+  const jobs = [];
+  for (const [k, list] of byClips) {
+    const all = k ? planes.concat(Array.from({ length: k }, () => new THREE.Plane())) : planes;
+    for (const lot of lotsOf(list)) jobs.push(() => compileLot(lot, cam, scene, all));
+  }
+  return jobs;
+}
+function compileLot(list, cam, scene, planes) {
+  const r = W.renderer;
+  try {
+    // an empty render sets the renderer up with that many clipping planes (they're part of a shader)
+    r.clippingPlanes = planes;
+    r.render(blank, cam);
+    return r.compileAsync(few(list), cam, scene);
+  } finally {
+    r.clippingPlanes = NO_PLANES;
+  }
+}
+
+// The shadows. Everything that casts one is drawn into its light's shadow map in a stand-in of
+// three's own (a depth material), and compileAsync never sees those: they were compiled the first
+// time a room's shadows were drawn, all at once (on a new player's browser, most of the freeze).
+// Stand-ins of our own, set up the same way, make the very same shaders (three shares a shader
+// between materials that match), so those are compiled in the background with the rest.
+const SHADOW_SIDE = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+const standIns = new Map(); // (kept for good: one thrown away would take its shader with it)
+let shadowTarget = null;
+function standIn(point, m) {
+  const side = m.shadowSide ?? SHADOW_SIDE[m.side] ?? THREE.BackSide;
+  const bump = !!m.displacementMap && m.displacementScale !== 0;
+  const tex = (t) => (t ? `${t.channel}${t.isVideoTexture ? 'v' : ''}` : '-');
+  const key = `${point}|${side}|${tex(m.map)}|${tex(m.alphaMap)}|${m.alphaTest > 0}|${bump ? tex(m.displacementMap) : '-'}`;
+  let s = standIns.get(key);
+  if (!s) {
+    s = point ? new THREE.MeshDistanceMaterial() : new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    s.side = side;
+    s.alphaTest = m.alphaTest;
+    standIns.set(key, s);
+  }
+  // (its pictures only while it's compiled: they say which shader, and then they're let go)
+  s.map = m.map;
+  s.alphaMap = m.alphaMap;
+  s.displacementMap = bump ? m.displacementMap : null;
+  return s;
+}
+// → jobs, a lot of shadow casters each
+function compileShadows(scene, cam, extra = []) {
+  const r = W.renderer;
+  if (!r.shadowMap.enabled) return [];
+  let point = false;
+  let other = false;
+  scene.traverse((o) => o.isLight && o.castShadow && (o.isPointLight ? (point = true) : (other = true)));
+  const casters = [];
+  const cast = (o) => (o.isMesh || o.isLine || o.isPoints) && o.castShadow && o.material && casters.push(o);
+  scene.traverse(cast);
+  for (const u of extra) u.traverse(cast);
+  if (!casters.length || !(point || other)) return [];
+  shadowTarget ??= new THREE.WebGLRenderTarget(1, 1);
+  const jobs = [];
+  // (a point light's shadow is drawn with a different stand-in from a spotlight's or the sun's;
+  // and stand-ins are few, so a lot's a big one)
+  const kinds = [];
+  if (point) kinds.push(true);
+  if (other) kinds.push(false);
+  for (const isPoint of kinds) for (const lot of lotsOf(casters, LOT * 4)) jobs.push(() => compileShadowLot(lot, isPoint, cam, scene));
+  return jobs;
+}
+function compileShadowLot(casters, isPoint, cam, scene) {
+  const r = W.renderer;
+  const was = r.getRenderTarget();
+  const mats = casters.map((o) => o.material);
+  try {
+    for (const o of casters) o.material = Array.isArray(o.material) ? o.material.map((m) => standIn(isPoint, m)) : standIn(isPoint, o.material);
+    // drawn the way a shadow map is (into a target of its own: no tone mapping), and unclipped
+    r.setRenderTarget(shadowTarget);
+    r.clippingPlanes = NO_PLANES;
+    r.render(blank, cam);
+    return r.compileAsync(few(casters), cam, scene);
+  } finally {
+    casters.forEach((o, i) => (o.material = mats[i]));
+    r.setRenderTarget(was);
+    for (const s of standIns.values()) s.map = s.alphaMap = s.displacementMap = null;
+  }
+}
+
+// the pictures things wear (painted canvases, mostly), sent to the GPU a few at a time
+// (budget: ms at a go, or a function saying so; stop(): true → that's that)
+async function upload(list, budget, pause = breathe, stop = () => false) {
+  const r = W.renderer;
+  const all = new Set();
+  const add = (t) => t?.isTexture && all.add(t);
+  for (const root of list) {
+    root.traverse((o) => {
+      for (const m of [].concat(o.material || [])) {
+        for (const k in m) add(m[k]);
+        for (const k in m.uniforms || {}) add(m.uniforms[k]?.value);
+      }
+    });
+    add(root.background);
+  }
+  let t0 = performance.now();
+  for (const t of all) {
+    // (only ones with something to send: three sends the rest itself once they've loaded)
+    if (t.isRenderTargetTexture || t.isVideoTexture || !t.version || !t.image || t.image.complete === false) continue;
+    if (walkingIn()) {
+      await settled(); // (you've just walked in: the rest go over in a moment)
+      t0 = performance.now();
+    }
+    if (stop()) return;
+    try {
+      r.initTexture(t);
+    } catch {}
+    if (performance.now() - t0 > (typeof budget === 'function' ? budget() : budget)) {
+      await pause();
+      t0 = performance.now();
+    }
+  }
+}
+
+// One look round a room, drawn into a single pixel in the corner where nobody sees it: every mesh
+// goes over to the GPU and every shader's used once (shadows too), so the first real look is free.
+// The things it keeps hidden till they're wanted (a win's glow, a coin shower, the lasers) are in
+// the look too: drawn for the first time mid-game, they were the odd hitch you'd get minutes in.
+// It's done a few things at a time, and the next lot waits till the GPU's done with the last (on a
+// new player's browser the GPU still has to make each shader its own the first time it's drawn,
+// and a frame that had to wait behind all of that at once was a freeze). Behind the curtain a lot's
+// drawn in a frame; out in the casino (idle: as you come up to a room) in the browser's quiet
+// moments, small ones. (still(): false once the room's gone, put away or rebuilt meanwhile, or the
+// curtain's lifting: then that's that, and the next ask starts again)
+const corner = new THREE.Vector4();
+const looked = new WeakMap(); // room → its look round (once is enough)
+const lookedWhole = new WeakSet(); // the rooms that have had all of one
+function dryRun(w, room, idle = false, still = () => true) {
+  let job = looked.get(room);
+  if (!job) {
+    const extra = (room.unseen?.() || []).filter((o) => !o.parent);
+    job = lookRound(room.scene, () => drawRoom(w, room), { idle, still, extra, who: w.id })
+      .catch(() => false)
+      .then((whole) => {
+        if (whole) lookedWhole.add(room);
+        else if (looked.get(room) === job) looked.delete(room); // (cut short: another go next time it's wanted)
+        w.shadowT = 0; // (its shadows drawn whole again the next time it's seen)
+        return whole;
+      });
+    looked.set(room, job);
+  }
+  return job;
+}
+function drawRoom(w, room) {
+  room.camera.updateMatrixWorld();
+  drawWing(w, false, room.camera, room);
+  if (w.focus) drawWing(w, true, room.camera, room);
+}
+const drawable = (o) => o.isMesh || o.isLine || o.isPoints || o.isSprite;
+// (true: all of it looked at; false: cut short)
+async function lookRound(scene, draw, { idle = false, still = () => true, extra = [], who = 'hall' }) {
+  const things = [];
+  for (const root of [scene, ...extra]) root.traverse((o) => drawable(o) && things.push(o));
+  let n = idle ? 4 : 128; // things a go: more when it's quick, fewer when it isn't
+  for (let i = 0; i < things.length; ) {
+    await (idle ? idleMoment() : breathe());
+    if (!still()) return false;
+    if (!drawing()) {
+      await sleep(250); // (the casino's not being drawn (your phone's out): a pixel drawn now would show)
+      continue;
+    }
+    if (walkingIn()) {
+      await settled(); // (you've just walked in: the next lot waits a moment)
+      continue;
+    }
+    const lot = new Set(things.slice(i, i + n));
+    const t = performance.now();
+    look(scene, draw, lot, extra, who);
+    i += lot.size;
+    const ms = performance.now() - t;
+    await gpuDone();
+    const [quick, slow] = idle ? [3, 10] : [12, 40];
+    n = ms < quick ? Math.min(1024, n * 2) : ms > slow ? Math.max(1, n >> 1) : n;
+  }
+  return true;
+}
+
+// a light more or less is every shader in the room again: one that's hidden (and what it's in) stays so
+function lit(scene) {
+  const out = new Set();
+  scene.traverse((o) => {
+    if (o.isLight) for (let p = o; p; p = p.parent) out.add(p);
+  });
+  return out;
+}
+function look(scene, draw, lot = null, extra = [], who = 'hall') {
+  const r = W.renderer;
+  const was = []; // [thing, frustumCulled, visible, layers] to put back
+  const cut = r.getScissorTest();
+  r.getScissor(corner);
+  const auto = r.shadowMap.autoUpdate;
+  try {
+    for (const u of extra) scene.add(u);
+    const keep = lit(scene);
+    scene.traverse((o) => {
+      if (o.isLight || o === scene) return;
+      const show = !o.visible && !keep.has(o);
+      const skip = !!lot && drawable(o) && !lot.has(o); // (not this lot: layers, so what's in it still is)
+      if (!o.frustumCulled && !show && !skip) return;
+      was.push(o, o.frustumCulled, o.visible, o.layers.mask);
+      o.frustumCulled = false; // (all of it, not just what its camera's looking at)
+      if (show) o.visible = true;
+      if (skip) o.layers.mask = 0;
+    });
+    r.setScissorTest(true);
+    r.setScissor(0, 0, 1, 1);
+    draw();
+  } catch (e) {
+    console.warn('dry run', who, e);
+  } finally {
+    r.clippingPlanes = NO_PLANES;
+    r.setScissor(corner);
+    r.setScissorTest(cut);
+    r.shadowMap.autoUpdate = auto;
+    for (let i = 0; i < was.length; i += 4) {
+      const o = was[i];
+      o.frustumCulled = was[i + 1];
+      o.visible = was[i + 2];
+      o.layers.mask = was[i + 3];
+    }
+    for (const u of extra) scene.remove(u);
+  }
+}
+
+// The casino's being drawn right now (not paused behind your phone), or nobody can see it anyway
+const drawing = () => document.hidden || performance.now() - (W.drawnAt ?? -1e9) < 300;
+// The GPU's caught up with everything it's been asked so far. A WebGL2 fence: asking doesn't hold
+// anything up (the browser looks between tasks), unlike reading a pixel back. timeout: ms at most
+function gpuDone(timeout = 2000) {
+  const gl = W.renderer.getContext();
+  const f = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!f) return sleep(16);
+  gl.flush();
+  const t0 = performance.now();
+  return new Promise((res) => {
+    const poll = () => {
+      let done = performance.now() - t0 > timeout;
+      try {
+        done ||= gl.getSyncParameter(f, gl.SYNC_STATUS) === gl.SIGNALED;
+      } catch {
+        done = true;
+      }
+      if (!done) return void setTimeout(poll, 4);
+      gl.deleteSync(f);
+      res();
+    };
+    setTimeout(poll, 0);
+  });
+}
+
+// ---------- behind the loading curtain: every room built, its shaders compiled ----------
+// Building a room, compiling its shaders and sending its pictures over take the browser a good
+// while the first time (two seconds, for Dragon Rush; more on a new player's empty shader cache),
+// and that used to happen as you walked up to it. Now it's done before you walk in (loader.js
+// waits for sjr:ready), a bit at a time with a breath in between so the curtain's bar keeps moving.
+// The curtain doesn't wait past `until`, though (bar the hall's own look round: you're stood in it),
+// and nothing new's started after it: on a new player's browser what's left is done as you come up
+// to each room (warm()), not in the background while you're stood at a table.
+let prebuilding = false;
+let prebuildRan = false; // (then nothing's built in the background: see life())
+const report = { done: false, ms: 0, curtain: 0, steps: [] };
+/** What prebuild() did and how long each bit took (casino.prebuilt() in the console). */
+export const prebuildReport = () => report;
+// a moment for the browser to draw a frame (or a while, if the tab's hidden and frames have stopped)
+const breathe = () => new Promise((res) => (requestAnimationFrame(() => res()), setTimeout(res, 100)));
+const idleMoment = () => new Promise((res) => (window.requestIdleCallback ? requestIdleCallback(() => res(), { timeout: 1500 }) : setTimeout(res, 200)));
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+// whatever the page put off till it had a moment to spare (the 3D confetti's canvas, …) gets it now,
+// behind the curtain: idle callbacks run in the order they were asked for, so once this one's run,
+// theirs have (and not a few seconds after you've walked in)
+const quiet = () =>
+  new Promise((res) => {
+    if (window.requestIdleCallback) requestIdleCallback(() => res());
+    else setTimeout(res, 50);
+    setTimeout(res, 5000); // (a browser that's never idle: on we go)
+  });
+
+// A scene built in a room without moving in (what's there stays there): an event's scene, made
+// ahead of time behind the curtain (main.js venues)
+function park(w, make) {
+  const had = w.room;
+  try {
+    return buildIn(w.id, make);
+  } finally {
+    w.room = had;
+    w.lightsAge = 1e9;
+  }
+}
+
+// The hall's own look round: the things you've not had in view yet (behind you as you walk in)
+function lookHall(still) {
+  const { renderer: r, scene, camera } = W;
+  return lookRound(
+    scene,
+    () => {
+      r.shadowMap.autoUpdate = true;
+      r.render(scene, camera);
+    },
+    { still }
+  );
+}
+
+/**
+ * Build every room off the hall that can be built, compile its shaders and send its pictures over.
+ * rehearse: [[venueId, () => scene], …] what an event builds there later (the sink, the heist…):
+ *           built in that room without moving in, warmed and looked round once unseen, then
+ *           offered to the room (wing.stock(scene): true, it's kept as a spare the event can use
+ *           instead of building its own); if it's not wanted it's put away keeping its shaders
+ *           (Stage3D.retire), so the real one finds them compiled
+ * also:     { name: fn } anything else that's slow the first time (Dragon Rush's win-tally icons)
+ * until:    performance.now() by which the promise resolves (the curtain lifts) and after which
+ *           nothing new is started; whatever's not done is done as you come up to it
+ * hard:     …unless the hall's look round isn't done yet: that's waited for till `hard`
+ * progress: (0..1) => … how far it's got (the curtain's bar)
+ */
+export function prebuild({ rehearse = [], also = {}, until = Infinity, hard = until, progress = null } = {}) {
+  if (!W) return Promise.resolve(report);
+  const t0 = performance.now();
+  prebuilding = prebuildRan = true;
+  let late = false; // past `until`: nothing new's started
+  let lifted = false; // the curtain's lifting: the hall's look round stops too
+  const left = () => until - performance.now();
+  const rooms = wings.filter((w) => w.open && !(w.noPrebuild && !w.peek));
+  const acts = rehearse.filter(([id]) => wingById(id));
+  const total = 2 + 2 * (rooms.length + acts.length) + Object.keys(also).length + 1;
+  let n = 0;
+  // a step, if there's still time for one that size: need = ms it wants before `until` (-1: one
+  // for the hall, which gets till the curtain lifts). One there's no time for is left (… (left))
+  const step = async (name, fn, need = 0) => {
+    await breathe();
+    const s = performance.now();
+    if (lifted || (need >= 0 && (late || left() < need))) {
+      report.steps.push({ name: `${name} (left)`, ms: 0, late: lifted });
+    } else {
+      try {
+        await fn();
+      } catch (e) {
+        console.warn('prebuild', name, e);
+      }
+      report.steps.push({ name, ms: Math.round(performance.now() - s), late: lifted });
+    }
+    progress?.(++n / total);
+  };
+  const built = []; // [wing, room]: built here, and not drawn till it's warm
+  const warming = []; // [wing, room, its shaders compiling, an event's scene?]
+  // the ones there wasn't time to warm go the casino's own way (warm()): as you come up to them
+  const loosen = () => {
+    for (const [w, room] of built) if (w.warmFor === room && !w.warmReady) w.warmFor = null;
+  };
+  // (shaders stop being asked for a moment before `until`, so the GPU's done with them by then)
+  const noMoreShaders = () => late || left() < 500;
+  let hallDone;
+  const hallSeen = new Promise((res) => (hallDone = res));
+  const all = (async () => {
+    // 0. the hall: everything in it compiled, not just what the curtain's view has seen so far
+    let hall = null;
+    await step('hall', () => void (hall = metered([...compileFor(W.scene, W.camera, NO_PLANES), ...compileShadows(W.scene, W.camera)], () => lifted, 4)), -1);
+    // 1. every room built, one a step, while the GPU's at the hall's shaders (theirs come after
+    //    the hall's look round: a GPU with a queue makes every first look at a shader wait behind it)
+    for (const w of rooms) {
+      await step(w.id, () => {
+        if (!(w.isOpen?.() ?? !!w.room)) buildIn(w.id, () => w.open());
+        const room = w.room;
+        if (!room) return; // (it said no: banned from the table… it's built as you come up to it)
+        w.warmFor = room; // (the casino doesn't draw it meanwhile, nor start warming it itself)
+        w.warmReady = false;
+        built.push([w, room]);
+      }, 300);
+    }
+    // 2. the hall's pictures, and one look round it, before the curtain lifts: you're stood in it
+    await step('hall (warmed)', async () => {
+      const still = () => !lifted;
+      await Promise.race([hall, sleep(Math.max(0, hard - performance.now()))]);
+      if (!still()) return;
+      await upload([W.scene], 30, breathe, () => !still());
+      if (still()) await lookHall(still);
+    }, -1);
+    hallDone();
+    // 3. the rooms' shaders, one room after another, a few at a time, while each one before is
+    //    looked round
+    let chain = Promise.resolve(true);
+    const queue = (w, room, act) => {
+      const job = chain.then(() => !noMoreShaders() && compileAll(w, room, noMoreShaders));
+      chain = job;
+      warming.push([w, room, job, act]);
+    };
+    for (const [w, room] of built) queue(w, room, false);
+    // 4. the events' scenes, if there's time (otherwise the event builds its own, as it always did)
+    for (const [id, make] of acts) {
+      const w = wingById(id);
+      await step(`${id} (event)`, () => {
+        const room = park(w, make);
+        if (room) queue(w, room, true);
+      }, 1500);
+    }
+    // 5. once its shaders are ready, each one's pictures go over and it's looked round once, unseen
+    for (const [w, room, compiling, act] of warming) {
+      const still = () => !late && (act || w.room === room);
+      await step(`${w.id} (${act ? 'event' : 'room'} warmed)`, async () => {
+        if (!(await compiling) || !still()) return;
+        await upload(roots(room), 30, breathe, () => !still());
+        if (still()) await dryRun(w, room, false, still);
+      }, 0);
+      // (an event's scene is kept as a spare however far it got: the event warms what's left)
+      if (act) {
+        if (!w.stock?.(room)) room.retire?.();
+      } else if (w.warmFor === room && lookedWhole.has(room)) w.warmReady = true;
+    }
+    // 6. anything else that's slow the first time (after the shaders: Dragon Rush's icons wait
+    //    behind the casino's shaders in the queue), if there's time
+    for (const [name, fn] of Object.entries(also)) await step(name, fn, 1000);
+    // 7. and a quiet moment, for whatever else was waiting for one
+    await step('quiet', quiet);
+  })().finally(() => {
+    hallDone();
+    loosen();
+    report.done = true;
+    report.ms = Math.round(performance.now() - t0);
+  });
+  const deadline = sleep(Math.max(0, until - performance.now())).then(() => {
+    late = true;
+    loosen();
+  });
+  const cap = sleep(Math.max(0, hard - performance.now()));
+  return Promise.race([all, Promise.all([deadline, hallSeen]), cap]).then(() => {
+    late = lifted = true;
+    prebuilding = false; // (life() builds what you walk up to again, as it always did)
+    loosen();
+    report.curtain = Math.round(performance.now());
+    return report;
+  });
+}
 /** The canvas the casino is drawn on (rooms size their labels to it). */
 export const canvas = () => W?.renderer.domElement;
+
+// Where that canvas is on the page, kept: asked for every frame (a speech bubble over somebody's
+// head), it would make the browser lay out the whole page right there, mid-frame, if anything on it
+// had changed (a new app page on your phone was a 135 ms frame). Measured again only when the
+// window changes, or the canvas does.
+let rect = null;
+let watching = null;
+let ro = null;
+const stale = () => (rect = null);
+/** The casino's canvas's getBoundingClientRect(), without laying the page out every time you ask. */
+export function canvasRect(el = canvas()) {
+  if (!el) return { left: 0, top: 0, width: innerWidth, height: innerHeight };
+  if (watching !== el) {
+    if (!ro) {
+      addEventListener('resize', stale);
+      addEventListener('scroll', stale, { passive: true });
+    }
+    ro?.disconnect();
+    watching = el;
+    rect = null;
+    // (straight after a layout: measuring then costs nothing)
+    ro = new ResizeObserver(() => (rect = el.getBoundingClientRect()));
+    ro.observe(el);
+  }
+  return (rect ??= el.getBoundingClientRect());
+}
 export const getRenderer = () => W?.renderer;

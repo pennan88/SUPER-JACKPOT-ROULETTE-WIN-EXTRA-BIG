@@ -2,7 +2,7 @@
 // Rolls the ball around the planet-sized wheel: prizes stay small, the bowl drains into the ring,
 // a ball left alone settles, the needles can't be tunnelled through, and fuzzing never escapes.
 import assert from 'node:assert/strict';
-import { ORDER, newDream, step, pocketAt, inRing, prizeFor, heightAt, R_OUT, R_P0, R_P1, R_HUB, SLICE, SETTLE_T, PRIZE_CAP, HOUSE } from '../js/dream-math.js';
+import { ORDER, newDream, step, pocketAt, inRing, prizeFor, stakeFor, capped, heightAt, R_OUT, R_P0, R_P1, R_HUB, SLICE, SETTLE_T, PRIZE_CAP, HOUSE } from '../js/dream-math.js';
 
 function seeded(a) {
   return () => {
@@ -19,7 +19,15 @@ assert.equal(ORDER.length, 37);
 assert.equal(new Set(ORDER).size, 37);
 assert.equal(prizeFor(0), HOUSE);
 for (let n = 1; n <= 36; n++) assert.ok(prizeFor(n) >= 35 && prizeFor(n) <= PRIZE_CAP, `prize ${n}`);
+for (let n = 2; n <= 36; n++) assert.ok(prizeFor(n) >= prizeFor(n - 1), `prize ${n} shrank`);
 assert.ok(prizeFor(36) > prizeFor(1));
+// the cap really bites somewhere in 1-36 (it never used to), and only where it says it does
+const top = Math.max(...Array.from({ length: 36 }, (_, i) => prizeFor(i + 1)));
+assert.equal(top, PRIZE_CAP, 'the $500 cap never applies');
+for (let n = 1; n <= 36; n++) assert.equal(capped(n), stakeFor(n) * 35 > PRIZE_CAP, `capped ${n}`);
+assert.ok(capped(36) && !capped(1) && !capped(0));
+// 0 is the house: it doesn't pay the most (it used to pay more than any number)
+assert.ok(prizeFor(0) < top, 'zero pays the most');
 
 // ---------- 🎡 the surface ----------
 assert.equal(heightAt((R_P0 + R_P1) / 2), 0);
@@ -83,4 +91,4 @@ for (const dir of [1, -1]) {
   }
 }
 
-console.log('dream ok: prizes capped, bowl drains, ball settles, needles hold, fuzz contained');
+console.log('dream ok: prizes capped (and the cap bites), 0 is the house, bowl drains, ball settles, needles hold, fuzz contained');

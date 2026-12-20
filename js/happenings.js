@@ -1,7 +1,9 @@
 // 📢 HAPPENINGS: the casino comes alive around the roulette table. Every 4–8 minutes at the table
 // (when nothing else is going on) the PA goes ding-dong and something happens: a fire drill, a
 // celebrity, a blackout, happy hour, a high roller's tower of chips falling over, or a pigeon.
-// It's all DOM overlays on the wheel's stage, and the free money is capped at ~$200 a happening.
+// It all happens in the hall, at your table (happenings3d.js builds what you see): you answer by
+// doing things, not by pressing buttons on a card. The free money is capped at ~$200 a happening.
+// (No three.js up here: scripts/check-happenings.mjs runs the maths below in node.)
 
 import { emit, on } from './events.js';
 
@@ -44,90 +46,78 @@ const DJ_SPOTS = [
 ];
 const pick = (a) => a[(Math.random() * a.length) | 0];
 const money = (n) => '$' + n.toLocaleString('en-US');
-const reduced = () => document.body.classList.contains('reduce-motion');
+const ANSWER_S = 30; // a happening you ignore goes away by itself
 
 /**
- * @param stage        the wheel's stage: every happening is an overlay on it
+ * @param hall         what you see (happenings3d.js): the people, the chips, the board, the lights
+ * @param you          the first-person controller (did you walk off? that's evacuating)
+ * @param spinning()   the ball's rolling (you stayed through the fire drill)
  * @param isIdle(ignorePhone)  nothing else is going on at the roulette table
- * @param give(amount, point) / take(amount, point)  chips to and from your rack
+ * @param give(amount, from) / take(amount, to)  chips to and from your rack (from / to: a point in the hall)
  * @param bet(key)     your selected chip on a spot (false if it couldn't)
  * @param hits(key, n) whether that spot wins when the ball lands on n
  * @param openPhone(app)
  */
-export function createHappenings({ stage, sound, toast, booze, isIdle, getBalance, give, take, bet, hits, openPhone }) {
+export function createHappenings({ hall, you, spinning, sound, toast, booze, isIdle, getBalance, give, take, bet, hits, openPhone }) {
+  const board = hall.board;
   let left = nextDelay(); // seconds at the table until the next one
   let last = null;
-  let busy = null; // the happening on screen right now
+  let busy = null; // the happening that's on right now
   let stay = 0; // 🔥 roulette spins left at ×2 XP
   let dj = null; // ⭐ the spot you copied, until the next spin
-  let pigeon = null; // 🐦 sitting on the wheel
+  let mark = null; // ⭐ his chip on the felt
+  let pigeon = false; // 🐦 sitting on the wheel
   let happyUntil = 0; // 🍹
 
-  // ---------- 🧱 bits ----------
-  const add = (tag, cls, html = '') => {
-    const e = document.createElement(tag);
-    if (tag === 'button') e.type = 'button';
-    e.className = cls;
-    e.innerHTML = html;
-    stage.appendChild(e);
-    return e;
-  };
-  const centre = (el) => {
-    const r = el.getBoundingClientRect();
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-  };
-  // where the chips fly home from: the tap (a keyboard "click" has no position)
-  const at = (e) => (e?.clientX ? { x: e.clientX, y: e.clientY } : centre(stage));
   const coo = () => {
     sound.blip(340, 0.16, 'sine', 0.09);
     sound.blip(270, 0.28, 'sine', 0.08, 0.14);
   };
-
   function done(choice) {
     emit('happening', { type: busy, choice });
     busy = null;
+    document.body.classList.remove('happening-on');
+    board.hide('hp');
   }
-
-  /** A choice card. Ignore it for 30 s and it goes away by itself ('ignored'). */
-  function card(h, text, choices, then) {
-    const c = add('div', 'hp-card', `<b class="hp-who">${h.emoji} ${h.title}</b><p>${text}</p>
-      <div class="hp-choices">${choices.map(([id, label]) => `<button type="button" class="btn" data-choice="${id}">${label}</button>`).join('')}</div>`);
-    const answer = (id, e) => {
+  /** What you can do about it: after the PA's said its bit, and along the board's ticker. */
+  function hint(text) {
+    setTimeout(() => toast(text), 1600);
+    setTimeout(() => board.say(text.toUpperCase(), 16000, '#7fe3ff'), 9000);
+  }
+  /** Ignore it for 30 s and it goes away by itself ('ignored'). Returns answer(choice, …), once. */
+  function answers(then) {
+    let over = false;
+    const timer = setTimeout(() => answer('ignored'), ANSWER_S * 1000);
+    function answer(...a) {
+      if (over) return;
+      over = true;
       clearTimeout(timer);
-      c.remove();
-      sound.blip(900, 0.05, 'triangle', 0.08);
-      then(id, e);
-    };
-    const timer = setTimeout(() => answer('ignored'), 30000);
-    c.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-choice]');
-      if (b) answer(b.dataset.choice, e);
-    });
+      if (a[0] !== 'ignored') sound.blip(900, 0.05, 'triangle', 0.08);
+      then(...a);
+    }
+    return answer;
   }
 
-  /** A chip lying on the stage that nobody's watching. Tap it (pointerdown: it may be rolling). */
-  function chip(x, y, onTap) {
-    const c = add('button', `hp-chip fly-chip c${pick([5, 25, 100])}`);
-    c.setAttribute('aria-label', 'A chip nobody is watching');
-    c.style.left = x + '%';
-    c.style.top = y + '%';
-    c.addEventListener('pointerdown', (e) => {
-      c.remove();
-      onTap(e);
-    });
-    return c;
-  }
-
-  // ---------- 🔥 fire drill ----------
+  // ---------- 🔥 fire drill: the hall goes red. Walk away, keep spinning, or take the chips ----------
   function fire(h) {
-    const light = add('div', 'hp-alarm');
+    hall.alarm(true);
     for (let i = 0; i < 10; i++) sound.blip(i % 2 ? 740 : 988, 0.2, 'square', 0.04, i * 0.25);
-    card(h, 'Everyone is heading for the exits. Somebody left a pile of chips on the next table…', [
-      ['evacuate', '🚪 Evacuate'],
-      ['stay', '🎡 Stay and keep spinning <small>×2 XP for 3 spins</small>'],
-      ['pocket', '🤏 Pocket the abandoned chips'],
-    ], (choice, e) => {
-      light.remove();
+    board.show('hp', { top: '🔥 FIRE DRILL 🔥', big: 'PLEASE EVACUATE', sub: '🚪 walk away · 🎡 spin to stay · 🤏 those chips…', color: '#ff4d3d', bg: '#1a0302', flash: true }, 4);
+    hint("🔥 Everyone's heading for the exits. 🚪 Walk away to evacuate · 🎡 spin to stay (×2 XP for 3 spins) · 🤏 or click the glowing pile of chips somebody left by the wheel.");
+    const from = you.pos.clone();
+    const watch = setInterval(() => {
+      if (you.pos.distanceTo(from) > 22) answer('evacuate');
+      else if (spinning()) answer('stay');
+    }, 250);
+    const siren = setInterval(() => {
+      for (let i = 0; i < 4; i++) sound.blip(i % 2 ? 740 : 988, 0.2, 'square', 0.025, i * 0.25);
+    }, 4000);
+    hall.showPile((at) => answer('pocket', at));
+    const answer = answers((choice, at) => {
+      clearInterval(watch);
+      clearInterval(siren);
+      hall.alarm(false);
+      hall.hidePile();
       if (choice === 'evacuate') toast('🚪 You file out calmly. It was a drill. You file back in. Thrilling.');
       if (choice === 'stay') {
         stay = 3;
@@ -138,23 +128,29 @@ export function createHappenings({ stage, sound, toast, booze, isIdle, getBalanc
       }
       if (choice === 'pocket') {
         const amount = 50 + Math.floor(Math.random() * 101);
-        give(amount, at(e));
+        give(amount, at);
         toast(`🤏 +${money(amount)}. Nobody saw. …👵 Grandma saw that. She's not angry, just disappointed.`);
       }
+      if (choice === 'ignored') toast('🔥 The alarm stops. Nobody evacuated. Nobody ever does.');
       done(choice);
     });
   }
 
-  // ---------- ⭐ DJ Mild Sauce ----------
+  // ---------- ⭐ DJ Mild Sauce climbs on the table and puts a chip down ----------
   function celebrity(h) {
     const [key, label, line] = pick(DJ_SPOTS);
-    const guy = add('div', 'hp-sprite hp-dj', '😎<small>DJ Mild Sauce</small>');
-    document.querySelector(`#board [data-key="${key}"]`)?.insertAdjacentHTML('beforeend', '<span class="hp-dj-mark" title="DJ Mild Sauce bet here">⭐</span>');
-    sound.chip();
-    card(h, `He drops a chip on <b>${label}</b>. "${line}"`, [
-      ['copy', `🪙 Copy his bet <small>×2 XP if ${label} hits</small>`],
-      ['selfie', '🤳 Ask for a selfie'],
-    ], (choice) => {
+    board.show('hp', { top: '⭐ CELEBRITY SIGHTING ⭐', big: 'DJ MILD SAUCE', sub: `on ${label}: "${line}"`, color: '#ffd23f', bg: '#100a00' }, 4);
+    let unselfie = null;
+    const guy = hall.person('dj', hall.spots.dj, () => {
+      sound.chip();
+      mark?.remove();
+      mark = hall.djMark(key, () => answer('copy'));
+      toast(`⭐ DJ Mild Sauce drops a chip on ${label}. "${line}" 🪙 Click his ⭐ chip to copy it (×2 XP if ${label} hits) · 🤳 click him for a selfie.`);
+      unselfie = hall.selfie(guy, () => answer('selfie'));
+    });
+    const answer = answers((choice) => {
+      unselfie?.();
+      mark?.done();
       if (choice === 'copy' && bet(key)) {
         dj = key;
         toast(`⭐ You put a chip on ${label} too. DJ Mild Sauce nods. Mildly.`);
@@ -163,50 +159,57 @@ export function createHappenings({ stage, sound, toast, booze, isIdle, getBalanc
         toast('🤳 DJ Mild Sauce: "Get my good side. They\'re both pretty mild."');
         setTimeout(() => openPhone('camera'), 700);
       }
-      setTimeout(() => guy.remove(), 2000);
+      guy.wave = true;
+      setTimeout(() => guy.leave(), choice === 'selfie' ? 6000 : 2000);
       done(choice);
     });
   }
 
-  // ---------- 💡 blackout ----------
+  // ---------- 💡 blackout: chips glowing on the carpet ----------
   function blackout() {
-    const dim = add('div', 'hp-dim');
+    hall.lights(true);
     sound.blip(110, 0.5, 'sawtooth', 0.07);
+    board.show('hp', { top: '💡 A SMALL POWER SITUATION', big: 'BLACKOUT', sub: 'please do not pick anything up off the floor', color: '#8fb8ff', bg: '#01020a' }, 4);
+    setTimeout(() => toast('💡 The lights go out. Chips are glowing all over your table, and on the carpet round you. Nobody can see you.'), 1400);
     let total = 0;
-    const chips = Array.from({ length: 10 }, () =>
-      chip(8 + Math.random() * 80, 18 + Math.random() * 62, (e) => {
-        const v = dropValue(total, 5, 25, 150);
-        total += v;
-        give(v, at(e));
-        if (total >= 150) end();
-      })
-    );
+    hall.scatter((at) => {
+      const v = dropValue(total, 5, 25, 150);
+      total += v;
+      if (v) give(v, at);
+      sound.blip(1300, 0.05, 'triangle', 0.06);
+      if (total >= 150) end();
+    });
     const timer = setTimeout(end, 12000);
+    let over = false;
     function end() {
-      if (!dim.isConnected) return;
+      if (over) return;
+      over = true;
       clearTimeout(timer);
-      dim.remove();
-      chips.forEach((c) => c.remove());
+      hall.lights(false);
+      hall.unscatter();
       sound.blip(660, 0.15, 'triangle', 0.08);
-      toast(total ? `💡 The lights are back. You "found" ${money(total)} on the floor. Finders keepers.` : '💡 The lights are back. You just sat there in the dark. Respect.');
+      toast(total ? `💡 The lights are back. You "found" ${money(total)} on the floor. Finders keepers.` : '💡 The lights are back. You just stood there in the dark. Respect.');
       done(total ? 'pocketed' : 'sat');
     }
   }
 
-  // ---------- 🍹 happy hour ----------
+  // ---------- 🍹 happy hour: half price, counting down on the board ----------
   function happyHour() {
     happyUntil = Date.now() + 60000;
     let ordered = false;
-    const pill = add('button', 'hp-happy');
-    pill.addEventListener('click', () => {
-      ordered = true;
-      document.getElementById('drinksBtn')?.click();
+    board.clickable({
+      label: '🍹 <b>Happy hour</b> · click for the drinks menu',
+      use: () => {
+        ordered = true;
+        document.getElementById('drinksBtn')?.click();
+      },
     });
+    hint('🍹 Happy hour! Every drink is half price for 60 seconds. Click the board by the wheel for the drinks menu.');
     const tick = () => {
       const s = Math.ceil((happyUntil - Date.now()) / 1000);
-      if (s > 0) return void (pill.innerHTML = `🍹 Half-price drinks <b>${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}</b>`);
+      if (s > 0) return void board.show('hp', { top: '🍹 HAPPY HOUR 🍹', big: `HALF PRICE ${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`, sub: 'every drink · click this board for the menu', color: '#ff5fa2', bg: '#14020c' }, 4);
       clearInterval(timer);
-      pill.remove();
+      board.clickable(null);
       happyUntil = 0;
       toast('🍹 Happy hour is over. Prices are back to "Vegas".');
       done(ordered ? 'menu' : 'missed');
@@ -215,61 +218,61 @@ export function createHappenings({ stage, sound, toast, booze, isIdle, getBalanc
     tick();
   }
 
-  // ---------- 💰 someone else's stack ----------
+  // ---------- 💰 someone else's stack: his tower falls over, and the chips roll past you ----------
   function stack() {
-    sound.boom(0.3);
-    for (let i = 0; i < 12; i++) sound.blip(1100 + Math.random() * 700, 0.05, 'triangle', 0.08, 0.1 + i * 0.06);
-    const owner = add('div', 'hp-sprite hp-roller', '🤵<small>High roller</small>');
-    const w = stage.clientWidth;
+    board.show('hp', { top: "💰 SOMEBODY ELSE'S STACK", big: 'OH NO', sub: 'it was a very tall stack of chips', color: '#ffd23f', bg: '#0c0800' }, 4);
+    hall.towerUp();
     let grabbed = 0;
     let total = 0;
-    for (let i = 0; i < 14; i++) {
-      const c = chip(-8, 25 + Math.random() * 55, (e) => {
-        grabbed++;
-        const v = dropValue(total, 5, 20);
-        total += v;
-        give(v, at(e));
-      });
-      c.animate(
-        [{ transform: 'none' }, { transform: `translateX(${w + 120}px) rotate(${reduced() ? 0 : 1080}deg)` }],
-        { duration: 2200 + Math.random() * 1600, delay: i * 120, easing: 'cubic-bezier(0.2, 0.6, 0.4, 1)', fill: 'both' }
-      ).onfinish = () => c.remove();
-    }
-    setTimeout(() => {
-      owner.remove();
+    const owner = hall.person('roller', hall.spots.roller, () => {
+      // he leans on it. of course he leans on it
+      setTimeout(() => {
+        sound.boom(0.3);
+        for (let i = 0; i < 12; i++) sound.blip(1100 + Math.random() * 700, 0.05, 'triangle', 0.08, 0.1 + i * 0.06);
+        hall.towerDown((at) => {
+          grabbed++;
+          const v = dropValue(total, 5, 20);
+          total += v;
+          if (v) give(v, at);
+        });
+        toast("💰 TIMBER. 14 of the high roller's chips are rolling past you across the felt. Click to grab them. Or don't. Security's around.");
+      }, 500);
+      setTimeout(settle, 6500);
+    });
+    function settle() {
+      owner.leave();
       const bill = securityBill(grabbed, total);
       if (!bill) {
         toast(grabbed ? `💰 You pocketed ${grabbed} chip${grabbed > 1 ? 's' : ''} (${money(total)}). The high roller didn't notice. Probably.` : '💰 You watched them roll by. Honest. Boring, but honest.');
         return done(grabbed ? 'pocketed' : 'honest');
       }
-      const guard = add('div', 'hp-sprite hp-guard', '🕴️<small>Security</small>');
       toast(`🕴️ Security: "Those aren't yours, champ." All ${money(total)} goes back, plus a ${money(FEE)} handling fee.`);
-      // if the ball is rolling, he waits for it
-      const collect = () => {
-        const amount = Math.min(getBalance(), bill);
-        if (amount > 0 && !take(amount, centre(guard))) return setTimeout(collect, 1000);
-        setTimeout(() => guard.remove(), 1500);
-      };
-      setTimeout(collect, 900);
+      const guard = hall.person('guard', hall.spots.guard, () => {
+        // if the ball is rolling, he waits for it
+        const collect = () => {
+          const amount = Math.min(getBalance(), bill);
+          if (amount > 0 && !take(amount, guard.chest())) return setTimeout(collect, 1000);
+          setTimeout(() => guard.leave(), 1500);
+        };
+        setTimeout(collect, 600);
+      });
       done('caught');
-    }, 4500);
+    }
   }
 
-  // ---------- 🐦 the pigeon ----------
+  // ---------- 🐦 the pigeon: it lands on the wheel ----------
   function pigeonLands() {
-    const p = (pigeon = add('button', 'hp-sprite hp-pigeon', '🐦'));
-    p.setAttribute('aria-label', 'Shoo the pigeon');
-    p.title = 'Shoo!';
-    coo();
-    p.addEventListener('click', () => flyOff('shoo'));
+    pigeon = true;
+    hall.pigeonLand(() => flyOff('shoo'));
+    setTimeout(coo, 1700);
+    board.show('hp', { top: '🐦 A PIGEON HAS ENTERED THE BUILDING', big: 'DO NOT FEED', sub: 'do not tip or bet against the pigeon', color: '#c9d3e6', bg: '#04060a' }, 4);
+    hint('🐦 A pigeon has landed on the wheel. Click it to shoo it. Or leave it, and it rides the next spin.');
   }
   function flyOff(choice) {
     if (!pigeon) return;
-    const p = pigeon;
-    pigeon = null;
-    p.classList.add('away');
+    pigeon = false;
+    hall.pigeonAway();
     for (let i = 0; i < 4; i++) sound.blip(1300, 0.04, 'triangle', 0.05, i * 0.07); // flap flap
-    setTimeout(() => p.remove(), 900);
     toast(choice === 'shoo' ? '🐦 Shoo! The pigeon leaves, deeply offended.' : '🐦 The pigeon rode the whole spin, then left without tipping.');
     done(choice);
   }
@@ -279,10 +282,12 @@ export function createHappenings({ stage, sound, toast, booze, isIdle, getBalanc
   function start(h) {
     busy = last = h.id;
     left = nextDelay();
+    document.body.classList.add('happening-on'); // (the game show's producers wait for it)
     sound.blip(659, 0.7, 'sine', 0.14); // ding…
     sound.blip(523, 1.1, 'sine', 0.14, 0.45); // …dong
-    const b = add('div', 'hp-banner', `<small>📢 Ding-dong. Attention, guests…</small>${h.say}`);
-    setTimeout(() => b.remove(), 5000);
+    toast(`📢 Ding-dong. Attention, guests… ${h.say}`);
+    board.say(`📢 DING-DONG · ATTENTION, GUESTS · ${h.say.toUpperCase()}`, 9000);
+    board.show('hp', { top: '📢 DING-DONG · ATTENTION, GUESTS', big: `${h.emoji} ${h.title.toUpperCase()}`, sub: '', color: '#ffb347' }, 4);
     setTimeout(() => RUN[h.id](h), 1200);
   }
   // only time spent at a quiet roulette table counts
@@ -296,7 +301,8 @@ export function createHappenings({ stage, sound, toast, booze, isIdle, getBalanc
     stay = Math.max(0, stay - 1);
     if (dj && hits(dj, e.n)) setTimeout(() => toast('⭐ DJ Mild Sauce: "Told you. Mildly." ×2 XP'), 2400);
     dj = null;
-    document.querySelectorAll('.hp-dj-mark').forEach((m) => m.remove());
+    mark?.remove();
+    mark = null;
     if (pigeon) setTimeout(() => flyOff('ride'), 1800);
   });
 
@@ -315,7 +321,7 @@ export function createHappenings({ stage, sound, toast, booze, isIdle, getBalanc
     /** the ball clacked off a diamond: a pigeon on the wheel takes the ride */
     clack() {
       if (!pigeon) return;
-      pigeon.classList.add('riding');
+      hall.pigeonRide();
       coo();
     },
   };

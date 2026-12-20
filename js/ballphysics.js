@@ -1,7 +1,8 @@
 // Ball physics for the roulette wheel. Plain maths, no three.js, so a whole spin can be
-// simulated up front: planSpin() tries launch speeds until the simulated ball comes to
+// simulated up front: planner() tries launch speeds until the simulated ball comes to
 // rest in the drawn pocket, and the wheel then plays that trajectory back. The ball
 // really collides with the frets, diamonds and walls, so it can never pass through them.
+// The casino runs planner() in a worker (ballworker.js), so the hunt never stutters a frame.
 
 export const N = 37;
 export const TAU = Math.PI * 2;
@@ -76,7 +77,8 @@ const DT = 1 / 480;          // physics step (small enough that nothing tunnels)
 export const FPS = 120;      // recorded trajectory rate
 const REC_EVERY = Math.round(1 / DT / FPS);
 const G = 38;                // gravity
-const TL = 0.6;              // launch hop out of the pocket (s)
+export const LAUNCH_T = 0.6;  // launch hop out of the pocket (s)
+const TL = LAUNCH_T;
 const R_LAUNCH = R_WALL - BALL_R;
 const HOP = 0.75;
 const E_FLOOR = 0.55, BOUNCE_MIN = 0.25;
@@ -353,23 +355,102 @@ export function simulate({ phi0, omega0, idle, rel0, launch, maxT = 13 }) {
 }
 
 /**
- * Find a spin that lands in pocket index `pocket`. Tries random launch and wheel speeds;
- * the landing pocket is chaotic in both, so a match usually turns up within a few dozen tries.
+ * Wheel angle and speed t seconds into a planned run: the plain spin-down, plus the little
+ * extra turn nudge() gave it (if any). Play a plan back with this, not wheelAt().
  */
-export function planSpin({ pocket, phi0, idle, rel0, rand = Math.random, budgetMs = 250 }) {
-  let fallback = null;
-  const t0 = performance.now();
-  while (performance.now() - t0 < budgetMs) {
-    const sim = simulate({
-      phi0,
-      idle,
-      rel0,
-      omega0: 2.4 + rand() * 0.6,
-      launch: 7.5 + rand() * 2.5,
-    });
-    if (!sim.ok || sim.T < 6 || sim.T > 12) continue;
-    if (sim.pocket === pocket) return sim;
-    fallback ||= sim;
-  }
-  return fallback; // out of time (rare): the ball lands wherever it really went, still a fair draw
+export function wheelPhase(plan, t) {
+  const w = wheelAt(plan.phi0, plan.omega0, plan.idle, t);
+  const nd = plan.nudge;
+  if (nd) w.phi -= nd.d * smooth(clamp((t - nd.t0) / (nd.t1 - nd.t0), 0, 1));
+  return w;
+}
+
+// The stretch of a run, as frame indexes [i0, i1), after the launch where the ball rolls round
+// the bowl's outer track and doesn't touch the spinning rotor at all
+const CLEAR_R = R_OUT + 0.03;
+function trackWindow(frames) {
+  const n = frames.length / 3;
+  let i = Math.round(TL * FPS);
+  while (i < n && frames[i * 3 + 1] <= CLEAR_R) i++;
+  const i0 = i;
+  while (i < n && frames[i * 3 + 1] > CLEAR_R) i++;
+  return [i0, i];
+}
+
+/**
+ * How a run that ends in some other pocket can end in `pocket` instead: the wheel turns a whole
+ * number of pockets further while the ball is up on the track. Up there the ball only touches the
+ * fixed bowl, so its path stays exactly as real as it was; the wheel just spins down a hair faster
+ * or slower. cost: how much the wheel's speed has to change (rad/s). Null if it can't be hidden.
+ */
+export function nudgeCost(sim, pocket) {
+  let m = (((pocket - sim.pocket) % N) + N) % N;
+  if (m > N / 2) m -= N;
+  const [i0, i1] = trackWindow(sim.frames);
+  const span = (i1 - 1 - i0) / FPS;
+  if (span < 1) return null; // (not long enough up there to do it unseen)
+  return { m, i0, i1, cost: Math.abs(m * STEP) / span };
+}
+
+/** The run, turned so it ends in `pocket` (see nudgeCost). A new plan: sim is left alone. */
+export function nudge(sim, pocket, nd = nudgeCost(sim, pocket)) {
+  if (!nd) return null;
+  const d = nd.m * STEP;
+  const frames = Float64Array.from(sim.frames);
+  const n = frames.length / 3;
+  const last = nd.i1 - 1;
+  // the ball's angle on the wheel takes the extra turn and the wheel takes it back (wheelPhase):
+  // in the bowl the ball goes exactly where it went before
+  for (let i = nd.i0; i < n; i++) frames[i * 3] += d * smooth(clamp((i - nd.i0) / (last - nd.i0), 0, 1));
+  return {
+    ...sim,
+    frames,
+    pocket,
+    endRel: sim.endRel + d,
+    nudge: { d, t0: nd.i0 / FPS, t1: last / FPS },
+  };
+}
+
+/**
+ * Works out a spin that lands in pocket index `pocket`, a slice at a time, so it can run in a
+ * worker (ballworker.js) or between frames. Tries random launch and wheel speeds; the landing pocket
+ * is chaotic in both, so a match usually turns up within a few dozen tries. Out of budget (rare), the
+ * closest miss is nudged onto the pocket: the ball always ends on the number that gets paid.
+ * Returns step(sliceMs): undefined while it wants more time, then the plan (null only if nothing
+ * simulated cleanly at all, which takes a very poorly computer).
+ */
+export function planner({ pocket, phi0, idle, rel0, rand = Math.random, budgetMs = 250 }) {
+  let spent = 0;
+  let best = null;
+  const giveUp = budgetMs + 2000;
+  return (sliceMs = Infinity) => {
+    const t0 = performance.now();
+    for (;;) {
+      const sim = simulate({
+        phi0,
+        idle,
+        rel0,
+        omega0: 2.4 + rand() * 0.6,
+        launch: 7.5 + rand() * 2.5,
+      });
+      if (sim.ok && sim.T >= 6 && sim.T <= 12) {
+        if (sim.pocket === pocket) return sim;
+        const nd = nudgeCost(sim, pocket);
+        if (nd && (!best || nd.cost < best.nd.cost)) best = { sim, nd };
+      }
+      const now = performance.now();
+      const used = spent + now - t0;
+      if (used >= budgetMs && best) return nudge(best.sim, pocket, best.nd);
+      if (used >= giveUp) return null;
+      if (now - t0 >= sliceMs) {
+        spent = used;
+        return undefined;
+      }
+    }
+  };
+}
+
+/** planner() in one go: for node check scripts (it blocks, so not for the casino's main thread). */
+export function planSpin(opts) {
+  return planner(opts)();
 }

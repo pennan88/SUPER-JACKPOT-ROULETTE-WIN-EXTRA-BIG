@@ -1,16 +1,13 @@
 // 🍺 DAVE'S REVENGE: you met Dave (at a bottle party, or just by being drunk enough) and now
-// he won't leave you alone. He shows up at your roulette table in 3D, borrows chips he will
-// never pay back, and texts you "u up? 🎰" at the worst moments.
+// he won't leave you alone. He staggers out of the bar and finds you wherever you are in the
+// casino, asks to borrow chips he will never pay back, and texts you "u up? 🎰" at the worst moments.
 
 import * as THREE from 'three';
+import { on } from './events.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[(Math.random() * arr.length) | 0];
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
-
-// where Dave stands: ON your table, left of the wheel (feet on the felt)
-const SPOT = new THREE.Vector3(-5.2, 0.8, -1.0);
-const OFFSTAGE = new THREE.Vector3(-13, 0.8, -1.0);
 
 const TEXTS = [
   'u up? 🎰',
@@ -179,15 +176,22 @@ export function buildDave() {
   return { root, body, head, headMat, armL, armR, mug, legs };
 }
 
+// where Dave comes from (and staggers back to): the bar, in the south-west corner of the hall
+const BAR_SPOT = [-66, 38];
+// the games he'll watch you play (wherever he's found you)
+const GAMES = new Set(['roulette', 'blackjack', 'slots', 'rodeo', 'pong']);
+const NOPE = ['wow ok', 'After everything I did for you. 🥲', "Fine. I'll ask Grandma.", "Cool cool cool. I'm fine. I'm FINE.", "That's ok. I'll just stand here. Thirsty."];
+
 /**
- * @param wheel     the roulette wheel (its Three.js scene, camera and a per-frame hook)
- * @param stage     the element the wheel lives in (Dave's speech bubble goes here)
- * @param borrow    (amount, toPoint) => bool, move chips from the rack to Dave
+ * Dave comes and finds you: at the roulette table, at blackjack, on the bull's sawdust, wherever
+ * you are, a real person on the casino floor (people3d.js), with his bubble over his head.
+ * @param people    the people on the floor (people3d.js)
+ * @param borrow    (amount, toPoint) => bool, move chips from you to Dave
  * @param repay     (amount, fromPoint) => void, the rarest event in the casino
- * @param isIdle    () => bool, nothing else is going on, Dave may drop by
+ * @param isIdle    () => bool, nothing's got you right now: Dave may drop by
  * @param onSpill   () => void, he knocked his beer over the table
  */
-export function createDave({ wheel, stage, store, sound, toast, booze, getBalance, borrow, repay, isIdle, onSpill }) {
+export function createDave({ people, store, sound, toast, booze, getBalance, borrow, repay, isIdle, onSpill }) {
   const state = store.get('fr.dave', { met: false, owed: 0, texts: [] });
   // older saves kept only his last few texts; the phone keeps the whole conversation
   state.thread ??= (state.texts || []).map((x) => ({ from: 'dave', m: x.m, t: x.t }));
@@ -201,28 +205,12 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
   const listeners = [];
   const emit = (type, data) => listeners.forEach((fn) => fn(type, data));
 
-  const dave = buildDave();
-  const SKIN = dave.headMat.color.clone();
-  const RED_FACE = new THREE.Color(0xe0302a);
-  const steam = new THREE.Group();
-  for (let i = 0; i < 8; i++) steam.add(new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0 })));
-  steam.visible = false;
-  dave.head.add(steam);
-  dave.root.visible = false;
-  dave.root.position.copy(OFFSTAGE);
-  wheel.scene.add(dave.root);
-
-  const bubble = document.createElement('div');
-  bubble.className = 'dave-bubble';
-  stage.appendChild(bubble);
-
   // visit state
-  let mode = 'away'; // away | enter | here | leave
+  let mode = 'away'; // away | enter (on his way) | here | leave
   let modeT = 0;
   let react = null; // { kind: 'win'|'lose'|'ask', t }
   let spinsHere = 0;
   let idleT = 0;
-  let bubbleT = 0;
   let visitTimer = null;
   let textTimer = null;
   let anger = 0; // 0..1, how red his face is
@@ -231,24 +219,59 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
   let sorryTimer = null;
   let angryPending = false;
   let readTimer = null;
+  let walkT = 0;
 
-  function say(text, secs = 3) {
-    bubble.textContent = text;
-    bubble.classList.remove('pop');
-    void bubble.offsetWidth;
-    bubble.classList.add('pop');
-    bubbleT = secs;
-  }
+  // his face goes red, and steam comes out of his ears (puffs he keeps on his head)
+  let face = null;
+  let skin = null;
+  const RED_FACE = new THREE.Color(0xe0302a);
+  const steam = new THREE.Group();
+  for (let i = 0; i < 8; i++) steam.add(new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })));
+  steam.visible = false;
 
-  // Dave's screen position, for the bubble and for chips flying to him
-  const tmp = new THREE.Vector3();
-  function screenPoint(yUp = 2.3) {
-    dave.root.getWorldPosition(tmp);
-    tmp.y += yUp;
-    tmp.project(wheel.camera);
-    const r = wheel.renderer.domElement.getBoundingClientRect();
-    return { x: r.left + ((tmp.x + 1) / 2) * r.width, y: r.top + ((1 - tmp.y) / 2) * r.height, behind: tmp.z > 1 };
-  }
+  // ---------- Dave, on the floor ----------
+  const me = people.add({
+    id: 'dave',
+    name: 'Dave',
+    emoji: '🍺',
+    color: '#ff9a1f',
+    model: buildDave,
+    from: () => BAR_SPOT,
+    speed: 11, // a stagger, not a walk
+    size: 0.97,
+    top: 2.6,
+    follow: () => mode === 'here',
+    built(a) {
+      face = a.headMat;
+      skin = face.color.clone();
+      a.head.add(steam);
+    },
+    animate: animateDave,
+    tip: () => (state.owed ? `owes you ${money(state.owed)} · click to poke him` : 'click to poke him'),
+    onClick: poke,
+    onHit(kind) {
+      if (mode === 'away') return;
+      state.mood = clamp(state.mood - 15);
+      save();
+      clearTimeout(sorryTimer);
+      awaitingSorry = false;
+      emit('sorry', false);
+      const line = kind === 'shot' ? '…am I dead? Is this heaven? Why is it a casino? 👻' : "OW. I'm telling my wife. 😭";
+      setTimeout(() => leave(line), kind === 'shot' ? 3600 : 700);
+    },
+    onGone() {
+      // something took you off (the show, the heist, the dream): he wanders back to the bar
+      mode = 'away';
+      angryVisit = false;
+      awaitingSorry = false;
+      clearTimeout(sorryTimer);
+      emit('sorry', false);
+      scheduleVisit();
+    },
+  });
+
+  const say = (text, secs = 3.2) => me.say(text, secs);
+  const at = () => me.world(0.9); // where the chips fly to (his hands, more or less)
 
   function meet(how) {
     if (state.met) return;
@@ -261,32 +284,39 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
   // ---------- visits ----------
   function scheduleVisit(ms = rand(150000, 300000)) {
     clearTimeout(visitTimer);
-    visitTimer = setTimeout(() => (isIdle() ? visit() : scheduleVisit(20000)), ms);
+    visitTimer = setTimeout(() => (isIdle() && !document.hidden ? visit() : scheduleVisit(20000)), ms);
   }
 
+  /** Dave sets off from the bar to wherever you are. */
   function visit(first = false, angry = false) {
-    if (mode !== 'away') return;
+    if (mode !== 'away') return false;
+    clearTimeout(visitTimer);
     mode = 'enter';
     modeT = 0;
     spinsHere = 0;
     idleT = 0;
     angryVisit = angry;
-    dave.root.visible = true;
-    dave.root.position.copy(OFFSTAGE);
-    say(angry ? pick(ANGRY_HI) : first ? "Heyyy! I'm Dave! 🍺 Nice table. I'm standing on it now." : pick(HI));
     sound.blip(angry ? 110 : 220, angry ? 0.45 : 0.25, 'sawtooth', angry ? 0.09 : 0.05);
+    me.come(() => {
+      mode = 'here';
+      modeT = 0;
+      say(angry ? pick(ANGRY_HI) : first ? "Heyyy! I'm Dave! 🍺 You look like a person who'd lend a guy a fiver." : pick(HI), 3.6);
+      react = { kind: 'win', t: 1.4 };
+      if (angry) setTimeout(actAngry, 1400);
+    });
+    return true;
   }
 
-  /** Angry Dave, once he's on the table: does something about it, then wants an apology. */
+  /** Angry Dave, once he's found you: does something about it, then wants an apology. */
   function actAngry() {
     if (mode !== 'here' || !angryVisit) return;
     const bal = getBalance();
     if (bal >= 40 && Math.random() < 0.5) {
       const amt = Math.max(10, Math.floor(Math.min(250, bal * 0.4) / 10) * 10);
-      say("This is INTEREST. 😤", 3);
+      say('This is INTEREST. 😤', 3);
       react = { kind: 'ask', t: 0 };
       setTimeout(() => {
-        if (mode !== 'here' || !borrow(amt, () => screenPoint(1.6))) return;
+        if (mode !== 'here' || !borrow(amt, at)) return;
         state.owed += amt;
         save();
         toast(`💸 Dave took ${money(amt)} as "interest". (He now "owes" you ${money(state.owed)}.)`);
@@ -295,13 +325,13 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
       say('Oops. 🍺 (Not oops.)', 3);
       react = { kind: 'win', t: 1.2 };
       onSpill?.();
-      toast("🍺 Dave poured his beer all over the table. Everything is sticky now.");
+      toast('🍺 Dave poured his beer all over the table. Everything is sticky now.');
     }
     setTimeout(() => {
       if (mode !== 'here') return;
       awaitingSorry = true;
-      say("I'm not leaving until you say sorry. TEXT ME. 📱", 5);
       emit('sorry', true);
+      wantSorry();
       clearTimeout(sorryTimer);
       sorryTimer = setTimeout(() => {
         if (!awaitingSorry) return;
@@ -312,6 +342,31 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
         leave("Fine. FINE. I'm leaving. 😤");
       }, 75000);
     }, 3800);
+  }
+
+  /** Arms folded, foot tapping: say it to his face (or text it, coward). */
+  function wantSorry() {
+    if (mode !== 'here' || !awaitingSorry) return;
+    me.ask("I'm not leaving until you say sorry. 😤", [
+      {
+        label: 'Sorry, Dave 🥺',
+        act: () => {
+          state.mood = clamp(state.mood + MOOD.sorry);
+          save();
+          apologized();
+        },
+      },
+      {
+        label: 'Pay me back first.',
+        act: () => {
+          state.mood = clamp(state.mood + MOOD.mean / 2);
+          save();
+          react = { kind: 'lose', t: 0 };
+          say('UNBELIEVABLE. 😤', 3);
+          setTimeout(wantSorry, 6000);
+        },
+      },
+    ], { secs: 30, onTimeout: () => setTimeout(wantSorry, 2000) });
   }
 
   /** The food courier walks past and Dave helps himself. */
@@ -336,33 +391,54 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
   }
 
   function leave(line = pick(BYE)) {
-    if (mode !== 'here') return;
+    if (mode !== 'here' && mode !== 'enter') return;
     mode = 'leave';
     modeT = 0;
-    say(line);
+    say(line, 3.5);
+    me.leave(() => {
+      mode = 'away';
+      angryVisit = false;
+      scheduleVisit();
+    });
   }
 
+  /** Can he borrow some? (He's good for it.) */
   function ask() {
+    if (mode !== 'here' || me.asking() || people.asking()) return;
     const bal = getBalance();
     if (bal < 10) return say("Bro you're broker than me 😬 I'll buy YOU a drink. (He will not.)", 4);
     const amt = [25, 50, 100].filter((x) => x <= bal * 0.25).pop() || 5;
     react = { kind: 'ask', t: 0 };
-    say(pick(ASK).replace('{x}', money(amt)), 3.2);
-    setTimeout(() => {
-      if (mode !== 'here' || !borrow(amt, () => screenPoint(1.6))) return;
-      state.owed += amt;
-      save();
-      toast(`💸 Dave borrowed ${money(amt)}. He's good for it. (He owes you ${money(state.owed)}.)`);
-      setTimeout(() => mode === 'here' && say(pick(["I'm good for it! 👍", 'Thanks bro. Love you.', "I'll pay you back with interest. Negative interest."])), 900);
-    }, 1400);
+    me.ask(pick(ASK).replace('{x}', money(amt)), [
+      { label: `Sure, Dave 👍 (${money(amt)})`, act: () => lend(amt) },
+      {
+        label: 'No. 🙅',
+        act: () => {
+          state.mood = clamp(state.mood - 6);
+          save();
+          react = { kind: 'lose', t: 0 };
+          say(pick(NOPE), 3);
+        },
+      },
+    ], { secs: 15, onTimeout: () => mode === 'here' && say(pick(["I'll take that as a maybe 👍", "Silence. Cool. I'll ask again later."]), 3) });
+  }
+  function lend(amt) {
+    if (mode !== 'here') return;
+    if (!borrow(amt, at)) return say(getBalance() < amt ? "Oh. You don't have it. That's ok. I'll ask again later 😬" : "After this round, then. I can wait. (He can't wait.)", 3.4);
+    state.owed += amt;
+    save();
+    react = { kind: 'win', t: 0.4 };
+    toast(`💸 You lent Dave ${money(amt)}. He's good for it. (He owes you ${money(state.owed)}.)`);
+    setTimeout(() => mode === 'here' && say(pick(["I'm good for it! 👍", 'Thanks bro. Love you.', "I'll pay you back with interest. Negative interest."])), 900);
   }
 
-  /** Called after every roulette spin. */
+  /** After every spin of whatever you're playing, while he's stood watching. */
   function onSpin(net) {
     if (mode !== 'here') return;
     if (angryVisit) {
       react = { kind: net < 0 ? 'win' : 'lose', t: 0 };
-      return say(net < 0 ? 'HA! Karma. 😤' : net > 0 ? "That doesn't count." : 'Hmph.');
+      if (!me.asking()) say(net < 0 ? 'HA! Karma. 😤' : net > 0 ? "That doesn't count." : 'Hmph.');
+      return;
     }
     spinsHere++;
     idleT = 0;
@@ -373,89 +449,66 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
       if (state.owed > 0 && Math.random() < 0.12) {
         setTimeout(() => {
           if (mode !== 'here') return;
-          repay(1, () => screenPoint(1.6));
+          repay(1, at);
           state.owed = Math.max(0, state.owed - 1);
           save();
-          say('Here, paying you back! …well, $1 of it. We\'re even-ish.', 3.5);
+          say("Here, paying you back! …well, $1 of it. We're even-ish.", 3.5);
         }, 1600);
       }
     } else if (net < 0) {
       react = { kind: 'lose', t: 0 };
       say(pick(LOSE));
-      if (Math.random() < 0.55) setTimeout(() => mode === 'here' && ask(), 1800);
+      if (Math.random() < 0.55) setTimeout(ask, 1800);
     }
-    if (spinsHere >= 3) setTimeout(() => leave(), 4500);
+    if (spinsHere >= 3) setTimeout(() => mode === 'here' && !me.asking() && leave(), 4500);
   }
+  // (main.js tells him about roulette; the rest he sees for himself, stood there)
+  on('spin', (e) => e.game !== 'roulette' && GAMES.has(e.game) && onSpin(e.net));
 
-  // click Dave (without dragging the camera)
-  const ray = new THREE.Raycaster();
-  let downAt = null;
-  const canvas = wheel.renderer.domElement;
-  canvas.addEventListener('pointerdown', (e) => (downAt = { x: e.clientX, y: e.clientY }));
-  canvas.addEventListener('pointerup', (e) => {
-    if (!downAt || mode !== 'here' || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 6) return;
-    const r = canvas.getBoundingClientRect();
-    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), wheel.camera);
-    if (!ray.intersectObject(dave.root, true).length) return;
+  // click Dave (or tap him)
+  function poke() {
+    if (mode !== 'here') return;
     react = { kind: 'win', t: 0.6 };
     say(state.owed ? `${pick(POKE)} (owes you ${money(state.owed)})` : pick(POKE));
     sound.blip(300, 0.08, 'triangle', 0.08);
-  });
+  }
 
-  // ---------- animation, every frame of the roulette scene ----------
-  wheel.onFrame((dt, t) => {
-    if (bubbleT > 0 && (bubbleT -= dt) <= 0) bubble.classList.remove('pop');
-    if (mode === 'away') return;
+  // ---------- animation, every frame he's on the floor ----------
+  function animateDave(a, dt, t, { walking }) {
     modeT += dt;
-    const p = dave.root.position;
-    const walking = mode === 'enter' || mode === 'leave';
-    if (mode === 'enter') {
-      const k = Math.min(1, modeT / 3.2);
-      p.lerpVectors(OFFSTAGE, SPOT, 1 - (1 - k) ** 2);
-      p.x += Math.sin(modeT * 7) * 0.08; // three steps forward, a little lurch
-      if (k >= 1) {
-        mode = 'here';
-        modeT = 0;
-        if (angryVisit) setTimeout(actAngry, 1200);
-      }
-    } else if (mode === 'leave') {
-      const k = Math.min(1, modeT / 3);
-      p.lerpVectors(SPOT, OFFSTAGE, k * k);
-      if (k >= 1) {
-        mode = 'away';
-        dave.root.visible = false;
-        bubble.classList.remove('pop');
-        angryVisit = false;
-        scheduleVisit();
-      }
-    } else {
-      // hang around; ask for money if nobody spins for a while, leave eventually
+    if (walking) walkT += dt;
+    if (mode === 'here') {
+      // hang around; ask for money if nothing's happening, leave eventually
       idleT += dt;
       if (angryVisit) {
         // an angry Dave doesn't chat, he waits for his apology (see actAngry)
-      } else if (idleT > 22 && Math.random() < dt * 0.15) {
+      } else if (idleT > 22 && Math.random() < dt * 0.15 && !people.asking()) {
         idleT = 0;
         Math.random() < 0.5 ? ask() : say(pick(TEXTS.slice(1, 6)).replace(/^./, (c) => c.toUpperCase()));
       }
-      if (modeT > 80 && !angryVisit) leave();
+      if (modeT > 80 && !angryVisit && !me.asking()) leave();
     }
 
     // drunk idle: sway, wobbly head, a sip every few seconds
-    const b = dave.body;
-    const stepBob = walking ? Math.abs(Math.sin(modeT * 7)) * 0.12 : 0;
-    b.position.y = stepBob + Math.sin(t * 2.3) * 0.03;
-    b.rotation.z = Math.sin(t * 1.3) * 0.12 + (walking ? Math.sin(modeT * 7) * 0.1 : 0);
+    const b = a.body;
+    const stride = Math.sin(walkT * 7);
+    b.position.y = (walking ? Math.abs(stride) * 0.12 : 0) + Math.sin(t * 2.3) * 0.03;
+    b.rotation.z = Math.sin(t * 1.3) * 0.12 + (walking ? stride * 0.1 : 0);
     b.rotation.x = 0.18 + Math.sin(t * 0.9) * 0.05;
-    dave.head.rotation.z = Math.sin(t * 1.9 + 1) * 0.18;
-    dave.head.rotation.x = Math.sin(t * 1.1) * 0.08;
+    a.head.rotation.z = Math.sin(t * 1.9 + 1) * 0.18;
+    a.head.rotation.x = Math.sin(t * 1.1) * 0.08;
     // legs: a proper stagger when walking, a drunk little shuffle when not
-    const swing = walking ? Math.sin(modeT * 7) * 0.55 : Math.sin(t * 2.6) * 0.12;
-    dave.legs[0].rotation.x = swing;
-    dave.legs[1].rotation.x = -swing;
+    const swing = walking ? stride * 0.55 : Math.sin(t * 2.6) * 0.12;
+    a.legs[0].rotation.x = swing;
+    a.legs[1].rotation.x = -swing;
     const sip = Math.max(0, Math.sin(t * 0.9) - 0.75) * 4; // 0..1 now and then
     let aL = 0.3 + sip * 2.2;
     let aR = -0.25 + Math.sin(t * 2.1) * 0.12;
     let spread = 0;
+    if (awaitingSorry && !react) {
+      aR = 0.5; // arms folded, more or less
+      aL = 0.9;
+    }
     if (react) {
       react.t += dt;
       const k = react.t;
@@ -465,21 +518,20 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
         b.position.y += Math.abs(Math.sin(k * 9)) * 0.25;
       } else if (react.kind === 'lose') {
         b.rotation.x = 0.55; // slump
-        dave.head.rotation.x = 0.4;
+        a.head.rotation.x = 0.4;
       } else if (react.kind === 'ask') {
         aR = -1.4 + Math.sin(k * 5) * 0.08; // hand out, palm up
       }
       if (k > 2.2) react = null;
     }
-    dave.armL.g.rotation.x = -aL;
-    dave.armR.g.rotation.x = react?.kind === 'ask' ? aR : -aR;
-    dave.armL.g.rotation.z = -spread;
-    dave.armR.g.rotation.z = spread;
-    dave.root.rotation.y = walking ? (mode === 'enter' ? 0.9 : -0.9) : Math.sin(t * 0.5) * 0.15;
+    a.armL.g.rotation.x = -aL;
+    a.armR.g.rotation.x = react?.kind === 'ask' ? aR : -aR;
+    a.armL.g.rotation.z = -spread;
+    a.armR.g.rotation.z = spread;
 
     // angry: face goes red, steam comes out of his ears
     anger += ((angryVisit ? 1 : 0) - anger) * (1 - Math.exp(-dt * 2));
-    dave.headMat.color.copy(SKIN).lerp(RED_FACE, anger);
+    if (face) face.color.copy(skin).lerp(RED_FACE, anger);
     steam.visible = anger > 0.05;
     if (steam.visible) {
       steam.children.forEach((puff, i) => {
@@ -489,23 +541,9 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
         puff.material.opacity = (1 - k) * 0.8 * anger;
       });
     }
-
-    // keep the bubble over his head
-    if (bubble.classList.contains('pop')) {
-      const s = screenPoint();
-      const sr = stage.getBoundingClientRect();
-      bubble.style.left = `${s.x - sr.left}px`;
-      bubble.style.top = `${s.y - sr.top}px`;
-      bubble.style.visibility = s.behind ? 'hidden' : '';
-    }
-  });
+  }
 
   // ---------- texts ----------
-  const phone = document.createElement('div');
-  phone.className = 'dave-text';
-  document.body.appendChild(phone);
-  let phoneHide = null;
-
   /** The phone's text tone: a bright little three-note chime, and a buzz on real phones. */
   function textTone() {
     // your ringtone (the phone plugs it in), or the classic chime
@@ -521,7 +559,7 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
     } catch {}
   }
 
-  /** A message from Dave lands in the thread: tone, buzz, and a banner unless you're looking at him. */
+  /** A message from Dave lands in the thread: tone, buzz, and a word on screen unless you're reading it. */
   function fromDave(msg, { banner = true } = {}) {
     state.thread = [...state.thread, { from: 'dave', m: msg, t: Date.now() }].slice(-60);
     save();
@@ -529,22 +567,13 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
     emit('message');
     hooks.onText?.(msg);
     if (!banner || hooks.isReading?.()) return;
-    phone.innerHTML = `<div class="dt-top"><span class="dt-app">💬 Messages</span><span>now</span></div>
-      <div class="dt-from">Dave 🍺</div><div class="dt-msg"></div><div class="dt-foot">Tap to open 📱</div>`;
-    phone.querySelector('.dt-msg').textContent = msg;
-    phone.classList.add('show');
-    clearTimeout(phoneHide);
-    phoneHide = setTimeout(() => phone.classList.remove('show'), 6000);
+    toast(`💬 Dave 🍺: ${msg}  (📱 P)`);
   }
 
   function text(msg) {
     msg ||= state.owed > 0 && Math.random() < 0.35 ? pick(OWED_TEXTS)(state.owed) : pick(TEXTS);
     fromDave(msg);
   }
-  phone.addEventListener('click', () => {
-    phone.classList.remove('show');
-    hooks.openPhone?.('messages');
-  });
 
   // ---------- talking back ----------
   const clamp = (v) => Math.max(-100, Math.min(100, v));
@@ -641,6 +670,16 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
     scheduleTexts(rand(45000, 90000));
   }
 
+  // console: Dave walks over now, wherever you are (casino.dave(true): an angry Dave)
+  (window.casino ??= {}).dave = (angry = false) => {
+    if (mode !== 'away') return `Dave is already ${mode === 'leave' ? 'leaving' : 'here'}. 🍺`;
+    meet('bar');
+    visit(false, !!angry);
+    return angry ? '😤 Dave is on his way. He is not happy.' : '🍺 Dave is on his way.';
+  };
+  // …and asks to borrow some, now (casino.dave.borrow())
+  window.casino.dave.borrow = () => (mode !== 'here' ? "Dave isn't stood with you yet. (casino.dave() first)" : me.asking() || people.asking() ? 'Somebody is already asking you something.' : (ask(), '🍺 Dave wants a loan.'));
+
   return {
     meet,
     onSpin,
@@ -659,7 +698,12 @@ export function createDave({ wheel, stage, store, sound, toast, booze, getBalanc
     mood: () => state.mood,
     thread: () => state.thread,
     texts: () => state.thread.filter((x) => x.from === 'dave').map((x) => x.m),
+    /** on the floor: on his way to you, with you, or staggering off */
     here: () => mode !== 'away',
+    /** stood right next to you */
+    beside: () => mode === 'here',
+    /** where he's stood (the courier walks past him) */
+    where: () => me.root.position,
     wantsSorry: () => awaitingSorry,
     snatch,
     /** Subscribe to 'message' | 'typing' | 'read' | 'sorry'. */

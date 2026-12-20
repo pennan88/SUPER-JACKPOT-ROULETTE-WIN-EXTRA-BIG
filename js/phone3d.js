@@ -1,5 +1,12 @@
-// 📱 The phone, in 3D: a proper handset that rises into view and tilts as you move. Its screen is
-// real HTML (Three.js CSS3DRenderer), so the apps are clickable. Plus the selfie camera scene.
+// 📱 The phone, in 3D: a proper handset in your left hand, your right index finger tapping it, the
+// casino carrying on behind it. It's drawn by the casino's own renderer (world.js), like everything
+// else: no canvas or WebGL context of its own. Its screen is real HTML (pinned on the glass with
+// CSS3DRenderer, which is just CSS transforms), so the apps are clickable; the glass over it is a
+// hole cut in the picture, and your right hand's drawn over the lot. Plus the selfie camera scene.
+//
+// It's built once, while the browser's idle, and its shaders are compiled (and everything drawn once)
+// in the background then (screen3d.js): taking it out never builds or compiles anything on the spot.
+// Each hand is a couple of meshes, not thirty (bake3d.js: the knuckles are its bones).
 
 import * as THREE from 'three';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
@@ -8,22 +15,27 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildAvatar, animateAvatar, disposeAvatar } from './avatar.js';
 import { buildDave } from './dave.js';
 import { caseMaterial, caseExtras } from './skins.js';
+import { getRenderer, roomEnv, frameHooks, setCover, setStill } from './world.js';
+import { screens, compileQuietly, prime, stillMaking } from './screen3d.js';
+import { rig, unrig } from './bake3d.js';
 
 const PHONE_W = 2.1;
 const PHONE_H = 4.3;
 export const SCREEN_PX = { w: 380, h: 800 };
 const SCREEN_W = 1.92; // world units the HTML screen covers
 const PX = SCREEN_W / SCREEN_PX.w;
+const SCREEN_H = SCREEN_PX.h * PX;
 const GLASS = 0.13; // the screen's surface, in front of the phone's middle
 const ease = (t) => 1 - (1 - t) ** 3;
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const HAND = 1; // the camera layer your right hand's on (it's drawn last, over everything)
 
 // ---------- 🤚 your hands: the left one holds the phone, the right one's index finger taps ----------
 // Both are built in centimetres. The left one's life size (it wraps round a 7 cm phone); the right
-// one's a touch smaller, as it's nearer your eyes.
+// one's smaller, so it doesn't hide half the screen it's tapping.
 const LS = PHONE_W / 7.1;
-const RS = 0.16;
+const RS = 0.12;
 const SLEEVES = { tux: 0x16161a, goldsuit: 0xe8c35a, sequin: 0x241034, tracksuit: 0xc0182a, leather: 0x1c1a1a, bathrobe: 0xf4efe6 };
 const SHORT_SLEEVES = new Set(['tshirt', 'hawaiian', 'tank']);
 function handMats(look = {}) {
@@ -152,10 +164,10 @@ function leftHand(mats) {
     g.add(f);
     fingers.push(f);
   }
-  // the thumb, up the left-hand edge and just over it
-  const thumb = finger(mats, [[3.8, 1.08, 0.98], [2.9, 0.98, 0.9], [2.4, 0.9, 0.82]], [0, 0.18, 0.3]);
-  thumb.position.set(-3.95, -9.0, -1.5);
-  thumb.quaternion.copy(basisQ(V(-0.06, 1, 0.33), V(-1, 0, -0.4)));
+  // the thumb, up the left-hand edge, its tip just over the edge of the glass (not over the apps)
+  const thumb = finger(mats, [[3.8, 1.08, 0.98], [2.9, 0.98, 0.9], [2.4, 0.9, 0.82]], [0, 0.06, 0.12]);
+  thumb.position.set(-4.45, -10.8, -1.5);
+  thumb.quaternion.copy(basisQ(V(-0.04, 1, 0.26), V(-1, 0, -0.4)));
   g.add(thumb);
   const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), mats.skin); // the ball of the thumb
   ball.scale.set(1.9, 3.0, 1.45);
@@ -222,16 +234,17 @@ function rightHand(mats) {
   root.userData = { hand, index, curled, thumb };
   return root;
 }
-// how the right hand's held, in the phone's frame: pointing up-left and in at the glass, back of the
-// hand up toward you, turned a little so you see the thumb side
-const HAND_Q = basisQ(V(-0.5, 0.68, -0.5), V(0, 0.3, 1), 0.25);
+// how the right hand's held, in the phone's frame: reaching in from the right, pointing up-left
+// and in at the glass, back of the hand up toward you, turned a little so you see the thumb side
+// (low and from the side: it hides as little of the screen as it can)
+const HAND_Q = basisQ(V(-0.7, 0.42, -0.5), V(0, 0.3, 1), 0.25);
 
 // ---------- what a tap looks like on the screen: a shadow under the finger, a ripple, a press ----------
 const FX_CSS = `
 .ph-fx{position:absolute;inset:0;pointer-events:none;z-index:60;overflow:hidden;border-radius:inherit}
 .ph-fx i{position:absolute;left:0;top:0;border-radius:50%;pointer-events:none;opacity:0;will-change:transform,opacity}
 .ph-fx .fx-sh{width:70px;height:70px;margin:-35px 0 0 -35px;background:radial-gradient(closest-side,rgba(0,0,0,.72),rgba(0,0,0,.34) 55%,rgba(0,0,0,0))}
-.ph-fx .fx-hand{width:320px;height:200px;margin:-100px 0 0 -160px;background:radial-gradient(closest-side,rgba(0,0,0,.3),rgba(0,0,0,.12) 60%,rgba(0,0,0,0))}
+.ph-fx .fx-hand{width:250px;height:156px;margin:-78px 0 0 -125px;background:radial-gradient(closest-side,rgba(0,0,0,.3),rgba(0,0,0,.12) 60%,rgba(0,0,0,0))}
 .ph-fx .fx-rip{width:84px;height:84px;margin:-42px 0 0 -42px;background:radial-gradient(closest-side,rgba(255,255,255,.65),rgba(255,255,255,.22) 62%,rgba(255,255,255,0));box-shadow:0 0 0 2px rgba(255,255,255,.6),0 0 0 3px rgba(0,0,0,.12)}
 .ph-fx .fx-rip.miss{background:radial-gradient(closest-side,rgba(255,120,110,.6),rgba(255,120,110,.2) 62%,rgba(255,120,110,0));box-shadow:0 0 0 2px rgba(255,150,140,.65),0 0 0 3px rgba(0,0,0,.12)}
 .ph-screen .ph-fhov{filter:brightness(1.16)}
@@ -258,94 +271,151 @@ const _plane = new THREE.Plane();
 const _ray = new THREE.Raycaster();
 const _q = new THREE.Quaternion();
 const _Z = new THREE.Vector3(0, 0, 1);
+const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+const SWAY_DEG = [0, 0.35, 0.9, 1.6, 2.6]; // how far the room sways at each level of drunk (style.css)
+const HIT_MS = 24; // the quickest we look up what's under your finger again (about 40 times a second)
+const HIT_STALE_MS = 250; // ...and the longest we trust the last answer while nothing seems to change
+
+// the glass over the screen: a rounded hole cut in the picture, so the HTML screen under it shows
+// through (the corners match the screen's own 38 px)
+function holeGeometry() {
+  const w = SCREEN_W / 2;
+  const h = SCREEN_H / 2;
+  const r = 38 * PX;
+  const s = new THREE.Shape();
+  s.moveTo(-w + r, -h);
+  s.lineTo(w - r, -h);
+  s.quadraticCurveTo(w, -h, w, -h + r);
+  s.lineTo(w, h - r);
+  s.quadraticCurveTo(w, h, w - r, h);
+  s.lineTo(-w + r, h);
+  s.quadraticCurveTo(-w, h, -w, h - r);
+  s.lineTo(-w, -h + r);
+  s.quadraticCurveTo(-w, -h, -w + r, -h);
+  return new THREE.ShapeGeometry(s, 8);
+}
+const holeMaterial = () =>
+  new THREE.ShaderMaterial({
+    vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
+    blending: THREE.NoBlending, // (it writes "nothing here", it doesn't paint over)
+    toneMapped: false,
+  });
+
+function disposeTree(o) {
+  if (!o) return;
+  unrig(o);
+  o.removeFromParent();
+  o.traverse((n) => {
+    n.geometry?.dispose();
+    [].concat(n.material || []).forEach((m) => {
+      m.map?.dispose();
+      m.dispose();
+    });
+  });
+}
 
 export class PhoneOverlay {
-  /** container: full-screen layer. screenEl: the phone's HTML screen (380×800 px). skin: the case you bought. */
-  /** look: your style (your hands match it). drunk(): 0..1, how hard the phone is to use. */
-  constructor(container, screenEl, { skin = 'graphite', look = null, drunk = () => 0 } = {}) {
+  /**
+   * screenEl: the phone's HTML screen (380×800 px). skin: the case you bought. look: your style (your
+   * hands match it). drunk(): 0..1, how hard the phone is to use. onOutside(): you tapped past it.
+   * Made once (it lives as long as the casino); show() and hide() take it out and put it away.
+   * It's put together a piece at a time in the browser's spare moments (building()), or all that's
+   * left of it at once if you get it out first (complete()): all in one go was a 54 ms hitch.
+   */
+  constructor(screenEl, { skin = 'graphite', look = null, drunk = () => 0, onOutside = null } = {}) {
     this.drunk = drunk;
-    this.container = container;
-    const gl = (this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }));
-    gl.setPixelRatio(Math.min(devicePixelRatio, 2));
-    gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.domElement.className = 'ph-gl';
-    container.appendChild(gl.domElement);
+    this.look = look || {};
+    this.on = false;
+    this.buzz = 0;
+    this.steps = this.build(screenEl, skin, onOutside);
+  }
+
+  /** The rest of it, a piece at a time (for the browser's spare moments). */
+  *building() {
+    if (this.steps) yield* this.steps;
+    this.steps = null;
+  }
+  /** ...or all that's left of it, now. */
+  complete() {
+    for (const _ of this.building());
+    return this;
+  }
+
+  *build(screenEl, skin, onOutside) {
+    const r = getRenderer();
+    // the layer: exactly over the casino's canvas. The screen's HTML underneath, the picture (the
+    // phone and your hands, with the hole where the screen shows through) on top
+    const layer = (this.layer = document.createElement('div'));
+    layer.className = 'phone-layer';
+    layer.hidden = true;
     const css = (this.css = new CSS3DRenderer());
     css.domElement.className = 'ph-css';
-    container.appendChild(css.domElement);
+    layer.appendChild(css.domElement);
     // overflow:hidden still scrolls when a focused button inside wants into view: that slides the
     // whole screen off the handset, so keep the layer pinned
     css.domElement.addEventListener('scroll', () => css.domElement.scrollTo(0, 0));
+    const pic = (this.pic = document.createElement('canvas'));
+    pic.className = 'ph-pic';
+    pic.width = pic.height = 1;
+    layer.appendChild(pic);
+    this.ctx = pic.getContext('2d');
+    document.body.appendChild(layer);
+    // a tap past the phone puts it away (a tap on it is the screen's, and so is a drag that started on it)
+    let downOut = false;
+    layer.addEventListener('pointerdown', (e) => (downOut = !screenEl.contains(e.target)));
+    layer.addEventListener('click', (e) => downOut && !screenEl.contains(e.target) && onOutside?.());
+    layer.addEventListener('wheel', (e) => e.preventDefault(), { passive: false }); // the page stays put behind the phone
+    yield;
 
-    this.scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(gl);
-    this.env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
-    this.scene.environment = this.env;
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x222233, 0.6));
-    const key = new THREE.DirectionalLight(0xffffff, 1.6);
-    key.position.set(-2, 4, 6);
-    this.scene.add(key);
-
+    const scene = (this.scene = new THREE.Scene());
+    scene.environment = roomEnv(r, () => new RoomEnvironment()); // the casino's one reflection map
+    // one set of lights for the phone and both hands (warm, from the casino's glow on the right)
+    const lights = [new THREE.HemisphereLight(0xfff4ea, 0x1a1016, 0.55), new THREE.DirectionalLight(0xfff6ee, 1.9), new THREE.DirectionalLight(0xffc9a0, 0.5)];
+    lights[1].position.set(-2, 4, 6);
+    lights[2].position.set(5, -1, 3);
+    for (const l of lights) {
+      l.layers.enableAll();
+      scene.add(l);
+    }
     this.camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
+    yield;
 
     // the handset: graphite body, glossy black glass, buttons down the side
     const phone = (this.phone = new THREE.Group());
-    const body = new THREE.Mesh(
-      new RoundedBoxGeometry(PHONE_W, PHONE_H, 0.24, 6, 0.28),
-      new THREE.MeshStandardMaterial({ color: 0x2b2d33, metalness: 0.85, roughness: 0.3 })
-    );
-    phone.add(body);
+    phone.add(new THREE.Mesh(new RoundedBoxGeometry(PHONE_W, PHONE_H, 0.24, 6, 0.28), new THREE.MeshStandardMaterial({ color: 0x2b2d33, metalness: 0.85, roughness: 0.3 })));
+    yield;
     const glass = new THREE.Mesh(
       new RoundedBoxGeometry(PHONE_W - 0.08, PHONE_H - 0.08, 0.02, 4, 0.24),
       new THREE.MeshPhysicalMaterial({ color: 0x050507, roughness: 0.05, clearcoat: 1, metalness: 0.2 })
     );
     glass.position.z = 0.118;
     phone.add(glass);
-    const btnMat = new THREE.MeshStandardMaterial({ color: 0x3a3d44, metalness: 0.9, roughness: 0.3 });
+    const btnMat = new THREE.MeshStandardMaterial({ color: 0x3a3d44, metalness: 0.85, roughness: 0.3 });
     for (const [x, y, h] of [[PHONE_W / 2 + 0.01, 0.9, 0.5], [-PHONE_W / 2 - 0.01, 1.1, 0.3], [-PHONE_W / 2 - 0.01, 0.6, 0.5]]) {
       const b = new THREE.Mesh(new RoundedBoxGeometry(0.05, h, 0.1, 2, 0.02), btnMat);
       b.position.set(x, y, 0);
       phone.add(b);
     }
-    // the case: a slightly bigger shell behind the phone, so its rim shows all round the screen
-    const cm = caseMaterial(skin);
-    if (cm) {
-      const shell = new THREE.Mesh(new RoundedBoxGeometry(PHONE_W + 0.16, PHONE_H + 0.16, 0.3, 6, 0.34), cm);
-      shell.position.z = -0.04;
-      phone.add(shell);
-    }
-    this.extras = caseExtras(skin, PHONE_W + 0.16, PHONE_H + 0.16);
-    phone.add(this.extras);
-    // the HTML screen, floating just above the glass
+    // the hole for the screen: after the glass (and the thumb over the edge, which it doesn't cut)
+    const hole = new THREE.Mesh(holeGeometry(), holeMaterial());
+    hole.position.z = GLASS + 0.001;
+    hole.renderOrder = 1;
+    phone.add(hole);
+    yield;
+    rig(phone); // (body, glass and buttons: two meshes)
+    yield;
+    // the HTML screen, on the glass
     this.screen = new CSS3DObject(screenEl);
     this.screen.scale.setScalar(PX);
     this.screen.position.z = GLASS;
     phone.add(this.screen);
-    this.scene.add(phone);
-
-    // 🤚 your hands. The left holds the phone (it's drawn with it); the right one's drawn on a layer
-    // over the screen, so its finger is in front of the apps it's pressing
-    const mats = (this.handMats = handMats(look || {}));
-    this.leftHand = leftHand(mats);
-    phone.add(this.leftHand);
-    const top = (this.topGl = new THREE.WebGLRenderer({ antialias: true, alpha: true }));
-    top.setPixelRatio(Math.min(devicePixelRatio, 2));
-    top.toneMapping = THREE.ACESFilmicToneMapping;
-    top.toneMappingExposure = 0.85;
-    top.domElement.className = 'ph-hand';
-    container.appendChild(top.domElement);
-    this.topScene = new THREE.Scene();
-    this.topScene.environment = this.env;
-    this.topScene.add(new THREE.HemisphereLight(0xfff4ea, 0x1a1016, 0.45));
-    const key2 = new THREE.DirectionalLight(0xfff6ee, 2.1);
-    key2.position.set(-2, 4, 6);
-    this.topScene.add(key2);
-    const fill = new THREE.DirectionalLight(0xffc9a0, 0.55); // the casino's warm glow, from the right
-    fill.position.set(5, -1, 3);
-    this.topScene.add(fill);
-    this.rightHand = rightHand(mats);
-    this.topScene.add(this.rightHand);
+    scene.add(phone);
+    this.setSkin(skin);
+    yield;
+    // 🤚 your hands (setLook, a moment later: they're the biggest bit). The left holds the phone
+    // (it's drawn with it); the right one's drawn after everything, so its finger's always in front
+    // of the apps it's pressing
 
     // where the fingertip is, in the phone's frame (x, y on the glass; z is how high above it)
     this.tipL = new THREE.Vector3(0.6, -1.2, GLASS + 0.4);
@@ -365,9 +435,19 @@ export class PhoneOverlay {
     this.pressAnim = null;
     this.tipsy = false;
     this.fxAt = { x: NaN, y: NaN, l: NaN, on: null };
+    // what's under your finger is only looked up when it could have changed (hover()): asking the
+    // page is a hit test through the 3D screen, and on a freshly opened app a whole layout too
+    this.hit = { x: NaN, y: NaN, at: -1e9, domFc: -1e9, dirty: true };
+    this.mo = new MutationObserver(() => {
+      this.hit.domFc = this.fc;
+      this.hit.dirty = true;
+    });
+    this.mo.observe(screenEl, { childList: true, subtree: true, characterData: true });
+    screenEl.addEventListener('scroll', () => (this.hit.dirty = true), true); // (a list scrolled under it)
 
     // the shadow of your finger and hand on the screen, and the tap ripples
     fxStyle();
+    yield;
     const fx = (this.fx = document.createElement('div'));
     fx.className = 'ph-fx';
     fx.innerHTML = '<i class="fx-hand"></i><i class="fx-sh"></i>';
@@ -375,40 +455,158 @@ export class PhoneOverlay {
     [this.fxHand, this.fxSh] = fx.children;
 
     this.pointer = { x: 0, y: 0 };
+    this.rect = { left: 0, top: 0, width: 1, height: 1 };
     this.onMove = (e) => {
-      this.pointer.x = (e.clientX / innerWidth) * 2 - 1;
-      this.pointer.y = (e.clientY / innerHeight) * 2 - 1;
+      const b = this.rect;
+      this.pointer.x = ((e.clientX - b.left) / b.width) * 2 - 1;
+      this.pointer.y = ((e.clientY - b.top) / b.height) * 2 - 1;
     };
     this.onDown = (e) => this.touchDown(e);
     this.onUp = () => (this.down = false);
+    // drunk, you tap where your finger is, not where you meant to
+    css.domElement.addEventListener('click', (e) => this.misTap(e), true);
+
+    this.size = new THREE.Vector2();
+    this.ro = new ResizeObserver(() => (this.sized = false));
+    this.ro.observe(r.domElement);
+    addEventListener('resize', () => (this.sized = false));
+    this.anim = null;
+    this.shown = 0;
+    this.buzz = 0;
+    this.t = 0;
+    this.on = false;
+    this.worldAt = -1e9;
+    // drawn with the casino, just before it (that's what the hook's for: its canvas is free then).
+    // When the casino isn't drawing (a screen of its own is up), the phone keeps itself going
+    frameHooks.push(() => {
+      this.worldAt = performance.now();
+      if (this.on) this.draw();
+    });
+  }
+
+  /** Compile everything in the background, then draw it all once (the casino does this while it's idle). */
+  warm() {
+    if (!this.leftHand) this.setLook(this.look);
+    return compileQuietly(this.scene, this.camera)
+      .then(() => prime(this.scene, this.camera))
+      .then(() => (this.warmed = true));
+  }
+
+  /** A new case: built now, swapped in once its shaders are ready (so buying one never freezes). */
+  setSkin(skin) {
+    if (skin === this.skin) return;
+    this.skin = skin;
+    const g = new THREE.Group();
+    const cm = caseMaterial(skin);
+    if (cm) {
+      // a slightly bigger shell behind the phone, so its rim shows all round the screen
+      const shell = new THREE.Mesh(new RoundedBoxGeometry(PHONE_W + 0.16, PHONE_H + 0.16, 0.3, 6, 0.34), cm);
+      shell.position.z = -0.04;
+      g.add(shell);
+    }
+    const extras = caseExtras(skin, PHONE_W + 0.16, PHONE_H + 0.16);
+    g.add(extras);
+    g.userData.dangle = extras.userData.dangle;
+    rig(g); // (forty-four diamonds: one mesh)
+    g.visible = false;
+    this.phone.add(g);
+    const swap = () => {
+      if (this.skin !== skin) return disposeTree(g); // (and another one's on its way)
+      disposeTree(this.caseG);
+      g.visible = true;
+      this.caseG = g;
+    };
+    if (this.warmed) compileQuietly(this.scene, this.camera).then(() => prime(this.scene, this.camera)).then(swap);
+    else swap();
+  }
+
+  /** Your hands, in your skin tone and your sleeves. */
+  setLook(look = {}) {
+    for (const _ of this.dress(look));
+  }
+  /** The same, one hand at a time (for the browser's spare moments); they go on together. */
+  *dress(look = {}) {
+    this.look = look;
+    const key = [look.skin, look.top, look.shirt].join('|');
+    if (key === this.lookKey) return;
+    const mats = handMats(look);
+    const left = leftHand(mats);
+    rig(left);
+    yield;
+    if (key === this.lookKey) return disposeTree(left); // (they went on meanwhile)
+    const right = rightHand(mats);
+    rig(right);
+    right.traverse((o) => o.layers.set(HAND));
+    right.visible = this.on && this.shown > 0.02;
+    this.lookKey = key;
+    const old = [this.leftHand, this.rightHand];
+    const oldMats = this.handMats;
+    this.handMats = mats;
+    this.leftHand = left;
+    this.rightHand = right;
+    this.phone.add(left);
+    this.scene.add(right);
+    for (const g of old) disposeTree(g);
+    if (oldMats) Object.values(oldMats).forEach((m) => m?.isMaterial && m.dispose());
+  }
+
+  /** Out it comes (open() animates it). */
+  show() {
+    if (this.on) return;
+    this.on = true;
+    setStill(true); // (the casino's shadows hold still while you look at your phone: far fewer draws)
+    this.layer.hidden = false;
+    this.sized = false;
+    this.last = performance.now();
+    this.tipsy = !this.tipsy; // (so the screen gets told, first frame)
+    this.hit.x = NaN; // (and what's under your finger gets looked up afresh)
+    this.hit.dirty = true;
     addEventListener('pointermove', this.onMove);
     addEventListener('pointerdown', this.onDown, true);
     addEventListener('pointerup', this.onUp, true);
     addEventListener('pointercancel', this.onUp, true);
     addEventListener('blur', this.onUp);
-    // drunk, you tap where your finger is, not where you meant to
-    this.onClick = (e) => this.misTap(e);
-    css.domElement.addEventListener('click', this.onClick, true);
-
-    this.ro = new ResizeObserver(() => this.resize());
-    this.ro.observe(container);
-    this.resize();
-
-    this.clock = new THREE.Clock();
-    this.anim = null;
-    this.shown = 0;
-    this.buzz = 0;
-    gl.setAnimationLoop(() => this.frame());
+    const tick = () => {
+      this.raf = requestAnimationFrame(tick);
+      if (performance.now() - this.worldAt > 60) this.draw(); // (the casino's not drawing: keep going)
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+  /** Away (close() animates it first). */
+  hide() {
+    if (!this.on) return;
+    this.on = false;
+    setCover(null);
+    setStill(false);
+    this.layer.hidden = true;
+    cancelAnimationFrame(this.raf);
+    removeEventListener('pointermove', this.onMove);
+    removeEventListener('pointerdown', this.onDown, true);
+    removeEventListener('pointerup', this.onUp, true);
+    removeEventListener('pointercancel', this.onUp, true);
+    removeEventListener('blur', this.onUp);
+    this.down = false;
+    this.tapPending = false;
+    this.pressAnim?.cancel();
+    this.pressAnim = this.pressEl = null;
+    this.hovEl?.classList.remove('ph-fhov');
+    this.hovEl = null;
+    this.fxAt.on = null;
   }
 
   resize() {
-    const w = this.container.clientWidth;
-    const h = this.container.clientHeight;
+    const c = getRenderer().domElement;
+    const w = c.clientWidth;
+    const h = c.clientHeight;
     if (!w || !h) return;
-    this.renderer.setSize(w, h);
-    this.topGl?.setSize(w, h);
+    this.sized = true;
+    // (drunk, the room sways: the box round it is bigger than it is)
+    const b = c.getBoundingClientRect();
+    const left = b.left + (b.width - w) / 2;
+    const top = b.top + (b.height - h) / 2;
+    Object.assign(this.layer.style, { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` });
+    this.rect = { left, top, width: w, height: h };
     this.css.setSize(w, h);
-    this.rect = this.container.getBoundingClientRect();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     // distance so the phone fills ~88% of the height, or the width on narrow screens
@@ -421,9 +619,65 @@ export class PhoneOverlay {
     this.restX = (shiftPx * this.dist) / f;
   }
 
-  frame() {
-    const dt = Math.min(0.05, this.clock.getDelta());
-    const t = this.clock.elapsedTime;
+  /** One frame: the phone moves, then it's drawn into the casino's canvas and copied up to its own. */
+  draw() {
+    const r = getRenderer();
+    if (!r) return;
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    this.t += dt;
+    if (!this.sized) this.resize();
+    if (!this.sized) return;
+    this.frame(dt, this.t);
+    // (a shader the GPU's still making, on a cold start: the last picture stays up a frame or two
+    // rather than the whole casino waiting for it)
+    if (this.shown > 0 && stillMaking(this.scene)) return;
+    const main = r.domElement;
+    r.getSize(this.size);
+    const exp = r.toneMappingExposure;
+    try {
+      // the apps' own scenes first (each in a corner, copied out to its spot on the screen)...
+      screens.draw(dt, this.screenScale());
+      // ...then the phone and your hands, over nothing at all
+      r.setScissorTest(false);
+      r.setViewport(0, 0, this.size.x, this.size.y);
+      r.setClearColor(0x000000, 0);
+      r.clear(true, true, true);
+      if (this.shown > 0) {
+        this.camera.layers.set(0);
+        r.toneMappingExposure = 1;
+        r.render(this.scene, this.camera);
+        r.clearDepth();
+        this.camera.layers.set(HAND);
+        r.toneMappingExposure = 0.88;
+        r.render(this.scene, this.camera);
+      }
+    } finally {
+      this.camera.layers.set(0);
+      r.toneMappingExposure = exp;
+    }
+    const pic = this.pic;
+    if (pic.width !== main.width || pic.height !== main.height) {
+      pic.width = main.width;
+      pic.height = main.height;
+    }
+    this.ctx.globalCompositeOperation = 'copy';
+    this.ctx.drawImage(main, 0, 0);
+    this.css.render(this.scene, this.camera);
+  }
+
+  /** How big the screen's shown: CSS pixels per pixel of the phone's screen. */
+  screenScale() {
+    _v.set(0, SCREEN_H / 2, GLASS);
+    this.phone.localToWorld(_v).project(this.camera);
+    const y0 = _v.y;
+    _v.set(0, -SCREEN_H / 2, GLASS);
+    this.phone.localToWorld(_v).project(this.camera);
+    return ((Math.abs(y0 - _v.y) / 2) * this.rect.height) / SCREEN_PX.h;
+  }
+
+  frame(dt, t) {
     if (this.anim) {
       this.anim.t = Math.min(1, this.anim.t + dt / this.anim.dur);
       this.shown = this.anim.to ? ease(this.anim.t) : 1 - ease(this.anim.t);
@@ -431,6 +685,7 @@ export class PhoneOverlay {
         const done = this.anim.done;
         this.anim = null;
         done?.();
+        if (!this.on) return;
       }
     }
     const k = this.shown;
@@ -450,7 +705,7 @@ export class PhoneOverlay {
     p.position.set(this.restX + (1 - k) * 0.6, -(1 - k) * 9 + Math.sin(t * 1.3) * 0.02, 0);
     p.rotation.set((1 - k) * 0.9 + this.pointer.y * 0.06, (1 - k) * -0.5 + this.pointer.x * 0.08, (1 - k) * 0.25);
     // the Dave keychain swings
-    const dangle = this.extras.userData.dangle;
+    const dangle = this.caseG?.userData.dangle;
     if (dangle) dangle.rotation.z = Math.sin(t * 2.2) * 0.35 + (this.buzz > 0 ? Math.sin(t * 40) * 0.3 : 0);
     if (this.buzz > 0) {
       this.buzz -= dt;
@@ -482,11 +737,39 @@ export class PhoneOverlay {
       this.tipsy = d >= 0.2;
       this.screen.element.classList.toggle('ph-tipsy', this.tipsy);
     }
-    if (++this.fc % 2 === 0 && !this.down) this.hover(k);
+    this.fc++;
+    if (!this.down) this.hover(k);
     this.updateFx(k);
-    this.renderer.render(this.scene, this.camera);
-    this.css.render(this.scene, this.camera);
-    this.topGl.render(this.topScene, this.camera);
+    this.cover(k, d);
+  }
+
+  /**
+   * Tell the casino where the phone is on the screen, all the way up and held steady: whatever's
+   * wholly behind it needn't be drawn. (Drunk, the room sways under it, a degree or two round the
+   * middle of the screen: the box is that much smaller.)
+   */
+  cover(k, d) {
+    if (k < 0.999 || this.anim || !this.rect) return setCover(null);
+    const w = PHONE_W / 2 - 0.12; // (inside the rounded corners)
+    const h = PHONE_H / 2 - 0.3;
+    let x0 = -Infinity;
+    let x1 = Infinity;
+    let y0 = -Infinity;
+    let y1 = Infinity;
+    for (const [sx, sy] of CORNERS) {
+      _v.set(sx * w, sy * h, 0).applyMatrix4(this.phone.matrixWorld).project(this.camera);
+      if (sx < 0) x0 = Math.max(x0, _v.x);
+      else x1 = Math.min(x1, _v.x);
+      if (sy < 0) y0 = Math.max(y0, _v.y);
+      else y1 = Math.min(y1, _v.y);
+    }
+    // a little in from its edges (things move between frames, and you bob as you walk), and further
+    // in the drunker you are: the room rotates up to SWAY_DEG under it (style.css, "Being drunk")
+    const { width: pw, height: ph } = this.rect;
+    const swing = ((SWAY_DEG[Math.ceil(d * 4 - 0.001)] ?? SWAY_DEG[4]) * Math.PI) / 180 * Math.hypot(pw, ph) * 0.5;
+    const mx = 0.03 + swing / (pw * 0.5);
+    const my = 0.03 + swing / (ph * 0.5);
+    setCover(x1 - x0 > 4 * mx && y1 - y0 > 4 * my ? { x0: x0 + mx, y0: y0 + my, x1: x1 - mx, y1: y1 - my } : null);
   }
 
   /** The left hand grips a bit when you tap, and its thumb shifts about now and then. */
@@ -496,8 +779,8 @@ export class PhoneOverlay {
     const shift = Math.sin(t * 0.41) * Math.sin(t * 0.23 + 1);
     const tj = thumb.userData.joints;
     tj[0].rotation.z = shift * 0.06;
-    tj[1].rotation.x = -(0.18 + 0.12 * pr + shift * 0.08);
-    tj[2].rotation.x = -(0.3 + 0.15 * pr);
+    tj[1].rotation.x = -(0.06 + 0.08 * pr + shift * 0.05);
+    tj[2].rotation.x = -(0.12 + 0.1 * pr);
     this.leftHand.position.z = -0.015 * pr;
   }
 
@@ -524,7 +807,7 @@ export class PhoneOverlay {
     const tip = this.tipL;
     const v = this.tipV;
     const n = Math.ceil(dt * 120);
-    const h = dt / n;
+    const h = dt / Math.max(1, n);
     for (let i = 0; i < n; i++) {
       v.x += (w * w * (aim.x - tip.x) - 2 * z * w * v.x) * h;
       v.y += (w * w * (aim.y - tip.y) - 2 * z * w * v.y) * h;
@@ -571,7 +854,7 @@ export class PhoneOverlay {
   tipOnPage() {
     _v.set(this.tipX, this.tipY, GLASS);
     this.phone.localToWorld(_v).project(this.camera);
-    const r = this.rect || this.container.getBoundingClientRect();
+    const r = this.rect;
     return { x: r.left + ((_v.x + 1) / 2) * r.width, y: r.top + ((1 - _v.y) / 2) * r.height };
   }
   /** The button (or app) on the phone's screen right under your fingertip. */
@@ -581,8 +864,38 @@ export class PhoneOverlay {
     return el && this.screen.element.contains(el) ? el : null;
   }
 
+  /**
+   * Light up whatever's under your fingertip. Asking the page what's there (elementFromPoint) is a
+   * hit test through the 3D screen every time, and the first time after an app's opened it lays
+   * the whole new page out there and then, in the middle of the frame (a 200 ms hitch on Goals).
+   * So it's only asked when the answer could have changed (the finger moved, the page changed or
+   * scrolled), at most every HIT_MS, and never on a page the browser hasn't laid out itself yet.
+   */
   hover(k) {
-    const el = k > 0.98 && this.tipL.z - GLASS < 0.6 ? this.underTip() : null;
+    const h = this.hit;
+    const sx = this.tipX / PX + SCREEN_PX.w / 2;
+    const sy = SCREEN_PX.h / 2 - this.tipY / PX;
+    // up, near the glass and over the screen: anything else is nothing under it (no need to ask)
+    if (!(k > 0.98 && this.tipL.z - GLASS < 0.6) || sx < 0 || sx > SCREEN_PX.w || sy < 0 || sy > SCREEN_PX.h) {
+      h.x = NaN;
+      return this.setHov(null);
+    }
+    if (this.hovEl && !this.hovEl.isConnected) this.setHov(null); // (its app redrew itself)
+    const now = performance.now();
+    const since = now - h.at;
+    if (since < HIT_MS) return;
+    // a page that's just gone in: the browser lays it out with this frame, we look after that
+    // (unless the app keeps changing it every frame: then we ask anyway, now and then)
+    if (this.fc - h.domFc < 3 && since < HIT_STALE_MS) return;
+    const moved = Math.abs(sx - h.x) + Math.abs(sy - h.y) > 1.5;
+    if (!moved && !h.dirty && since < HIT_STALE_MS) return;
+    h.x = sx;
+    h.y = sy;
+    h.at = now;
+    h.dirty = false;
+    this.setHov(this.underTip());
+  }
+  setHov(el) {
     if (el === this.hovEl) return;
     this.hovEl?.classList.remove('ph-fhov');
     el?.classList.add('ph-fhov');
@@ -685,7 +998,7 @@ export class PhoneOverlay {
     // the light's up and to the left, so it falls down and to the right, further the higher you hover
     sh.transform = `translate(${(sx + 8 + lift * 30).toFixed(1)}px,${(sy + 10 + lift * 38).toFixed(1)}px) scale(${(0.6 + lift * 0.8).toFixed(3)})`;
     sh.opacity = (0.95 - lift * 0.6).toFixed(3);
-    hs.transform = `translate(${(sx + 120 + lift * 40).toFixed(1)}px,${(sy + 175 + lift * 45).toFixed(1)}px) rotate(-40deg) scale(${(1 + lift * 0.2).toFixed(3)})`;
+    hs.transform = `translate(${(sx + 141 + lift * 38).toFixed(1)}px,${(sy + 85 + lift * 23).toFixed(1)}px) rotate(-59deg) scale(${(1 + lift * 0.2).toFixed(3)})`;
     hs.opacity = (0.9 - lift * 0.35).toFixed(3);
   }
 
@@ -702,6 +1015,7 @@ export class PhoneOverlay {
   }
 
   open(done) {
+    this.show();
     this.anim = { t: 0, dur: 0.55, to: 1, done };
   }
   close(done) {
@@ -710,54 +1024,16 @@ export class PhoneOverlay {
   vibrate() {
     this.buzz = 0.4;
   }
-
-  dispose() {
-    this.renderer.setAnimationLoop(null);
-    removeEventListener('pointermove', this.onMove);
-    removeEventListener('pointerdown', this.onDown, true);
-    removeEventListener('pointerup', this.onUp, true);
-    removeEventListener('pointercancel', this.onUp, true);
-    removeEventListener('blur', this.onUp);
-    this.css.domElement.removeEventListener('click', this.onClick, true);
-    this.pressAnim?.cancel();
-    this.hovEl?.classList.remove('ph-fhov');
-    this.fx.remove();
-    this.topScene.traverse((o) => o.geometry?.dispose());
-    Object.values(this.handMats).forEach((m) => m?.isMaterial && m.dispose());
-    this.topGl.dispose();
-    // (give its WebGL context back now, not whenever it's collected: a few phone checks later Chrome
-    // runs out and starts dropping the oldest ones, the casino's or your hand's)
-    this.topGl.forceContextLoss?.();
-    this.ro.disconnect();
-    this.scene.traverse((o) => {
-      o.geometry?.dispose();
-      [].concat(o.material || []).forEach((m) => m.dispose());
-    });
-    this.env.dispose();
-    this.renderer.dispose();
-    this.renderer.forceContextLoss?.();
-    this.container.replaceChildren();
-  }
 }
 
-
 // ---------- the front camera: you, the casino behind you, maybe Dave ----------
+// One of it, kept: the camera app shows it on its screen (screen3d.js draws it with the casino's
+// renderer), and takes the photo off that screen.
 export class SelfieCam {
-  /** canvas: where the viewfinder draws. drunk: 0..4. dave: photobomb? emote: your pose. */
-  constructor(canvas, { look, drunk = 0, dave = false, emote = 'wave' }) {
-    this.emote = emote;
-    this.canvas = canvas;
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }));
-    r.setPixelRatio(Math.min(devicePixelRatio, 2));
-    r.setSize(canvas.clientWidth, canvas.clientHeight, false);
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    this.drunk = drunk;
-
+  constructor({ look }) {
     const s = (this.scene = new THREE.Scene());
     s.background = new THREE.Color(0x12060a);
-    const pmrem = new THREE.PMREMGenerator(r);
-    this.env = s.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; // so gold looks gold
-    pmrem.dispose();
+    s.environment = roomEnv(getRenderer(), () => new RoomEnvironment()); // so gold looks gold
     s.add(new THREE.HemisphereLight(0xffe8f0, 0x200a10, 0.8));
     const key = new THREE.DirectionalLight(0xfff0e0, 1.7);
     key.position.set(1, 3, 4);
@@ -765,14 +1041,22 @@ export class SelfieCam {
     const pink = new THREE.PointLight(0xff5aa0, 12, 10, 1.5);
     pink.position.set(-2, 3, -1);
     s.add(pink);
+    this.exposure = 1;
+    this.emote = 'wave';
+    this.drunk = 0;
+    this.t = 0;
 
     // the casino behind you: slot machines and out-of-focus lights
     const cols = [0xff2d9a, 0x2de0ff, 0xffd23f, 0xb066ff, 0x5ee08f];
+    const cab = new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.5 });
+    const cabGeo = new THREE.BoxGeometry(1.1, 2.2, 0.8);
+    const scrGeo = new THREE.PlaneGeometry(0.8, 0.6);
+    const scr = cols.map((c) => new THREE.MeshBasicMaterial({ color: c }));
     for (let i = 0; i < 9; i++) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 0.8), new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.5 }));
+      const m = new THREE.Mesh(cabGeo, cab);
       m.position.set(-5 + i * 1.25, 1.1, -6);
       s.add(m);
-      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.6), new THREE.MeshBasicMaterial({ color: cols[i % cols.length] }));
+      const screen = new THREE.Mesh(scrGeo, scr[i % cols.length]);
       screen.position.set(m.position.x, 1.6, -5.59);
       s.add(screen);
     }
@@ -788,21 +1072,42 @@ export class SelfieCam {
       x.fillRect(0, 0, 64, 64);
       return new THREE.CanvasTexture(c);
     })();
+    // (flat discs facing the lens: the camera only ever wobbles, and they all go in one mesh)
+    const bokeh = cols.map((c) => new THREE.MeshBasicMaterial({ map: bokehTex, color: c, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const disc = new THREE.PlaneGeometry(1, 1);
     for (let i = 0; i < 26; i++) {
-      const b = new THREE.Sprite(new THREE.SpriteMaterial({ map: bokehTex, color: cols[i % cols.length], transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+      const b = new THREE.Mesh(disc, bokeh[i % cols.length]);
       b.position.set(-6 + Math.random() * 12, 0.5 + Math.random() * 5, -4.5 - Math.random() * 2);
       b.scale.setScalar(0.6 + Math.random() * 1.2);
       s.add(b);
     }
+    this.camera = new THREE.PerspectiveCamera(52, 0.8, 0.1, 50);
+    this.steps = this.build(look);
+  }
 
+  /** The rest, a piece at a time (for the browser's spare moments). */
+  *building() {
+    if (this.steps) yield* this.steps;
+    this.steps = null;
+  }
+  finish() {
+    for (const _ of this.building());
+  }
+
+  *build(look) {
+    const s = this.scene;
     this.me = buildAvatar(look);
+    rig(this.me.root);
     s.add(this.me.root);
-    if (dave) {
-      this.dave = buildDave();
-      this.dave.root.position.set(-1.25, -0.25, -1.3);
-      this.dave.root.rotation.y = 0.5;
-      s.add(this.dave.root);
-    }
+    yield;
+    // Dave, photobombing (he's always there; he only shows up sometimes)
+    this.dave = buildDave();
+    rig(this.dave.root);
+    this.dave.root.position.set(-1.25, -0.25, -1.3);
+    this.dave.root.rotation.y = 0.5;
+    this.dave.root.visible = false;
+    s.add(this.dave.root);
+    yield;
     // make it rain: bills tumbling down all around you (only for that emote)
     const billTex = (() => {
       const c = document.createElement('canvas');
@@ -823,16 +1128,42 @@ export class SelfieCam {
       t.colorSpace = THREE.SRGBColorSpace;
       return t;
     })();
+    const billMat = new THREE.MeshStandardMaterial({ map: billTex, side: THREE.DoubleSide, roughness: 0.8 });
+    const billGeo = new THREE.PlaneGeometry(0.34, 0.15);
     this.bills = new THREE.Group();
     for (let i = 0; i < 34; i++) {
-      const b = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.15), new THREE.MeshStandardMaterial({ map: billTex, side: THREE.DoubleSide, roughness: 0.8 }));
+      const b = new THREE.Mesh(billGeo, billMat);
       b.userData = { x: -1.4 + Math.random() * 2.8, z: -0.8 + Math.random() * 1.8, speed: 0.4 + Math.random() * 0.5, phase: Math.random() * 10, spin: 1 + Math.random() * 3 };
       this.bills.add(b);
     }
+    this.billList = [...this.bills.children]; // (the bills themselves, not the mesh they're drawn as)
+    rig(this.bills); // (thirty-four bills, one mesh)
     s.add(this.bills);
-    this.camera = new THREE.PerspectiveCamera(52, canvas.clientWidth / canvas.clientHeight, 0.1, 50);
-    this.clock = new THREE.Clock();
-    r.setAnimationLoop(() => this.frame());
+    // the slot machines and the lights behind you: a couple of meshes
+    rig(s, { keep: new Set([this.me.root, this.dave.root, this.bills]) });
+  }
+
+  warm() {
+    this.finish();
+    return compileQuietly(this.scene, this.camera).then(() => prime(this.scene, this.camera));
+  }
+
+  /** On the camera app's screen, in `box`. drunk: 0..4. dave: photobomb? emote: your pose. */
+  show(box, { drunk = 0, dave = false, emote = 'wave' } = {}) {
+    this.finish();
+    this.hide();
+    this.drunk = drunk;
+    this.emote = emote;
+    this.dave.root.visible = dave;
+    const c = screens.claim(box);
+    if (!c) return;
+    this.canvas = c;
+    screens.add(this, c);
+  }
+  hide() {
+    if (!this.canvas) return;
+    screens.drop(this);
+    this.canvas = null;
   }
 
   setEmote(id) {
@@ -840,24 +1171,26 @@ export class SelfieCam {
   }
 
   setLook(look) {
+    this.finish();
     disposeAvatar(this.me);
     this.me = buildAvatar(look);
+    rig(this.me.root);
     this.scene.add(this.me.root);
   }
 
-  frame() {
-    const t = this.clock.getElapsedTime();
+  tick(dt) {
+    const t = (this.t += dt);
     animateAvatar(this.me, t, { pose: 'selfie', emote: this.emote });
     this.bills.visible = this.emote === 'moneyrain';
     if (this.bills.visible) {
-      for (const b of this.bills.children) {
+      for (const b of this.billList) {
         const u = b.userData;
         const y = 3.4 - ((t * u.speed + u.phase) % 3.2);
         b.position.set(u.x + Math.sin(t * 1.5 + u.phase) * 0.15, y, u.z);
         b.rotation.set(t * u.spin, t * u.spin * 0.7, Math.sin(t + u.phase));
       }
     }
-    if (this.dave) {
+    if (this.dave.root.visible) {
       // photobomb: leans in, pulls a face, peace sign
       this.dave.body.rotation.z = -0.3 + Math.sin(t * 2) * 0.08;
       this.dave.armR.g.rotation.set(-2.8 + Math.sin(t * 5) * 0.2, 0, 0.3);
@@ -865,16 +1198,21 @@ export class SelfieCam {
     }
     // arm's-length camera, with a drunk wobble
     const d = this.drunk;
-    this.camera.position.set(0.35 + Math.sin(t * 1.1) * 0.05 * d, 2.15 + Math.sin(t * 0.9) * 0.04 * d, 2.35);
-    this.camera.lookAt(0, 1.85, 0);
-    this.camera.rotateZ(-0.08 + Math.sin(t * 0.7) * 0.05 * d);
-    this.renderer.render(this.scene, this.camera);
+    const c = this.camera;
+    const aspect = this.canvas?.clientHeight ? this.canvas.clientWidth / this.canvas.clientHeight : c.aspect;
+    if (Math.abs(aspect - c.aspect) > 1e-3) {
+      c.aspect = aspect;
+      c.updateProjectionMatrix();
+    }
+    c.position.set(0.35 + Math.sin(t * 1.1) * 0.05 * d, 2.15 + Math.sin(t * 0.9) * 0.04 * d, 2.35);
+    c.lookAt(0, 1.85, 0);
+    c.rotateZ(-0.08 + Math.sin(t * 0.7) * 0.05 * d);
   }
 
-  /** Take the photo: the frame, plus drunk double vision and stickers. Returns a JPEG data URL. */
+  /** Take the photo: what's on the screen, plus drunk double vision and the caption. A JPEG data URL. */
   snap({ caption = '', drunk = this.drunk } = {}) {
-    this.frame();
-    const src = this.renderer.domElement;
+    const src = this.canvas;
+    if (!src || src.width < 2) return null;
     const c = document.createElement('canvas');
     c.width = 360;
     c.height = Math.round((360 * src.height) / src.width);
@@ -892,20 +1230,5 @@ export class SelfieCam {
     x.fillStyle = '#ffe9a8';
     x.fillText(caption, 12, c.height - 13);
     return c.toDataURL('image/jpeg', 0.82);
-  }
-
-  dispose() {
-    this.renderer.setAnimationLoop(null);
-    disposeAvatar(this.me);
-    this.scene.traverse((o) => {
-      o.geometry?.dispose();
-      [].concat(o.material || []).forEach((m) => {
-        m.map?.dispose();
-        m.dispose();
-      });
-    });
-    this.env?.dispose();
-    this.renderer.dispose();
-    this.renderer.forceContextLoss?.();
   }
 }

@@ -36,6 +36,10 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
 
   let el = null;
   let scene = null;
+  let queued = false;
+  // you're round the back with a bill or a sponge (tab.js): the morning waits till you're out of the
+  // kitchen. (Both at once was you in two rooms at once: staring at a pillow, with no way to the water)
+  const whenFree = (fn) => (document.body.classList.contains('kitchen-on') ? setTimeout(() => whenFree(fn), 500) : fn());
   const onKey = (e) => {
     if (e.code === 'Space' || e.code === 'Escape') {
       e.preventDefault();
@@ -55,36 +59,53 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
       if (texts.length < 2) texts = [...texts, 'u up? 🎰', 'last night was CRAZY'];
     }
 
-    el = document.createElement('div');
+    const me = (el = document.createElement('div'));
     el.className = 'hangover';
-    el.innerHTML = `<div class="k-stage"></div><div class="h-ui"></div>`;
+    // (the lids: your eyes are shut while you're put in the hotel room, and open once it's there)
+    el.innerHTML = `<div class="k-stage"></div><div class="h-ui"></div><div class="h-lids"></div>`;
     document.body.appendChild(el);
     document.body.classList.add('hangover-on');
-    requestAnimationFrame(() => el.classList.add('on'));
+    requestAnimationFrame(() => me.classList.add('on'));
     addEventListener('keydown', onKey, true);
     pause3d();
     const m = morning?.() || {};
     const make = () =>
-      new HangoverScene(el.querySelector('.k-stage'), {
+      new HangoverScene(me.querySelector('.k-stage'), {
         texts,
         onBuzz: () => sound.blip(70, 0.35, 'square', 0.05),
         headlines: m.paper,
         hotel: m.hotel,
         spouse: m.spouse,
       });
-    scene = place ? place.build(make, { wake: true }) : make();
-    el.classList.toggle('world-event', !!scene.wing); // the hotel's upstairs from the casino floor. ish.
+    // eyes shut (the casino fades out), then the room's made in the casino's hotel and readied for
+    // you (main.js venues), and only then do you open them in it: nothing's built while you look
+    setTimeout(() => {
+      if (el !== me) return;
+      scene = place ? place.build(make, { wake: true }) : make();
+      const nap = (ms) => new Promise((done) => setTimeout(done, ms));
+      // (and if the casino's somehow not drawing, you open them anyway: never stuck in the dark)
+      (scene.wing ? Promise.race([place.ready(), nap(12000)]) : nap(300)).then(() => el === me && openEyes());
+    }, place ? 1300 : 0);
+
+    function openEyes() {
+      me.classList.toggle('world-event', !!scene.wing); // the hotel's upstairs from the casino floor. ish.
+      requestAnimationFrame(() => me.querySelector('.h-lids')?.classList.add('open'));
+      scene.wake();
+      setTimeout(card, 2600);
+    }
+
     const HOTEL_LINE = {
       suite: '🛎️ The Gold Suite. Dave is watching you from a painting.',
       hottub: '🛁 The hot tub is still bubbling. Someone left a rubber duck in it.',
       tiger: "🐅 There's a tiger asleep on the carpet. Don't wake it.",
     };
-
     const owed = dave.owed();
-    setTimeout(() => {
-      if (!el) return;
-      el.querySelector('.h-ui').innerHTML = `
-        <div class="h-card">
+    // this morning's card comes up on the hotel's tablet, propped on your knees
+    function card() {
+      if (el !== me) return;
+      const ui = me.querySelector('.h-ui');
+      ui.innerHTML = `
+        <div class="h-card in-room">
           <h2>☀️ Good morning.</h2>
           <p class="h-sub">${reason === 'cab' ? 'It\'s 11:47 AM. You took a cab home. The driver took you to a hotel instead.' : 'It\'s 11:47 AM. You don\'t remember getting here.'}</p>
           <ul class="h-recap">
@@ -100,20 +121,22 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
           <button type="button" class="btn gold wide h-water">💧 Drink the ${money(WATER)} water <small>(cures it)</small></button>
           <button type="button" class="btn wide h-shades">😎 Sunglasses on, back to the casino</button>
         </div>`;
-      el.querySelector('.h-water').addEventListener('click', () => {
+      const c = ui.querySelector('.h-card');
+      c.querySelector('.h-water').addEventListener('click', () => {
         if (getBalance() < WATER) return toast("💧 You can't afford water. Classic.");
         spend(WATER);
         sound.blip(520, 0.2, 'sine', 0.12);
         toast(`💧 Hydrated. (-${money(WATER)}) The room stops spinning.`);
         close(false);
       });
-      el.querySelector('.h-shades').addEventListener('click', () => {
+      c.querySelector('.h-shades').addEventListener('click', () => {
         scene?.putOnShades();
-        el.querySelector('.h-shades').disabled = true;
+        c.querySelector('.h-shades').disabled = true;
         setTimeout(() => close(true), 900);
       });
-      regrets?.(el.querySelector('.h-card'));
-    }, 3200);
+      regrets?.(c);
+      scene?.pinCard(c);
+    }
   }
 
   function close(hungover) {
@@ -171,16 +194,20 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
     setLoud(false);
   }
 
-  if (pending) setTimeout(() => wakeUp(last), 400);
+  if (pending) setTimeout(() => whenFree(() => wakeUp(last)), 400);
 
   return {
     /** Run fn once the morning after is over (right away if there isn't one). */
     whenDone: (fn) => (pending ? waiters.push(fn) : fn()),
     /** Wake up in the hotel room right now (the cab home from the phone). */
     wakeUpNow(info, reason = 'cab') {
-      if (el) return;
+      if (el || queued) return;
       pending = true;
-      wakeUp(info, reason);
+      queued = true;
+      whenFree(() => {
+        queued = false;
+        if (!el) wakeUp(info, reason);
+      });
     },
   };
 }

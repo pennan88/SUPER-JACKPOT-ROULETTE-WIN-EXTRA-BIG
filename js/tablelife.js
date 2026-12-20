@@ -65,28 +65,56 @@ function chipStack(n = 7) {
   return g;
 }
 
-// flickering flames around the wheel's rim, while you're on fire
+// flickering flames around the wheel's rim, while you're on fire: 48 of them, one draw (they flicker
+// on the GPU), with a whoosh up when it catches
+const FLAMES = 48;
 function buildFire() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const x = c.getContext('2d');
-  const grd = x.createRadialGradient(32, 40, 2, 32, 36, 30);
-  grd.addColorStop(0, 'rgba(255,255,200,1)');
-  grd.addColorStop(0.35, 'rgba(255,170,40,0.9)');
-  grd.addColorStop(1, 'rgba(255,40,0,0)');
-  x.fillStyle = grd;
-  x.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(c);
-  const g = new THREE.Group();
-  for (let i = 0; i < 48; i++) {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    const a = (i / 48) * Math.PI * 2;
-    s.position.set(Math.cos(a) * 4.45, 0.95, Math.sin(a) * 4.45);
-    s.userData.phase = Math.random() * 10;
-    g.add(s);
+  const pos = new Float32Array(FLAMES * 3);
+  const phase = new Float32Array(FLAMES);
+  for (let i = 0; i < FLAMES; i++) {
+    const a = (i / FLAMES) * Math.PI * 2;
+    pos.set([Math.cos(a) * 4.45, 0.95, Math.sin(a) * 4.45], i * 3);
+    phase[i] = Math.random() * 10;
   }
-  g.visible = false;
-  return g;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('phase', new THREE.BufferAttribute(phase, 1));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 }, boost: { value: 0 }, scale: { value: 500 } },
+    vertexShader: /* glsl */ `
+      attribute float phase;
+      uniform float time, boost, scale;
+      varying float vF;
+      void main() {
+        float f = 0.7 + sin(time * 13.0 + phase) * 0.3;
+        vF = f;
+        vec3 p = position;
+        p.y += f * 0.22 + boost * 0.5;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = (0.9 + boost * 1.4) * f * scale / -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying float vF;
+      void main() {
+        // a teardrop: narrow at the top, a white-hot core low down
+        vec2 q = gl_PointCoord - vec2(0.5, 0.62);
+        q.x *= 1.5 + (0.5 - gl_PointCoord.y) * 1.4;
+        float d = length(q) * 2.2;
+        float a = smoothstep(1.0, 0.1, d);
+        vec3 c = mix(vec3(1.0, 0.16, 0.0), vec3(1.0, 0.67, 0.16), smoothstep(1.0, 0.4, d));
+        c = mix(c, vec3(1.0, 1.0, 0.8), smoothstep(0.4, 0.0, d));
+        gl_FragColor = vec4(c * a * vF, a);
+        #include <colorspace_fragment>
+      }`,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+  });
+  const fire = new THREE.Points(geo, mat);
+  fire.frustumCulled = false;
+  fire.visible = false;
+  return fire;
 }
 
 /**
@@ -95,8 +123,10 @@ function buildFire() {
  * @param give(amount, point)  chips come back to your rack
  * @param onUfo(amount)      a close encounter (for the trophy, and the morning paper)
  * @param onGrandma(amount)  Grandma minded some chips (the morning paper wants to know)
+ * @param board    the LED board by the wheel (props3d.js): YOU'RE ON FIRE goes up there
+ * @param warm(obj)  compile something's shaders in the background (props3d.js)
  */
-export function createTableLife({ wheel, store, toast, sound, getBalance, take, give, onUfo, onGrandma }) {
+export function createTableLife({ wheel, store, toast, sound, getBalance, take, give, onUfo, onGrandma, board = null, warm = null }) {
   const tmp = new THREE.Vector3();
   const screen = (obj, yUp) => {
     obj.getWorldPosition(tmp);
@@ -112,17 +142,23 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
   let gran = null; // { a, phase, t }
   let ufo = null; // { g, stack, phase, t, amount }
   const fire = buildFire();
+  // compiled now, while nobody's on fire, then hidden till somebody is
+  (warm?.(fire) || Promise.resolve()).then(() => (fire.visible = wins >= 3));
   wheel.scene.add(fire);
+  let boost = 0;
 
-  // Grandma gives back what she minded yesterday
-  const held = store.get('fr.grandma', null);
-  if (held?.amount && held.date !== today()) {
-    store.set('fr.grandma', { amount: 0, date: held.date });
-    setTimeout(() => {
-      give(held.amount, { x: innerWidth - 80, y: 90 });
-      toast(`👵 Grandma kept your ${'$' + held.amount.toLocaleString('en-US')} safe overnight. Here it is. (And a cookie. 🍪)`);
-    }, 2500);
+  // Grandma gives back what she minded yesterday: when you come back tomorrow, or at the stroke of
+  // midnight if you never went to bed (she checks the clock now and then, and when you come back to the tab)
+  function giveBack() {
+    const held = store.get('fr.grandma', null);
+    if (!held?.amount || held.date === today()) return;
+    store.set('fr.grandma', { amount: 0, date: held.date }); // (before the chips fly: she only pays once)
+    give(held.amount, { x: innerWidth - 80, y: 90 });
+    toast(`👵 Grandma kept your ${'$' + held.amount.toLocaleString('en-US')} safe overnight. Here it is. (And a cookie. 🍪)`);
   }
+  setTimeout(giveBack, 2500);
+  setInterval(giveBack, 30000);
+  document.addEventListener('visibilitychange', () => document.hidden || setTimeout(giveBack, 1500));
 
   function grandmaVisit() {
     const minded = store.get('fr.grandma', null);
@@ -135,14 +171,16 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
     gran = { a, phase: 'in', t: 0, amount };
   }
 
+  // while it lasts, the board keeps count
+  const streak = () => wins >= 3 && board?.show('fire-on', { top: '🔥 ON FIRE', big: `${wins} IN A ROW`, sub: '×1.5 XP on every spin till you lose', color: '#ff8a1c', bg: '#140400' }, 2);
   function onFire(on) {
     fire.visible = on;
-    if (!on) return;
-    const el = document.createElement('div');
-    el.className = 'hype';
-    el.innerHTML = "YOU'RE ON FIRE! <small>🔥 ×1.5 XP while it lasts</small>";
-    document.querySelector('.stage')?.appendChild(el);
-    setTimeout(() => el.remove(), 2600);
+    if (!on) return board?.hide('fire'), board?.hide('fire-on');
+    // the rim goes up with a whoosh, and the board by the wheel shouts it
+    boost = 1.2;
+    toast("🔥 YOU'RE ON FIRE! The wheel's rim is burning. ×1.5 XP while it lasts.");
+    board?.show('fire', { top: '🔥🔥🔥 THE ANNOUNCER SAYS 🔥🔥🔥', big: "YOU'RE ON FIRE!", sub: '×1.5 XP while it lasts', color: '#ffb020', bg: '#1a0600', flash: true }, 5, 2600);
+    setTimeout(streak, 2600);
     [392, 523, 659, 784].forEach((f, i) => sound.blip(f, 0.16, 'square', 0.07, i * 0.09));
   }
 
@@ -172,6 +210,7 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
       wins++;
       losses = 0;
       if (wins === 3) setTimeout(() => onFire(true), 1600);
+      else if (wins > 3) setTimeout(streak, 1600);
     }
     if (spins > 5 && Math.random() < UFO_CHANCE) setTimeout(ufoVisit, 2600);
   }
@@ -179,11 +218,11 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
   wheel.onFrame((dt, t) => {
     // 🔥
     if (fire.visible) {
-      fire.children.forEach((s) => {
-        const f = 0.7 + Math.sin(t * 13 + s.userData.phase) * 0.3;
-        s.scale.set(0.55 * f, 0.9 * f, 1);
-        s.position.y = 0.95 + f * 0.22;
-      });
+      const u = fire.material.uniforms;
+      u.time.value = t;
+      u.boost.value = boost = Math.max(0, boost - dt * 0.9);
+      // a flame's size in pixels, for this canvas and lens
+      u.scale.value = wheel.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(wheel.camera.fov) / 2));
     }
 
     // 👵

@@ -40,7 +40,7 @@ const UP = new THREE.Vector3(0, 1, 0);
  *                changed in a long while, the game's stuck and F lets you up straight away)
  * And in the casino, set on the room itself (the casino reads them off wing.room):
  *   room.controls = () => [[key, what], …]  what your keys and mouse do right now, for the controls
- *                                           card bottom right (controls.js); may change by phase
+ *                                           card top right (controls.js); may change by phase
  *   room.wantsMouse = () => true            while the grabbed mouse is the game's (pong's throwing
  *                                           hand, the bull's lean), not your head (fpcontrols.js)
  */

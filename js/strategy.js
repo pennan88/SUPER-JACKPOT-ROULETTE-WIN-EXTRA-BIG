@@ -50,8 +50,20 @@ export function stopReason(stake, balance, min = 0) {
   return null;
 }
 
-/** How many more doublings your money survives. */
-export const stepsToBroke = (balance, base) => (base > 0 && balance >= base ? Math.floor(Math.log2(balance / base)) : 0);
+/** How many losing spins in a row your money survives, playing this system on from this step. Not
+ *  every system doubles: Fibonacci climbs slower, Reverse drops back to the base after a loss,
+ *  Grandma splits it three ways. So we just play the losses out (up to `cap`, then we stop counting). */
+export function stepsToBroke(money, base, sys = SYSTEMS.martingale, step = 0, cap = 99) {
+  let n = 0;
+  while (n < cap) {
+    const stake = total(sys.bets(base, step));
+    if (!(stake > 0) || stake > money) break;
+    money -= stake;
+    n++;
+    step = nextStep(step, -1);
+  }
+  return n;
+}
 
 /** The real chance something on the felt wins: the numbers covered, out of 37. */
 export const chance = (bets, covers) => new Set([...bets.keys()].flatMap(covers)).size / 37;
@@ -148,9 +160,10 @@ export function createMartingale({ placeBet, spin, getBets, getLast, getBalance,
     let doom = false;
     if (base) {
       const next = queued || (getBets().size ? getBets() : s.bets(base, step));
-      const left = stepsToBroke(getBalance() + total(getBets()), total(base));
+      // (what's on the felt is still yours till the ball says otherwise)
+      const left = stepsToBroke(getBalance() + total(getBets()), base, s, step);
       doom = left < 2;
-      html = `🌌 <b>Heat-death meter</b> · next <b>${money(total(next))}</b> · <b>${left}</b> step${left === 1 ? '' : 's'} from broke · <b>${(chance(next, covers) * 100).toFixed(1)}%</b> it works`;
+      html = `🌌 <b>Heat-death meter</b> · next <b>${money(total(next))}</b> · <b>${left >= 99 ? '99+' : left}</b> loss${left === 1 ? '' : 'es'} from broke · <b>${(chance(next, covers) * 100).toFixed(1)}%</b> it works`;
     }
     const key = [s.name, !!base, auto, html].join('|');
     if (key === drawn) return;

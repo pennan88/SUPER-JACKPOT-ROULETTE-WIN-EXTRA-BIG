@@ -2,7 +2,8 @@
 // stocks nobody should buy), and the 📉 Stonks app on your phone: a chart of every spin, your
 // all-time high (it rings the opening bell), and 🏆 THE LEADERBOARD OF SHAME, your 10 biggest
 // single-spin losses. Lose half of what you had in the last 10 spins and the circuit breaker trips:
-// TRADING HALTED. On you. Personally. For 3 seconds.
+// TRADING HALTED. On you. Personally. For 3 seconds. It goes up on the LED board by your wheel
+// (props3d.js), the one that runs the ticker all night.
 
 import { on, emit } from './events.js';
 import { MAX_POINTS, CRASH_WINDOW, pctChange, addPoint, crash, rankShame, chartLine } from './stonks-math.js';
@@ -30,8 +31,9 @@ const JUNK = [
  * @param phone      () => the phone (to open the app, and redraw it)
  * @param getBalance () => chips (roulette's spin event brings its own balance)
  * @param canHalt    () => bool, the circuit breaker may trip now (not mid-spin, not with ALL IN armed)
+ * @param board      the LED board at the wheel end of your table (props3d.js): the ticker, and the halt
  */
-export function createStonks({ bar, store, sound, booze, dave, gf, wallet, levels, phone, getBalance, canHalt }) {
+export function createStonks({ bar, store, sound, toast, booze, dave, gf, wallet, levels, phone, getBalance, canHalt, board = null }) {
   const data = { pts: [], ath: 0, shame: [], ...store.get('fr.stonks', {}) };
   if (!data.pts.length) data.pts = [getBalance()];
   data.ath = Math.max(data.ath, ...data.pts);
@@ -97,13 +99,12 @@ export function createStonks({ bar, store, sound, booze, dave, gf, wallet, level
     for (let i = 0; i < 18; i++) sound.blip(1900 * 0.92 ** i, 0.08, 'sine', 0.07, i * 0.055);
     sound.boom(0.8, 1);
     sound.blip(55, 1.4, 'sawtooth', 0.1, 1);
-    const el = document.createElement('div');
-    el.className = 'stk-crash';
-    el.innerHTML = `<div class="stk-crash-band" role="alert"><b>⚠️ CIRCUIT BREAKER</b><strong>TRADING HALTED</strong><small>$YOU ▼${p}% · the exchange needs a minute (3 seconds)</small></div>`;
-    document.body.append(el);
+    // up on the board by the wheel, blinking red, and the ticker stops dead to say so
+    board?.show('halt', { top: '⚠️ CIRCUIT BREAKER', big: 'TRADING HALTED', sub: `$YOU ▼${p}% · the exchange needs a minute (3 seconds)`, color: '#ff3b4a', bg: '#1c0105', flash: true }, 9, HALT_MS);
+    board?.say(`⚠️ CIRCUIT BREAKER · ALL TRADING IN $YOU IS SUSPENDED · ▼${p}% · PLEASE REMAIN CALM · THE EXCHANGE NEEDS A MINUTE (3 SECONDS) · SO DO YOU`, HALT_MS + 1500, '#ff4d5e');
+    toast?.(`📉 TRADING HALTED. $YOU ▼${p}%. The circuit breaker needs 3 seconds. So do you.`);
     emit('crash', { pct: p });
     setTimeout(() => {
-      el.remove();
       halted = false;
       document.body.classList.remove('trading-halted');
     }, HALT_MS);
@@ -128,17 +129,21 @@ export function createStonks({ bar, store, sound, booze, dave, gf, wallet, level
     }
     const chg = pctChange(data.pts[data.pts.length - 2] ?? last(), last());
     const love = gf.dating() && gf.love();
-    const items = [
+    const rows = [
       // the live price: side bets, Dave and the arcade move your chips between spins too
-      item(`<b>$YOU</b> ${money(getBalance())} <i>${pct(chg)}</i>`, chg),
-      dave.met() && item(`<b>DAVE</b> (owes ${money(dave.owed())}) <i>▲</i>`, 1),
-      love !== false && item(`<b>${gf.name().toUpperCase()}</b> ❤️ ${love}% <i>${love >= 50 ? '▲' : '▼'}</i>`, love >= 50 ? 1 : -1),
-      item(`<b>$XP</b> LVL ${levels.level()} <i>▲</i>`, 1),
-      item(`<b>👛 WALLET</b> ${money(wallet.cash())}`),
-      ...JUNK.map((j) => item(`<b>${j.sym}</b> ${price(j.px)}${j.note ? ` <small>${j.note}</small>` : ''} <i>${pct(j.chg)}</i>`, j.chg)),
-    ].filter(Boolean).join('');
+      { sym: '$YOU', px: money(getBalance()), i: pct(chg), dir: chg },
+      dave.met() && { sym: 'DAVE', px: `(owes ${money(dave.owed())})`, i: '▲', dir: 1 },
+      love !== false && { sym: gf.name().toUpperCase(), px: `❤️ ${love}%`, i: love >= 50 ? '▲' : '▼', dir: love >= 50 ? 1 : -1 },
+      { sym: '$XP', px: `LVL ${levels.level()}`, i: '▲', dir: 1 },
+      { sym: '👛 WALLET', px: money(wallet.cash()), dir: 0 },
+      ...JUNK.map((j) => ({ sym: j.sym, px: price(j.px), note: j.note, i: pct(j.chg), dir: j.chg })),
+    ].filter(Boolean);
+    const items = rows.map((r) => item(`<b>${r.sym}</b> ${r.px}${r.note ? ` <small>${r.note}</small>` : ''}${r.i ? ` <i>${r.i}</i>` : ''}`, r.dir)).join('');
     // two copies, so the loop is seamless
     strip.firstChild.innerHTML = `<span>${items}</span><span aria-hidden="true">${items}</span>`;
+    // …and the same on the LED board by the wheel, with your price up top
+    board?.ticker(rows.map((r) => ({ text: `${r.sym} ${r.px}${r.i ? ' ' + r.i : ''}`, color: r.dir > 0 ? '#3ef08a' : r.dir < 0 ? '#ff4d5e' : '#ffd23f' })));
+    board?.show('stonks', { top: '📉 FAKE STOCK EXCHANGE', big: `$YOU ${money(getBalance())}`, sub: `${pct(chg)} · all-time high ${money(data.ath)}`, color: chg >= 0 ? '#3ef08a' : '#ff4d5e' }, 0);
   }
   paint();
   setInterval(paint, 8000);

@@ -2,8 +2,10 @@
 // 7×7 CLUSTER PAYS with TUMBLES and MULTIPLIER SPOTS up to ×1024, flaming-pearl FREE SPINS
 // where the spots stick, a BUY FREE SPINS button, autoplay and turbo.
 // The maths lives in rush-math.js (simulated at ~96% return), the 3D grid in slots3d.js.
+// Everything the machine tells you is on the machine: the bonus screen, the slams, the buy menu and
+// the paytable on the glass in front of the reels; BUY BONUS and this spin's wins on the left-hand
+// screen, the logo on the right-hand one.
 
-import { celebrate, confetti } from './fx.js';
 import { emit } from './events.js';
 import { DragonRush3D, SLOT_ROOM, SYMBOL_INFO } from './slots3d.js';
 import { immerse } from './room3d.js';
@@ -52,7 +54,8 @@ const save = (k, v) => {
   } catch {}
 };
 
-/** @param onBet(outcome, stake, multiple)  a paid bet: 'win' | 'loss' | 'push', or 'placed' for a bonus buy */
+/** @param onBet(outcome, stake, multiple, free)  a bet settled: 'win' | 'loss' | 'push', or 'placed' for a bonus buy;
+ *  free: a free spin (the stake is the bonus's bet, but it cost nothing) */
 export function createSlots({ host, sound, music, getBalance, adjust, toast, onOpen, onClose, onBet }) {
   const view = document.createElement('section');
   view.className = 'slots-view';
@@ -63,12 +66,13 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       <aside class="dr-left">
         <button type="button" class="dr-buy"><small>💸 BUY 💸</small>BONUS<b>FROM $0</b></button>
         <div class="dr-fs"><small>FREE SPINS LEFT</small><b>0</b><em>WIN $0</em></div>
-        <ol class="dr-tally" aria-label="Wins this spin"></ol>
+        <div class="dr-wins"><small>🏆 THIS SPIN</small><ol class="dr-tally" aria-label="Wins this spin"></ol></div>
       </aside>
       <div class="dr-slot"></div>
       <aside class="dr-right">
         <h2 class="dr-logo" aria-label="Dragon Rush Win Big"><span class="l1">DRAGON</span><span class="l2">RUSH</span><span class="l3">WIN BIG</span></h2>
         <div class="dr-feature">🐉 CLUSTERS OF <b>5+</b> PAY<br>✨ SPOTS GROW TO <b>×1024</b><br>🔥 3+ PEARLS = <b>FREE SPINS</b><br>🧨 10 MARKERS THAT <b>DO STUFF</b></div>
+        <p class="dr-hint">ⓘ on the deck:<br>the paytable, on the glass</p>
       </aside>
       <footer class="dr-bar">
         <button type="button" class="dr-info" aria-label="Paytable and rules">i</button>
@@ -85,70 +89,33 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
         <div class="dr-toggles">
           <button type="button" class="dr-auto">AUTO</button>
           <button type="button" class="dr-turbo">⚡ TURBO</button>
+          <button type="button" class="dr-buyd">💸 BUY BONUS</button>
         </div>
       </footer>
-    </div>
-    <div class="dr-pops"></div>
-    <div class="sm-winpop"></div>
-    <div class="sm-banner"></div>
-    <div class="dr-epic" hidden>
-      <div class="de-rays"></div>
-      <div class="de-flames"></div>
-      <div class="de-content">
-        <div class="de-kicker"></div>
-        <div class="de-medal"><span>🐉</span></div>
-        <div class="de-title"></div>
-        <div class="de-num"></div>
-        <div class="de-sub"></div>
-        <button type="button" class="de-go">START!</button>
-      </div>
-    </div>
-    <div class="dr-buymenu" hidden>
-      <div class="dr-bm-card">
-        <button type="button" class="dr-pt-close dr-bm-close" aria-label="Close">✕</button>
-        <h3>💸 BUY BONUS 💸</h3>
-        <p class="dr-bm-sub">Skip the waiting. Go straight to the good part. Your friends will be so proud.</p>
-        <div class="dr-bm-options">
-          ${BUYS.map((b) => `<button type="button" class="dr-bm-opt ${b.id}" data-buy="${b.id}"><strong>${b.name}</strong><span>${b.blurb}</span><b class="dr-bm-price"></b><em>BUY</em></button>`).join('')}
-        </div>
-      </div>
-    </div>
-    <div class="dr-paytable" hidden>
-      <div class="dr-pt-card">
-        <button type="button" class="dr-pt-close" aria-label="Close">✕</button>
-        <h3>DRAGON RUSH WIN BIG · PAYTABLE</h3>
-        <table><thead></thead><tbody></tbody></table>
-        <ul>
-          <li><b>Cluster pays:</b> 5 or more matching symbols touching up, down, left or right. Wins are × your total bet.</li>
-          <li><b>Tumble:</b> winning symbols explode, everything falls, new symbols drop in. Repeat until no more wins.</li>
-          <li><b>Multiplier spots:</b> a spot lights up the first time a win explodes on it. Next time it becomes <b>×2</b>, then doubles every hit up to <b>×1024</b>. A cluster over lit spots is multiplied by the sum of their multipliers.</li>
-          <li><b>🔥 Flaming pearl (scatter):</b> 3/4/5/6/7 anywhere = <b>10/12/15/20/30 FREE SPINS</b>. In free spins the multiplier spots <b>stay for the whole bonus</b>. Retriggers welcome.</li>
-          <li><b>Buy bonus:</b> ${BUYS.map((b) => `${b.name} for ${b.cost}× your bet`).join(', or ')}.</li>
-          <li>Simulated return to player ≈ 96%. The money is fake. The dragon is real (in our hearts).</li>
-        </ul>
-        <h4 class="dr-pt-h">✨ SPECIAL MARKERS ✨</h4>
-        <ul class="dr-pt-markers"></ul>
-      </div>
     </div>`;
   host.appendChild(view);
 
   const $$ = (s) => view.querySelector(s);
   const spinBtn = $$('.dr-spin');
-  const popEl = $$('.sm-winpop');
-  const banner = $$('.sm-banner');
-  const pops = $$('.dr-pops');
   const tally = $$('.dr-tally');
   const buyBtn = $$('.dr-buy');
+  const buyDeck = $$('.dr-buyd'); // (the same, under your hands on the deck)
   const autoBtn = $$('.dr-auto');
   const turboBtn = $$('.dr-turbo');
-  const paytable = $$('.dr-paytable');
   const msg = $$('.dr-msg');
-  const buyMenu = $$('.dr-buymenu');
-  const epicEl = $$('.dr-epic');
 
   // (free: a camera you walk with, and the game's view is your eyes on the stool, not one framed round the 2D layout)
-  const machine = new DragonRush3D($$('.dr-canvas'), { slotEl: $$('.dr-slot'), free: true, onLeverDown: () => leverDown(), onLeverUp: () => leverUp() });
+  const machine = new DragonRush3D($$('.dr-canvas'), {
+    slotEl: $$('.dr-slot'),
+    free: true,
+    onLeverDown: () => leverDown(),
+    onLeverUp: () => leverUp(),
+    onScreenTap: () => epicDone?.(),
+    onMenuTap: (b) => menuTap(b),
+  });
   machine.setGrid(newGrid().map((col) => col.map((s) => (isRegular(s) ? s : 'jade'))));
+  // the FREE SPINS screens you can buy, painted long before you do (a big picture: not on the click)
+  setTimeout(() => machine.prepareEpics(BUYS.map((b) => intro(b.spins, boughtWhy(b), b.start))), 5000);
   // 🎥 a real slot machine: walk up to the cabinet, sit on its stool, and its buttons are on the
   // deck under your hands and its side screens either side of the reels, in 3D (room3d.js)
   view.classList.add('fp3d');
@@ -171,6 +138,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     // spins play on by themselves: they're yours whether you watch or not
     quit: () => {
       leverUp();
+      closeMenu();
       if (autoOn) {
         autoOn = false;
         toast(`Autoplay stopped after ${autoCount} spins.`);
@@ -198,10 +166,13 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
         ['Space', 'by the stool: sit down and spin'],
         ['Mouse', 'look around'],
       ];
+    if (epicDone) return [['Space / Click', 'the screen: START'], ['Mouse', 'look round the cabinet']];
+    if (menu === 'buy') return [['Click', 'a bonus on the glass to buy it'], ['Click', '✕ NOT TODAY: put it away'], ['Space', 'put it away and spin']];
+    if (menu === 'pay') return [['Click / ⓘ', 'the glass: next page'], ['Click', 'the ✕: put it away'], ['Space', 'put it away and spin']];
     if (free > 0 || inBonus) return [['Wait', `free spins play themselves (${free} left)`], ['Mouse', 'look round the cabinet']];
     return [
       ['Space', autoOn ? 'spin (AUTO is on: click AUTO to stop)' : 'spin'],
-      ['Click', 'SPIN · − + bet · AUTO · TURBO on the deck'],
+      ['Click', 'SPIN · − + bet · AUTO · TURBO · ⓘ on the deck'],
       ['Click', 'the lever: pull it (hold: turbo)'],
       ['Mouse', 'look round the cabinet'],
     ];
@@ -239,28 +210,93 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
   let leverHeld = false;
   let leverTurbo = false;
   let holdTimer = 0;
+  let epicDone = null; // the bonus screen's up: this puts it away (START / COLLECT)
+  let menu = null; // what's up on the glass: 'buy' (the buy menu), 'pay' (the paytable), null
+  let page = 0; // the paytable's page (0: put away)
   const applySpeed = () => (machine.speed = leverTurbo ? 2.8 : turbo ? 2.2 : 1);
   applySpeed();
 
-  // icons (rendered once from the real 3D symbols) for the tally + paytable
-  let icons = null;
-  const icon = (id) => {
-    try {
-      icons ||= machine.icons();
-    } catch {
-      icons = {};
+  // each symbol on the side screens (emoji: no second renderer drawing pictures of the 3D ones)
+  const icon = (id) => `<i class="dr-ico" title="${SYMBOL_INFO[id].name}">${SYMBOL_INFO[id].emoji}</i>`;
+  // the paytable, a page at a time, big on the reel glass (ⓘ on the deck, or a tap on the glass, turns the page)
+  const SIZES = [5, 8, 10, 12, 15];
+  const PAGES = [
+    {
+      type: 'pays',
+      title: 'PAYS × YOUR BET',
+      sizes: SIZES.map((n) => (n === 15 ? '15+' : String(n))),
+      rows: [...SYMS].reverse().map((id) => ({ emoji: SYMBOL_INFO[id].emoji, pays: SIZES.map((n) => PAYS[id][n - 5]) })),
+      foot: `${SYMBOL_INFO.pearl.emoji} <b>3 / 4 / 5 / 6 / 7+</b> anywhere = <b>10 / 12 / 15 / 20 / 30 FREE SPINS</b>`,
+    },
+    {
+      type: 'list',
+      title: 'HOW IT WORKS',
+      items: [
+        '<b>Clusters:</b> 5+ matching symbols touching up, down, left or right.',
+        '<b>Tumble:</b> wins explode, everything falls, new symbols drop in.',
+        "<b>Spots:</b> a win lights its spot; next time it's <b>×2</b>, then doubles up to <b>×1024</b>. Clusters over lit spots pay × their sum.",
+        '<b>Free spins:</b> the spots stick all bonus. Retriggers welcome.',
+        `<b>Buy:</b> ${BUYS.map((b) => `${b.name} ${b.cost}×`).join(' · ')} your bet.`,
+        "Return ≈ 96%. The money's fake. The dragon is real (in our hearts).",
+      ],
+    },
+    ...[0, 3, 6, 9].map((i) => ({
+      type: 'markers',
+      title: '✨ MARKERS ✨',
+      items: MARKERS.slice(i, i + 3).map(([id, text]) => ({ emoji: SYMBOL_INFO[id].emoji, name: SYMBOL_INFO[id].name, text })),
+    })),
+  ];
+  // ---------- 📋 the glass: the buy menu and the paytable come up big in front of the reels ----------
+  function showPage(n) {
+    page = n % (PAGES.length + 1);
+    if (!page) return closeMenu();
+    menu = 'pay';
+    buyDeck.classList.remove('on');
+    machine.showMenu({ kind: 'pay', n: page, of: PAGES.length, page: PAGES[page - 1] });
+  }
+  let buyKey = '';
+  // (repainted only when what it says changes: the bet, or what you can afford)
+  function paintBuyMenu() {
+    const bet = BETS[betIdx];
+    const opts = BUYS.map((b) => ({ id: b.id, name: b.name, blurb: b.blurb, price: money(b.cost * bet), off: getBalance() < b.cost * bet, super: !!b.start }));
+    const key = bet + ':' + opts.map((o) => o.off).join();
+    if (key === buyKey) return;
+    buyKey = key;
+    machine.showMenu({ kind: 'buy', bet: money(bet), opts });
+  }
+  function openBuy() {
+    page = 0;
+    menu = 'buy';
+    buyKey = '';
+    paintBuyMenu();
+    buyDeck.classList.add('on');
+    // (and the FREE SPINS screen for each, while you choose)
+    machine.prepareEpics(BUYS.map((b) => intro(b.spins, boughtWhy(b), b.start)));
+  }
+  function closeMenu() {
+    if (!menu) return;
+    menu = null;
+    page = 0;
+    buyKey = '';
+    buyDeck.classList.remove('on');
+    machine.hideMenu();
+  }
+  // a tap on the glass: which button it landed on
+  function menuTap(b) {
+    if (menu === 'pay') {
+      if (b.id === 'close') {
+        closeMenu();
+        bump(600);
+      } else {
+        showPage(page + 1);
+        bump(page ? 1000 : 600);
+      }
+    } else if (menu === 'buy') {
+      if (b.id === 'back') {
+        closeMenu();
+        bump(600);
+      } else buy(b.id);
     }
-    return icons[id] ? `<img src="${icons[id]}" alt="${SYMBOL_INFO[id].name}">` : '';
-  };
-  function buildPaytable() {
-    const sizes = [5, 6, 7, 8, 9, 10, 12, 15];
-    $$('.dr-paytable thead').innerHTML = `<tr><th></th>${sizes.map((n) => `<th>${n === 15 ? '15+' : n}</th>`).join('')}</tr>`;
-    $$('.dr-paytable tbody').innerHTML =
-      [...SYMS]
-        .reverse()
-        .map((id) => `<tr><td>${icon(id)}</td>${sizes.map((n) => `<td>${PAYS[id][Math.min(n, 15) - 5]}×</td>`).join('')}</tr>`)
-        .join('') + `<tr><td>${icon('pearl')}</td><td colspan="${sizes.length}" class="dr-pt-scatter">3+ anywhere = FREE SPINS</td></tr>`;
-    $$('.dr-pt-markers').innerHTML = MARKERS.map(([id, text]) => `<li>${icon(id)}<div><strong>${SYMBOL_INFO[id].name}</strong>${text}</div></li>`).join('');
   }
 
   function renderDisplay() {
@@ -268,18 +304,19 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     if (!busy && !free) while (betIdx > 0 && BETS[betIdx] > bal) betIdx--;
     $$('.dr-credit').textContent = money(bal);
     $$('.dr-bet').textContent = money(inBonus ? freeBet : BETS[betIdx]);
-    spinBtn.disabled = busy || moving || free > 0 || (!inBonus && bal < BETS[betIdx]);
+    // (while the bonus screen's up, SPIN is its START button)
+    spinBtn.disabled = !epicDone && (busy || moving || free > 0 || (!inBonus && bal < BETS[betIdx]));
+    view.classList.toggle('epic', !!epicDone);
     view.classList.toggle('busy', busy);
     view.classList.toggle('freespins', inBonus);
     $$('.dr-fs b').textContent = free;
     $$('.dr-fs em').textContent = `WIN ${money(freeWin)}`;
     buyBtn.querySelector('b').textContent = `FROM ${money(BUYS[0].cost * BETS[betIdx])}`;
-    for (const b of BUYS) {
-      const el = buyMenu.querySelector(`[data-buy="${b.id}"]`);
-      el.querySelector('.dr-bm-price').textContent = money(b.cost * BETS[betIdx]);
-      el.disabled = getBalance() < b.cost * BETS[betIdx];
+    buyBtn.disabled = buyDeck.disabled = busy || inBonus || moving;
+    if (menu === 'buy') {
+      if (buyBtn.disabled) closeMenu();
+      else paintBuyMenu();
     }
-    buyBtn.disabled = busy || inBonus;
     autoBtn.textContent = autoOn ? `STOP (${autoCount})` : 'AUTO';
     autoBtn.classList.toggle('on', autoOn);
     turboBtn.classList.toggle('on', turbo);
@@ -320,7 +357,9 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     bump(900);
     renderDisplay();
   });
-  spinBtn.addEventListener('click', () => spin());
+  // (while the bonus screen's up on the glass, SPIN is its START button)
+  const press = () => (epicDone ? epicDone() : spin());
+  spinBtn.addEventListener('click', press);
   autoBtn.addEventListener('click', () => {
     if (autoOn) {
       autoOn = false;
@@ -341,40 +380,44 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     toast(turbo ? '⚡ TURBO! Gravity doubled. Physics has left the chat.' : 'Turbo off. Gravity restored.');
     renderDisplay();
   });
-  buyBtn.addEventListener('click', () => {
+  // 💸 BUY BONUS: the menu comes up on the reel glass, right in front of you (again: put away)
+  const buyPress = () => {
     if (busy || inBonus || moving) return;
+    if (menu === 'buy') {
+      closeMenu();
+      bump(600);
+      return;
+    }
     renderDisplay();
-    buyMenu.hidden = false;
+    openBuy();
     sound.blip(700, 0.08, 'square', 0.06);
-  });
-  $$('.dr-bm-close').addEventListener('click', () => (buyMenu.hidden = true));
-  buyMenu.addEventListener('click', (e) => e.target === buyMenu && (buyMenu.hidden = true));
-  buyMenu.querySelectorAll('[data-buy]').forEach((el) =>
-    el.addEventListener('click', () => {
-      const opt = BUYS.find((b) => b.id === el.dataset.buy);
-      const bet = BETS[betIdx];
-      const cost = opt.cost * bet;
-      if (busy || inBonus || moving) return;
-      if (getBalance() < cost) {
-        toast(`${opt.name} costs ${money(cost)}. Lower the bet, or… 📺`);
-        return;
-      }
-      buyMenu.hidden = true;
-      adjust(-cost);
-      onBet?.('placed', cost);
-      sound.cash?.();
-      freeBet = bet;
-      awardFree(opt.spins, opt.start ? '💎 SUPER BONUS BOUGHT 💎' : '💸 BONUS BOUGHT 💸', false, opt.start).then(
-        () => setTimeout(() => open && !busy && free > 0 && spin(), 500),
-      );
-    }),
-  );
+  };
+  buyBtn.addEventListener('click', buyPress);
+  buyDeck.addEventListener('click', buyPress);
+  function buy(id) {
+    const opt = BUYS.find((b) => b.id === id);
+    const bet = BETS[betIdx];
+    const cost = opt.cost * bet;
+    if (busy || inBonus || moving) return;
+    if (getBalance() < cost) {
+      toast(`${opt.name} costs ${money(cost)}. Lower the bet, or… 📺`);
+      return;
+    }
+    closeMenu();
+    adjust(-cost);
+    later(() => onBet?.('placed', cost));
+    sound.cash?.();
+    freeBet = bet;
+    awardFree(opt.spins, boughtWhy(opt), false, opt.start).then(
+      () => setTimeout(() => open && !busy && free > 0 && spin(), 500),
+    );
+  }
+  // ⓘ the paytable, a page at a time (not over the reels while they're going)
   $$('.dr-info').addEventListener('click', () => {
-    buildPaytable();
-    paytable.hidden = false;
+    if (busy || epicDone) return bump(300);
+    showPage(page + 1);
+    bump(page ? 1000 : 600);
   });
-  $$('.dr-pt-close').addEventListener('click', () => (paytable.hidden = true));
-  paytable.addEventListener('click', (e) => e.target === paytable && (paytable.hidden = true));
 
   // ---------- sounds ----------
   const bell = (f, delay = 0, vol = 0.13) => {
@@ -548,31 +591,15 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     }
   }
 
-  // ---------- big slams + floating numbers ----------
-  let bannerTimer;
-  function slam(html, cls = '', ms = 1600) {
-    banner.innerHTML = html;
-    banner.className = `sm-banner show ${cls}`;
-    clearTimeout(bannerTimer);
-    bannerTimer = setTimeout(() => (banner.className = 'sm-banner'), ms);
-    machine.kick(0.35);
-  }
-  // 🎆 the big cinematic bonus screens (intro + summary). Resolves when dismissed.
-  let epicDone = null;
-  function epic({ kicker = '', title, num = '', countTo = 0, sub = '', button = 'START!', cls = '', ms = 5200, medal = '🐉' }) {
+  // ---------- big slams + floating numbers, on the glass in front of the reels ----------
+  // slam({ small, big, em, lines, theme }) — theme: combo | free | dragon | win | receipt
+  const slam = (o, ms = 1600) => machine.banner(o, ms);
+  // 🎆 the big bonus screens (intro + summary) on the reel glass. Resolves when it's put away:
+  // START (the SPIN button, Space, a tap on the screen) or after a while on its own.
+  function epic({ kicker = '', title, num = '', countTo = 0, sub = [], button = 'START!', theme = '', ms = 5200, medal = '🐉' }) {
     epicDone?.();
     return new Promise((resolve) => {
-      epicEl.className = `dr-epic ${cls}`;
-      epicEl.hidden = false;
-      void epicEl.offsetWidth;
-      epicEl.classList.add('show');
-      $$('.de-kicker').textContent = kicker;
-      $$('.de-kicker').hidden = !kicker;
-      $$('.de-medal span').textContent = medal;
-      $$('.de-title').textContent = title;
-      $$('.de-num').textContent = countTo ? money(0) : num;
-      $$('.de-sub').innerHTML = sub;
-      $$('.de-go').textContent = button;
+      machine.showEpic({ kicker, title, num: countTo ? money(0) : num, sub, button, theme, medal });
       machine.fireworks(14);
       machine.swoop();
       machine.kick(0.5);
@@ -580,84 +607,76 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       setTimeout(() => {
         dingding(14);
         sound.boom(0.8);
-        confetti(innerWidth / 2, innerHeight * 0.42, 160, 1.3);
+        machine.fireworks(10);
       }, 380);
+      let counting = 0;
+      let timer;
+      const close = () => {
+        if (epicDone !== close) return;
+        epicDone = null;
+        clearTimeout(timer);
+        cancelAnimationFrame(counting);
+        machine.hideEpic();
+        sound.blip(1200, 0.08, 'square', 0.06);
+        renderDisplay();
+        resolve();
+      };
+      epicDone = close;
+      timer = setTimeout(close, ms);
       if (countTo) {
         const t0 = performance.now() + 500;
         const dur = 2200;
         let lastTick = 0;
+        let lastPaint = 0;
         (function count(now) {
-          if (epicEl.hidden) return;
+          if (epicDone !== close) return;
           const u = Math.max(0, Math.min((now - t0) / dur, 1));
-          $$('.de-num').textContent = money(countTo * (1 - Math.pow(1 - u, 3)));
+          // (a dozen repaints a second is plenty for a number going up)
+          if (now - lastPaint > 80 || u >= 1) {
+            lastPaint = now;
+            machine.setEpicNum(money(countTo * (1 - Math.pow(1 - u, 3))), theme);
+          }
           if (now - lastTick > 70 && u < 1) {
             lastTick = now;
             sound.blip(900 + u * 900, 0.03, 'square', 0.04);
           }
-          if (u < 1) requestAnimationFrame(count);
+          if (u < 1) counting = requestAnimationFrame(count);
           else {
             dingding(8);
             machine.fireworks(8);
           }
         })(performance.now());
       }
-      let timer;
-      const close = () => {
-        if (epicDone !== close) return;
-        epicDone = null;
-        clearTimeout(timer);
-        epicEl.classList.add('out');
-        setTimeout(() => {
-          epicEl.hidden = true;
-          epicEl.className = 'dr-epic';
-        }, 380);
-        sound.blip(1200, 0.08, 'square', 0.06);
-        resolve();
-      };
-      epicDone = close;
-      timer = setTimeout(close, ms);
+      renderDisplay();
     });
   }
-  epicEl.addEventListener('click', () => epicDone?.());
 
-  function floatPop(cl) {
-    const el = document.createElement('div');
-    el.className = 'dr-pop' + (cl.mult > 1 ? ' mult' : '');
-    el.style.left = `${cl.at.x}px`;
-    el.style.top = `${cl.at.y}px`;
-    el.innerHTML = `${money(cl.win)}${cl.mult > 1 ? `<small>×${cl.mult}</small>` : ''}`;
-    pops.appendChild(el);
-    setTimeout(() => el.remove(), 1700);
-  }
+  // a win floating up off its cluster, and the little notes (fortunes, CRACK!, +2 SPINS…)
+  const floatPop = (cl) => machine.pop(cl.cells, { text: money(cl.win), sub: cl.mult > 1 ? `×${cl.mult}` : '', theme: cl.mult > 1 ? 'mult' : '' });
   function addTally(cl) {
     const li = document.createElement('li');
     li.innerHTML = `<span>${cl.cells.length}</span>${icon(cl.sym)}${cl.mult > 1 ? `<em>×${cl.mult}</em>` : ''}<b>${money(cl.win)}</b>`;
     tally.prepend(li);
-    while (tally.children.length > 7) tally.lastChild.remove();
+    while (tally.children.length > 6) tally.lastChild.remove();
   }
   function addNote(html) {
     const li = document.createElement('li');
     li.className = 'note';
     li.innerHTML = html;
     tally.prepend(li);
-    while (tally.children.length > 7) tally.lastChild.remove();
+    while (tally.children.length > 6) tally.lastChild.remove();
   }
-  // a little floating caption over a cell (fortunes, CRACK!, +2 SPINS…)
-  function floatNote(at, html, cls = '') {
-    const el = document.createElement('div');
-    el.className = `dr-pop note ${cls}`;
-    el.style.left = `${at.x}px`;
-    el.style.top = `${at.y}px`;
-    el.innerHTML = html;
-    pops.appendChild(el);
-    setTimeout(() => el.remove(), cls.includes('fortune') ? 3400 : 1700);
-  }
-  const noteAt = (c, r, html, cls) => floatNote(machine.screenOf([[c, r]]), html, cls);
+  // theme: '' | good | big | fortune (a slip of paper) | small (a quiet one)
+  const noteAt = (c, r, text, theme = '') => machine.pop([[c, r]], { text, theme });
+
+  // What the casino hears about (XP, the challenges, the trophies, the night's log) is told in a
+  // moment of its own, not in the middle of a frame of falling symbols
+  const later = (fn) => setTimeout(fn, 0);
 
   // ---------- the spin ----------
   async function spin() {
     if (busy || !open || moving) return;
-    paytable.hidden = true;
+    closeMenu(); // (the glass is the reels' again)
     const isFree = free > 0;
     // in the casino you play it sat on its stool: near enough, Space sits you down and spins;
     // from across the room, walk up first (free spins just carry on, the bonus has you sat anyway)
@@ -682,7 +701,6 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     else adjust(-bet);
     tally.innerHTML = '';
     setWin(0);
-    popEl.className = 'sm-winpop';
     setMsg(isFree ? `FREE SPIN! ${free} LEFT` : 'GOOD LUCK! 🐉');
     if (!isFree) machine.resetSpots();
     renderDisplay();
@@ -700,7 +718,10 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     }
 
     if (win) adjust(win);
-    if (!isFree) onBet?.(win > bet ? 'win' : win < bet ? 'loss' : 'push', bet, win / bet);
+    // every spin counts, free ones too: XP, the daily challenges, the night's log (a free spin
+    // staked nothing, so all it won is profit)
+    if (!isFree) later(() => onBet?.(win > bet ? 'win' : win < bet ? 'loss' : 'push', bet, win / bet));
+    else later(() => onBet?.(win > 0 ? 'win' : 'loss', bet, win / bet, true));
     if (isFree) freeWin += win;
     setWin(win);
     lastWin = win;
@@ -709,9 +730,9 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       const level = x >= 50 ? 3 : x >= 20 ? 2 : x >= 8 ? 1 : 0;
       setMsg(level >= 2 ? 'MEGA DRAGON WIN!!' : level ? 'BIG WIN!' : `YOU WON ${money(win)}`);
       if (level) {
-        popEl.innerHTML = `<small>${['', 'BIG WIN', 'MEGA WIN', 'DRAGON JACKPOT'][level]}</small>+${money(win)}<em>${x.toFixed(1)}× YOUR BET</em>`;
-        popEl.className = 'sm-winpop show big';
-        celebrate({ net: win - (isFree ? 0 : bet), level, origin: { x: innerWidth / 2, y: innerHeight * 0.4 } });
+        // the big win comes up on the reel glass, with fireworks out of the cabinet
+        slam({ small: ['', 'BIG WIN', 'MEGA WIN', 'DRAGON JACKPOT'][level], big: `+${money(win)}`, em: `${x.toFixed(1)}× YOUR BET`, theme: 'win' }, 2000 + level * 500);
+        machine.fireworks(6 + level * 6);
         sound.win(level);
         music?.duck(0.3, 2 + level);
         machine.swoop();
@@ -719,7 +740,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
         if (level >= 3) siren();
       } else {
         dingding(Math.min(10, 2 + n));
-        confetti(innerWidth / 2, innerHeight * 0.45, 40 + n * 20, 0.7);
+        machine.fireworks(Math.min(6, 1 + n));
       }
     } else {
       setMsg(isFree ? `FREE SPIN · ${free} LEFT` : 'SO CLOSE. SPIN AGAIN!');
@@ -736,7 +757,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       introDone = awardFree(fs + extra, `🔥 ${res.pearls} FLAMING PEARLS 🔥`, isFree);
     } else if (extra && isFree) {
       free += extra;
-      slam(`<small>${res.envelopes.length ? '🧧 LUCKY MONEY 🧧' : 'THE DRAGON IS GENEROUS'}</small>+${extra} SPIN${extra > 1 ? 'S' : ''}`, 'free', 1600);
+      slam({ small: res.envelopes.length ? '🧧 LUCKY MONEY 🧧' : 'THE DRAGON IS GENEROUS', big: `+${extra} SPIN${extra > 1 ? 'S' : ''}`, theme: 'free' }, 1600);
       sound.cash?.();
     } else if (extra) {
       freeBet = bet;
@@ -745,6 +766,8 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     const started = fs || extra;
     busy = false;
     if (isFree && free === 0 && !started) setTimeout(endFree, 700);
+    // 🪦 down to nothing, and no free spins coming to save you (a bonus checks once it's over)
+    if (!isFree && !started) checkBroke();
     renderDisplay();
 
     if (free > 0 && introDone) introDone.then(() => setTimeout(() => open && !busy && free > 0 && spin(), 500));
@@ -778,7 +801,6 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     for (const step of res.steps) {
       if (step.type === 'win') {
         n++;
-        for (const cl of step.clusters) cl.at = machine.screenOf(cl.cells);
         await Promise.all(step.clusters.map((cl) => machine.explode(cl.cells, SYMBOL_INFO[cl.sym].color)));
         pop(n);
         shatter(n);
@@ -800,9 +822,9 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
           setTimeout(absurd, 300);
         }
         machine.kick(0.05 + 0.04 * n);
-        if (n === 3) slam(`<small>BOOM!</small>TUMBLE ×3<em>💥 KEEP GOING 💥</em>`, 'combo c2', 1100);
-        if (n === 5) slam(`<small>🔥 YOU ARE ON A ROLL! 🔥</small>TUMBLE ×5`, 'combo c3', 1300);
-        if (n >= 7 && n % 2 === 1) slam(`<small>WHAT IS HAPPENING</small>TUMBLE ×${n}`, 'combo c4', 1300);
+        if (n === 3) slam({ small: 'BOOM!', big: 'TUMBLE ×3', em: '💥 KEEP GOING 💥', theme: 'combo' }, 1100);
+        if (n === 5) slam({ small: '🔥 YOU ARE ON A ROLL! 🔥', big: 'TUMBLE ×5', theme: 'combo' }, 1300);
+        if (n >= 7 && n % 2 === 1) slam({ small: 'WHAT IS HAPPENING', big: `TUMBLE ×${n}`, theme: 'combo' }, 1300);
         await cats(step.cats);
         await machine.wait(260);
       } else {
@@ -873,7 +895,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       const many = step.chain.length;
       setMsg(many > 1 ? `🧨 CHAIN REACTION ×${many}!` : '🧨 BOOM!');
       await machine.blast(step.chain, step.removed, bang);
-      if (many > 1) slam(`<small>🧨 CHAIN REACTION 🧨</small>×${many} BOOM`, 'combo c3', 1200);
+      if (many > 1) slam({ small: '🧨 CHAIN REACTION 🧨', big: `×${many} BOOM`, theme: 'combo' }, 1200);
     } else if (step.type === 'kite') {
       const names = step.kites.filter((k) => k.sym).map((k) => SYMBOL_INFO[k.sym].name);
       setMsg(names.length ? `🪁 THE KITE STOLE ALL THE ${names.join(' & ')}!` : '🪁 WHEEEE');
@@ -887,7 +909,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
         await Promise.all(step.from.map(([c, r], i) => machine.orb(machine.cellPos(c, r), to, '#ffe6a0', i * 60)));
         for (const s of step.spotChanges) machine.setSpot(s.c, s.r, s.v);
         chime(step.target.v);
-        slam(`<small>🌕 THE MOON GATHERED IT ALL 🌕</small>×${step.target.v}`, 'combo c2', 1500);
+        slam({ small: '🌕 THE MOON GATHERED IT ALL 🌕', big: `×${step.target.v}`, theme: 'combo' }, 1500);
         await machine.wait(500);
       } else {
         for (const [c, r] of step.at) noteAt(c, r, 'the moon just… glows', 'fortune small');
@@ -909,7 +931,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       crackle();
       roar();
       setMsg('🐣 THE EGG HATCHED!');
-      slam(`<small>🐣 THE EGG HATCHED 🐣</small>WILDS!`, 'free', 1400);
+      slam({ small: '🐣 THE EGG HATCHED 🐣', big: 'WILDS!', theme: 'free' }, 1400);
       await machine.hatch(h);
       await machine.wait(250);
     }
@@ -933,8 +955,12 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
         setWin(offset + res.total);
         setMsg(`🧾 TAXED ${money(tax.amount)}. REFUND: ${tax.spins} FREE SPIN${tax.spins > 1 ? 'S' : ''}`);
         slam(
-          `<small>🧾 DRAGON TAX RECEIPT 🧾</small><span class="receipt">WIN ........ ${money(tax.gross)}<br>TAX (10%) .. −${money(tax.amount)}<br>REFUND ..... ${tax.spins} FREE SPIN${tax.spins > 1 ? 'S' : ''}<br><i>Thank you for your contribution.</i></span>`,
-          'receipt',
+          {
+            theme: 'receipt',
+            small: '🧾 DRAGON TAX RECEIPT 🧾',
+            lines: [`WIN ........ ${money(tax.gross)}`, `TAX (10%) .. −${money(tax.amount)}`, `REFUND ..... ${tax.spins} FREE SPIN${tax.spins > 1 ? 'S' : ''}`],
+            em: 'Thank you for your contribution.',
+          },
           2600,
         );
         addNote(`🧾 TAX <b>−${money(tax.amount)}</b>`);
@@ -950,13 +976,13 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
   async function gongRespin() {
     setMsg('🔔 GONG! RESPIN!');
     gong();
-    slam(`<small>🔔 THE GONG HAS RUNG 🔔</small>RESPIN<em>YOUR SPOTS STAY</em>`, 'free', 1500);
+    slam({ small: '🔔 THE GONG HAS RUNG 🔔', big: 'RESPIN', em: 'YOUR SPOTS STAY', theme: 'free' }, 1500);
     await machine.ringGongs();
   }
 
   function awardFree(n, reason, retrigger = false, start = 0) {
     if (!retrigger) {
-      emit('freespins');
+      later(() => emit('freespins'));
       fsSpots = newSpots();
       freeWin = 0;
       machine.resetSpots();
@@ -981,17 +1007,24 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     setMsg(`${free} FREE SPINS!`);
     renderDisplay();
     if (retrigger) {
-      return epic({ kicker: reason, title: 'EXTRA SPINS', num: `+${n}`, sub: 'The dragon is NOT done with you.', button: 'KEEP GOING!', cls: 'retrigger', ms: 2600, medal: '🔥' });
+      return epic({ kicker: reason, title: 'EXTRA SPINS', num: `+${n}`, sub: ['The dragon is NOT done with you.'], button: 'KEEP GOING!', theme: 'retrigger', ms: 2600, medal: '🔥' });
     }
-    return epic({
-      kicker: reason,
-      title: start ? 'SUPER FREE SPINS' : 'FREE SPINS',
-      num: String(n),
-      sub: start ? '💎 EVERY SPOT STARTS AT <b>×2</b> 💎<br>and they stick for the whole bonus' : '✨ MULTIPLIER SPOTS <b>STICK</b> ALL BONUS ✨<br>up to <b>×1024</b>',
-      button: 'START!',
-      cls: start ? 'super' : '',
-      medal: start ? '💎' : '🐉',
-    });
+    return epic(intro(n, reason, start));
+  }
+  // the FREE SPINS screen (the buy menu has it painted ahead: see openBuy)
+  const intro = (n, reason, start = 0) => ({
+    kicker: reason,
+    title: start ? 'SUPER FREE SPINS' : 'FREE SPINS',
+    num: String(n),
+    sub: start ? ['💎 EVERY SPOT STARTS AT ×2 💎', 'and they stick for the whole bonus'] : ['✨ MULTIPLIER SPOTS STICK ALL BONUS ✨', `up to ×${MULT_MAX}`],
+    button: 'START!',
+    theme: start ? 'super' : 'base',
+    medal: start ? '💎' : '🐉',
+  });
+  const boughtWhy = (opt) => (opt.start ? '💎 SUPER BONUS BOUGHT 💎' : '💸 BONUS BOUGHT 💸');
+  // 🪦 broke at Dragon Rush: the trophies hear about it, like any other table
+  function checkBroke() {
+    if (getBalance() < 1) later(() => emit('broke'));
   }
   function endFree() {
     inBonus = false;
@@ -1005,13 +1038,18 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       title: 'BONUS COMPLETE',
       countTo: freeWin || 0,
       num: money(0),
-      sub: `<b>${x.toFixed(1)}×</b> your bet`,
+      sub: [`${x.toFixed(1)}× your bet`],
       button: 'COLLECT',
-      cls: 'summary' + (x >= 40 ? ' huge' : ''),
+      theme: 'summary',
       ms: 6500,
       medal: x >= 10 ? '💰' : '🐉',
     }).then(() => {
-      if (x >= 40) celebrate({ net: freeWin, level: x >= 100 ? 3 : 2, origin: { x: innerWidth / 2, y: innerHeight * 0.4 } });
+      // a monster bonus: the whole sky goes up
+      if (x >= 40) {
+        machine.fireworks(x >= 100 ? 24 : 14);
+        machine.kick(0.4);
+      }
+      checkBroke();
       // autoplay carries on after the bonus
       if (autoOn) setTimeout(() => autoOn && open && !busy && !inBonus && spin(), 800);
     });
@@ -1020,13 +1058,15 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     roar();
     gong(0.3);
     machine.swoop();
-    slam(`<small>🐉 ×1024 DRAGON SPOT 🐉</small><span class="absurd">MULTIPLIER ×100000000000000000000000000000000000000</span>`, 'dragon', 2600);
-    setTimeout(() => slam(`<small>…the Dragon Tax Office has capped this at</small>×${MULT_MAX}<em>STILL PRETTY BIG</em>`, 'combo', 2200), 2700);
+    // (×1 and thirty-eight noughts: too long for one line of glass)
+    slam({ small: '🐉 ×1024 DRAGON SPOT 🐉', lines: ['MULTIPLIER', '×10000000000000000000', '0000000000000000000'], theme: 'dragon' }, 2600);
+    setTimeout(() => slam({ small: '…the Dragon Tax Office has capped this at', big: `×${MULT_MAX}`, em: 'STILL PRETTY BIG', theme: 'combo' }, 2200), 2700);
   }
 
   // ---------- the lever: pull to spin, HOLD IT DOWN FOR TURBO ----------
   function leverDown() {
     if (!open || moving) return;
+    if (epicDone) return epicDone(); // (a pull says START too)
     leverHeld = true;
     ratchet();
     machine.kick(0.12);
@@ -1039,7 +1079,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       machine.setLeverTurbo(true);
       view.classList.add('lever-turbo');
       turboRev();
-      slam('<small>HOLDING THE LEVER</small>⚡ TURBO ⚡', 'combo c2', 900);
+      slam({ small: 'HOLDING THE LEVER', big: '⚡ TURBO ⚡', theme: 'combo' }, 900);
       setMsg('⚡ LEVER TURBO! KEEP HOLDING!');
     }, 450);
   }
@@ -1084,7 +1124,6 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
       // a wing of the casino (world.js): you walked in through the archway, it's all here already
       renderDisplay();
       view.classList.add('open');
-      if (!icons) setTimeout(() => icon('sapph'), 120);
       document.body.classList.add('in-slots');
       music?.setSong?.('slots');
       onOpen?.();
@@ -1099,9 +1138,6 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     machine.start();
     renderDisplay();
     view.classList.add('open');
-    // the win tally's icons take a moment to render (a whole extra WebGL setup): do it during
-    // the walk in (a CSS slide the compositor runs) instead of freezing the first win
-    if (!icons) setTimeout(() => icon('sapph'), 120);
     document.body.classList.add('in-slots');
     music?.setSong?.('slots');
     onOpen?.();
@@ -1119,6 +1155,7 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     if (!open || ((busy || moving) && !force)) return false;
     open = false;
     autoOn = false;
+    closeMenu();
     if (machine.wing) {
       // walked out to the hall (a spin still going finishes on its own)
       view.classList.remove('open');
@@ -1135,10 +1172,18 @@ export function createSlots({ host, sound, music, getBalance, adjust, toast, onO
     return true;
   }
 
+  // 🧪 from the console: casino.dragon.state(), .menu() (BUY BONUS), .buy('normal' | 'super'), .info()
+  (window.casino ??= {}).dragon = {
+    state: () => ({ open, busy, free, inBonus, autoOn, autoCount, menu, page, bonusScreen: !!epicDone, balance: getBalance() }),
+    menu: () => buyPress(),
+    buy: (id = 'normal') => buy(id),
+    info: () => showPage(page + 1),
+  };
+
   return {
     show,
     hide,
-    spin: () => spin(),
+    spin: press,
     isOpen: () => open,
     /** the machine runs (and is drawn in the casino) while you're near its wing */
     wake: () => machine.start(),

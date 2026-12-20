@@ -66,7 +66,7 @@ export class FirstPerson {
     this.label = el('fp-aim');
     this.hint = el(
       'fp-hint',
-      // (the full list of keys is the controls card, bottom right: controls.js)
+      // (the full list of keys is the controls card, top right: controls.js)
       `<b>🖱️ Click to play · or drag to look around</b><span>WASD walk · the rest of the controls are top right</span>`
     );
     this.touch = matchMedia('(pointer: coarse)').matches;

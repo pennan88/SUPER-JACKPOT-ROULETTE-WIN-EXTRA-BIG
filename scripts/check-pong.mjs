@@ -2,7 +2,7 @@
 // Throws at every cup, looks for bounce shots and rimmers, makes sure the drunk wobble draws a
 // figure-8, and lets Dave throw a few thousand times at each level of his evening. Seeded.
 import assert from 'node:assert/strict';
-import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel, DAVE_SIGMA, DMIN, DMAX, CUP, TABLE, launchPoint } from '../js/pong-math.js';
+import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel, nearestCup, DAVE_SIGMA, DMIN, DMAX, CUP, TABLE, launchPoint } from '../js/pong-math.js';
 
 function seeded(a) {
   return () => {
@@ -51,6 +51,14 @@ for (let d = DMIN; d < DMAX; d += 0.004)
 assert.ok(bounceSinks > 0, 'a bounce shot can go in (that is 2 cups, house rules)');
 assert.ok(rimmers > 50, 'balls rattle round rims');
 assert.ok(rimIns > 0, 'and some rattle in');
+// …and the second cup a bounce takes is the nearest one to the cup it went in (as the game does)
+{
+  const left = rack(-1);
+  const [hit] = left.splice(0, 1); // the back-left corner
+  const near = left[nearestCup(left, hit)];
+  assert.ok(left.every((c) => Math.hypot(c.x - hit.x, c.z - hit.z) >= Math.hypot(near.x - hit.x, near.z - hit.z) - 1e-12), 'the nearest cup goes too');
+  assert.ok(Math.hypot(near.x - hit.x, near.z - hit.z) < CUP.GAP + 1e-9, 'a neighbour, not the far corner');
+}
 
 // ---------- your aim ----------
 assert.deepEqual(aimFromDrag(0, 0), { x: -0, dist: DMIN });
@@ -113,8 +121,8 @@ function game(rng) {
     }
     if (r.sunk >= 0) {
       const k = r.bounces && target.length > 1 ? 2 : 1;
-      target.splice(r.sunk, 1);
-      if (k === 2) target.pop();
+      const [hit] = target.splice(r.sunk, 1);
+      if (k === 2) target.splice(nearestCup(target, hit), 1); // (the nearest one, like the game)
       turn === 1 ? (dd += k) : (bac += k);
       if (!target.length) return turn === 1;
     }

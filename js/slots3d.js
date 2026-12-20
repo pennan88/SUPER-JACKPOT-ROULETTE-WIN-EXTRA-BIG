@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { COLS, ROWS } from './rush-math.js';
-import { take, attach, canvas as worldCanvas, getRenderer, roomEnv } from './world.js';
+import { COLS, MULT_MAX, ROWS } from './rush-math.js';
+import { take, attach, allWings, canvas as worldCanvas, getRenderer, roomEnv, world } from './world.js';
 
 // 🐉 DRAGON RUSH WIN BIG, in 3D: a 7×7 grid of chunky 3D gems inside a pagoda gate,
 // in front of a sunset sky with mountains, drifting clouds, rising lanterns and a
@@ -50,9 +50,10 @@ export const SLOT_ROOM = {
   stool: STOOL,
   // the bet / spin console, set into the button deck (tilt: lying back along its slope)
   deck: { at: DECK_TOP.clone().addScaledVector(DECK_N, 0.03).toArray(), tilt: Math.PI / 2 - DECK_A, width: 6.6 },
-  // the side screens either side of the reels (buy bonus + wins, the logo)
-  left: { at: [-3.2, 0.95, 0.75], width: 1.15 },
-  right: { at: [3.75, 1.05, 0.75], width: 1.3 },
+  // the side screens either side of the reels (buy bonus + wins, the logo): in close and set back,
+  // so from the stool both are in view, not half off the edge
+  left: { at: [-3.05, 0.95, 0.5], width: 1.15 },
+  right: { at: [3.35, 1.05, 0.5], width: 1.3 },
   colliders: [
     { rect: [-4.4, -1.4, 4.4, 2.3] }, // Dragon Rush, button deck and all
     { circle: [STOOL.x, STOOL.z, 0.8] },
@@ -66,39 +67,244 @@ const W = COLS * CELL;
 const xOf = (c) => (c - (COLS - 1) / 2) * CELL;
 const yOf = (r) => ((ROWS - 1) / 2 - r) * CELL;
 const EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+const SERIF = 'Cinzel, Georgia, serif';
 // the framed area the camera keeps in view (pagoda roof + pillars + base)
 const FIT = { w: 12.4, h: 10.6, cy: 0.75, cx: 0.45 };
 
-export const SYMBOL_INFO = {
-  sapph: { name: 'SAPPHIRES', color: '#3d7bff' },
-  amethyst: { name: 'AMETHYSTS', color: '#b061ff' },
-  jade: { name: 'JADE RINGS', color: '#22c46e' },
-  amber: { name: 'AMBER HEARTS', color: '#ff8c1a' },
-  lantern: { name: 'LANTERNS', color: '#ff3b2f' },
-  ingot: { name: 'GOLD INGOTS', color: '#ffc93a' },
-  dragon: { name: 'DRAGONS', color: '#ff2d55' },
-  pearl: { name: 'FLAMING PEARLS', color: '#ffd6ec' },
-  // ✨ special markers
-  envelope: { name: 'RED ENVELOPE', color: '#ff3b2f' },
-  cookie: { name: 'FORTUNE COOKIE', color: '#f2c14e' },
-  gong: { name: 'TEMPLE GONG', color: '#ffd23f' },
-  firecracker: { name: 'FIRECRACKER', color: '#ff5a1f' },
-  egg: { name: 'DRAGON EGG', color: '#ffb020' },
-  egg1: { name: 'CRACKED EGG', color: '#ffb020' },
-  wild: { name: 'BABY DRAGON WILD', color: '#3dff8a' },
-  kite: { name: 'KITE', color: '#3dafff' },
-  cat: { name: 'LUCKY CAT', color: '#ffd23f' },
-  moon: { name: 'FULL MOON', color: '#ffe6a0' },
-  panda: { name: 'LAZY PANDA', color: '#ffffff' },
-  taxman: { name: 'DRAGON TAX INSPECTOR', color: '#5ee08f' },
+// Symbols drop in over the top of the reel window and fall out of the bottom: nothing outside the
+// window's height is drawn. That's done in the shader, not with material clipping planes, so the
+// casino's warm-up compile (world.js) builds exactly the programs we draw with. (Clipping planes on
+// a material aren't counted by renderer.compile(): every symbol got compiled again, on the spot,
+// the first time you walked in. Two seconds of frozen casino.)
+const CLIP_GLSL = `if (vDrY > ${(RIG.y + TOP * RIG.k).toFixed(4)} || vDrY < ${(RIG.y - TOP * RIG.k).toFixed(4)}) discard;`;
+function windowClip(shader) {
+  shader.vertexShader = 'varying float vDrY;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n\tvDrY = (modelMatrix * vec4(transformed, 1.0)).y;');
+  shader.fragmentShader = 'varying float vDrY;\n' + shader.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n\t' + CLIP_GLSL);
+}
+const clipped = (mat) => {
+  mat.onBeforeCompile = windowClip;
+  return mat;
 };
 
-function canvas(w, h) {
+// a handful of meshes that never move apart, as one geometry (one draw instead of many)
+function mergeMeshes(meshes) {
+  const geos = meshes.map((m) => {
+    m.updateMatrix();
+    return m.geometry.clone().applyMatrix4(m.matrix);
+  });
+  const flat = geos.some((g) => !g.index);
+  const list = flat ? geos.map((g) => (g.index ? g.toNonIndexed() : g)) : geos;
+  const names = Object.keys(list[0].attributes).filter((n) => list.every((g) => g.attributes[n]));
+  for (const g of list) {
+    for (const n of Object.keys(g.attributes)) if (!names.includes(n)) g.deleteAttribute(n);
+    g.morphAttributes = {};
+  }
+  const out = mergeGeometries(list);
+  for (const g of geos) g.dispose();
+  return out;
+}
+// parts gathered per material, merged when there's more than one
+class Parts {
+  constructor() {
+    this.map = new Map();
+  }
+  add(mesh) {
+    if (!this.map.has(mesh.material)) this.map.set(mesh.material, []);
+    this.map.get(mesh.material).push(mesh);
+    return mesh;
+  }
+  into(parent) {
+    for (const [mat, ms] of this.map) parent.add(ms.length === 1 ? ms[0] : new THREE.Mesh(mergeMeshes(ms), mat));
+    this.map.clear();
+  }
+}
+
+// ---------------------------------------------------------------- 🔥 shaders, built ahead of time
+// The first time anything's drawn, its shader is compiled and the frame waits for it: the room as
+// you walk in, the hall's signs and labels as you walk back out (a tenth of a second, frozen).
+// So they're all compiled long before, while the browser's idle, a handful at a time, as they'll
+// be drawn (the scene's lights, fog and clipping planes). Then, once the graphics card says they're
+// done, each one is asked for its uniforms (the other wait on a shader's first draw), so the first
+// frame that uses them has nothing left to do.
+const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 3000 }) : setTimeout(() => fn(), 120));
+const NO_PLANES = [];
+const blank = new THREE.Scene();
+const warmCam = new THREE.PerspectiveCamera();
+let warmRT = null;
+const hasLight = (o) => {
+  let lit = false;
+  o.traverse((c) => (lit ||= !!c.isLight));
+  return lit;
+};
+/** Compile every material in `scene` (and `extra`: things that aren't in it yet but will be). */
+function warmShaders(r, scene, { planes = NO_PLANES, camera = warmCam, extra = [] } = {}) {
+  warmRT ||= new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+  const objs = [];
+  const mats = new Set();
+  // one of each: a hundred chairs sharing a material make one shader, not a hundred
+  const seen = new Set();
+  const gather = (root) =>
+    root.traverse((o) => {
+      if (!o.material) return;
+      const g = o.geometry?.attributes || {};
+      const kind = [o.isInstancedMesh, !!o.instanceColor, o.isSkinnedMesh, o.receiveShadow, !!g.color, !!g.tangent, !!o.morphTargetInfluences].map(Number).join('');
+      const key = [o.material].flat().map((m) => m.id).join() + ':' + kind;
+      for (const m of [o.material].flat()) mats.add(m);
+      if (seen.has(key)) return;
+      seen.add(key);
+      // (compile() does everything under what it's given too, and counts the lights in there on top
+      // of the scene's: a thing with children goes in as a stand-in, the same mesh without them,
+      // so one compile is one shader, not a whole dealer's worth in a single moment)
+      if (!o.children.length) objs.push(o);
+      else if (o.isMesh && !o.isInstancedMesh && !o.isSkinnedMesh && !o.morphTargetInfluences) {
+        const stand = new THREE.Mesh(o.geometry, o.material);
+        stand.receiveShadow = o.receiveShadow;
+        objs.push(stand);
+      } else if (o.isSprite) objs.push(new THREE.Sprite(o.material));
+      else if (!hasLight(o)) objs.push(o);
+    });
+  gather(scene);
+  for (const o of extra) gather(o);
+  // the clipping planes are part of a shader, and compile() uses whatever the last render set:
+  // an empty render into a 1×1 target sets ours (and draws nothing anyone sees)
+  const clip = () => {
+    const rt = r.getRenderTarget();
+    const was = r.clippingPlanes;
+    r.setRenderTarget(warmRT);
+    r.clippingPlanes = planes;
+    r.render(blank, warmCam);
+    r.clippingPlanes = was;
+    r.setRenderTarget(rt);
+  };
+  const slice = (fn) =>
+    new Promise((res, rej) =>
+      idle((d) => {
+        try {
+          res(fn(d));
+        } catch (e) {
+          rej(e);
+        }
+      }),
+    );
+  const more = (d, t0) => performance.now() - t0 < 5 && (d?.timeRemaining?.() ?? 0) > 1;
+  return (async () => {
+    try {
+      while (objs.length) {
+        await slice((d) => {
+          const t0 = performance.now();
+          clip();
+          do r.compile(objs.shift(), camera, scene);
+          while (objs.length && more(d, t0));
+        });
+      }
+      // the graphics card builds them on threads of its own: wait till it says they're done
+      const progs = () => [...new Set([...mats].map((m) => r.properties.get(m).currentProgram).filter(Boolean))];
+      // (a browser that can't say just builds them when they're first asked for their uniforms)
+      if (r.extensions.has('KHR_parallel_shader_compile'))
+        for (let i = 0; i < 100 && !progs().every((p) => p.isReady?.() ?? true); i++) await new Promise((res) => setTimeout(res, 40));
+      // (one still not done is left alone: asking it now would wait for it, right there)
+      const list = progs().filter((p) => p.isReady?.() ?? true);
+      while (list.length) {
+        await slice((d) => {
+          const t0 = performance.now();
+          do {
+            const p = list.shift();
+            p.getUniforms();
+            p.getAttributes();
+          } while (list.length && more(d, t0));
+        });
+      }
+    } catch {
+      // (a scene that won't warm just compiles the old way, when it's first drawn)
+    }
+  })();
+}
+/** Send another room's pictures up to the graphics card, one per idle moment (the ones it hasn't
+ *  got yet). Only the modest ones: a big painted canvas takes longer to send than a moment lasts,
+ *  so those still go up when the room's first drawn, the way they always did. */
+const TEX_MAX = 512 * 512;
+function warmTextures(r, scene) {
+  const list = [];
+  const seen = new Set();
+  scene.traverse((o) => {
+    for (const m of [o.material || []].flat())
+      for (const k in m) {
+        const t = m[k];
+        if (!t?.isTexture || seen.has(t)) continue;
+        seen.add(t);
+        const img = t.image;
+        if (t.isRenderTargetTexture || t.isVideoTexture || t.isCubeTexture || t.isCompressedTexture || t.version === 0) continue;
+        if (!img || img.complete === false || !(img.width * img.height <= TEX_MAX) || img.width * img.height === 0 || (t.isDataTexture && !img.data)) continue;
+        if (r.properties.get(t).__version === t.version) continue; // (it's up there already)
+        list.push(t);
+      }
+  });
+  return new Promise((done) => {
+    const step = () => {
+      const t = list.shift();
+      if (!t) return done();
+      try {
+        if (r.properties.get(t).__version !== t.version) r.initTexture(t);
+      } catch {}
+      idle(step);
+    };
+    idle(step);
+  });
+}
+// the kinds of thing that turn up in the hall later (a number over the felt, a name tag, a sign):
+// never drawn, just so their shaders are there before the real ones are
+let hallSpares = null;
+function spares() {
+  if (hallSpares) return hallSpares;
+  const map = new THREE.Texture();
+  const plane = new THREE.PlaneGeometry(1, 1);
+  const basic = (o) => new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ map, ...o }));
+  return (hallSpares = [
+    new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true })),
+    new THREE.Sprite(new THREE.SpriteMaterial({ map, alphaTest: 0.5 })),
+    basic({}),
+    basic({ side: THREE.DoubleSide }),
+    basic({ toneMapped: false }),
+    basic({ toneMapped: false, side: THREE.DoubleSide }),
+  ]);
+}
+
+// (emoji: how the side screens' win list and paytable show each one)
+export const SYMBOL_INFO = {
+  sapph: { name: 'SAPPHIRES', color: '#3d7bff', emoji: '💎' },
+  amethyst: { name: 'AMETHYSTS', color: '#b061ff', emoji: '🔮' },
+  jade: { name: 'JADE RINGS', color: '#22c46e', emoji: '🟢' },
+  amber: { name: 'AMBER HEARTS', color: '#ff8c1a', emoji: '🧡' },
+  lantern: { name: 'LANTERNS', color: '#ff3b2f', emoji: '🏮' },
+  ingot: { name: 'GOLD INGOTS', color: '#ffc93a', emoji: '🪙' },
+  dragon: { name: 'DRAGONS', color: '#ff2d55', emoji: '🐲' },
+  pearl: { name: 'FLAMING PEARLS', color: '#ffd6ec', emoji: '🔥' },
+  // ✨ special markers
+  envelope: { name: 'RED ENVELOPE', color: '#ff3b2f', emoji: '🧧' },
+  cookie: { name: 'FORTUNE COOKIE', color: '#f2c14e', emoji: '🥠' },
+  gong: { name: 'TEMPLE GONG', color: '#ffd23f', emoji: '🔔' },
+  firecracker: { name: 'FIRECRACKER', color: '#ff5a1f', emoji: '🧨' },
+  egg: { name: 'DRAGON EGG', color: '#ffb020', emoji: '🥚' },
+  egg1: { name: 'CRACKED EGG', color: '#ffb020', emoji: '🐣' },
+  wild: { name: 'BABY DRAGON WILD', color: '#3dff8a', emoji: '🐉' },
+  kite: { name: 'KITE', color: '#3dafff', emoji: '🪁' },
+  cat: { name: 'LUCKY CAT', color: '#ffd23f', emoji: '🐱' },
+  moon: { name: 'FULL MOON', color: '#ffe6a0', emoji: '🌕' },
+  panda: { name: 'LAZY PANDA', color: '#ffffff', emoji: '🐼' },
+  taxman: { name: 'DRAGON TAX INSPECTOR', color: '#5ee08f', emoji: '🧾' },
+};
+
+// soft: painted by the processor, not the graphics card. For the big screens: sending a 1024²
+// picture the card painted back up to the card as a texture meant fetching it back first, and
+// that's a sixteenth of a second with the page stood still. One painted in memory just goes up.
+function canvas(w, h, soft = false) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  return [c, c.getContext('2d')];
+  return [c, c.getContext('2d', soft ? { willReadFrequently: true } : undefined)];
 }
+// (a canvas does its painting later, when it's next needed: this makes it happen now, in this moment)
+const flush = (g) => g.getImageData(0, 0, 1, 1);
 const tex = (c) => {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -146,52 +352,70 @@ const REEL_THEMES = [
   { bg: ['#2a1400', '#a0480a'], syms: ['🐯', '🔥', '💰', '👑', '🐅', '💎', '⚡', '🎰'] },
 ];
 const BANK_NAMES = ['LUCKY 7s', 'FORTUNE PANDA', 'TIGER CASH', 'JADE EMPEROR', 'MOON CAT', 'GOLDEN KOI', 'CHERRY BOMB', 'FIRE OX', 'PEARL PALACE', '88 FORTUNES', 'DIAMOND DAVE', 'LOTUS GOLD'];
-// a machine's reels: 3 columns of 8 symbols, looped; its screen shows 3 rows and scrolls to spin
-function reelStrip({ bg, syms }) {
-  const [c, g] = canvas(384, 1024);
-  const gr = g.createLinearGradient(0, 0, 384, 0);
-  gr.addColorStop(0, bg[0]);
-  gr.addColorStop(0.5, bg[1]);
-  gr.addColorStop(1, bg[0]);
-  g.fillStyle = gr;
-  g.fillRect(0, 0, 384, 1024);
-  g.font = `92px ${EMOJI}`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  for (let col = 0; col < 3; col++) for (let r = 0; r < 8; r++) g.fillText(syms[(r + col * 3) % 8], 64 + col * 128, 68 + r * 128);
-  g.fillStyle = 'rgba(255,200,90,0.6)';
-  g.fillRect(126, 0, 4, 1024);
-  g.fillRect(254, 0, 4, 1024);
+// every machine's reels in one picture: a strip per theme, side by side, each 3 columns of 8
+// symbols looped top to bottom. A screen shows 3 rows of its strip and scrolls to spin.
+const STRIP = { w: 192, h: 512 };
+function reelAtlas() {
+  const { w, h } = STRIP;
+  const [c, g] = canvas(w * REEL_THEMES.length, h);
+  const cell = w / 3;
+  REEL_THEMES.forEach(({ bg, syms }, i) => {
+    const x0 = i * w;
+    const gr = g.createLinearGradient(x0, 0, x0 + w, 0);
+    gr.addColorStop(0, bg[0]);
+    gr.addColorStop(0.5, bg[1]);
+    gr.addColorStop(1, bg[0]);
+    g.fillStyle = gr;
+    g.fillRect(x0, 0, w, h);
+    g.font = `${Math.round(cell * 0.72)}px ${EMOJI}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    for (let col = 0; col < 3; col++) for (let r = 0; r < 8; r++) g.fillText(syms[(r + col * 3) % 8], x0 + cell / 2 + col * cell, cell * 0.53 + r * cell);
+    g.fillStyle = 'rgba(255,200,90,0.6)';
+    g.fillRect(x0 + cell - 1, 0, 2, h);
+    g.fillRect(x0 + 2 * cell - 1, 0, 2, h);
+  });
   const t = tex(c);
   t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(1, 3 / 8);
   return t;
 }
-// the lit sign on top of a machine
-function signTexture(name, color) {
-  const [c, g] = canvas(512, 192);
-  const gr = g.createLinearGradient(0, 0, 0, 192);
-  gr.addColorStop(0, '#2a0a24');
-  gr.addColorStop(1, '#0c0410');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, 512, 192);
-  g.lineWidth = 8;
-  g.strokeStyle = '#ffc53a';
-  roundRect(g, 8, 8, 496, 176, 24);
-  g.stroke();
-  g.font = '900 64px Cinzel, Georgia, serif';
-  const size = Math.min(64, (64 * 450) / g.measureText(name).width);
-  g.font = `900 ${size}px Cinzel, Georgia, serif`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.shadowColor = color;
-  g.shadowBlur = 22;
-  g.fillStyle = '#fff6e0';
-  g.fillText(name, 256, 100);
-  g.shadowBlur = 0;
-  g.lineWidth = 2;
-  g.strokeStyle = color;
-  g.strokeText(name, 256, 100);
+// every machine's lit sign, in one picture (2 across, 6 down)
+const SIGN = { w: 384, h: 144, cols: 2, rows: 6 };
+function signAtlas(names, colors) {
+  const { w, h, cols, rows } = SIGN;
+  const [c, g] = canvas(w * cols, h * rows);
+  names.forEach((name, i) => {
+    const x = (i % cols) * w;
+    const y = Math.floor(i / cols) * h;
+    const color = colors[i % colors.length];
+    const gr = g.createLinearGradient(0, y, 0, y + h);
+    gr.addColorStop(0, '#2a0a24');
+    gr.addColorStop(1, '#0c0410');
+    g.fillStyle = gr;
+    g.fillRect(x, y, w, h);
+    g.lineWidth = 6;
+    g.strokeStyle = '#ffc53a';
+    roundRect(g, x + 6, y + 6, w - 12, h - 12, 18);
+    g.stroke();
+    g.font = `900 48px ${SERIF}`;
+    const size = Math.min(48, (48 * (w - 46)) / g.measureText(name).width);
+    g.font = `900 ${size}px ${SERIF}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    // a neon glow without shadowBlur (that's the slow bit of painting text): fat soft strokes
+    g.strokeStyle = color;
+    g.globalAlpha = 0.25;
+    g.lineWidth = 14;
+    g.strokeText(name, x + w / 2, y + h * 0.53);
+    g.globalAlpha = 0.5;
+    g.lineWidth = 7;
+    g.strokeText(name, x + w / 2, y + h * 0.53);
+    g.globalAlpha = 1;
+    g.fillStyle = '#fff6e0';
+    g.fillText(name, x + w / 2, y + h * 0.53);
+    g.lineWidth = 1.5;
+    g.strokeText(name, x + w / 2, y + h * 0.53);
+  });
   return tex(c);
 }
 // Dragon Rush's belly glass, under the deck
@@ -279,39 +503,23 @@ function carpetTexture(anisotropy = 8) {
 }
 
 // ---------------------------------------------------------------- symbols
-function buildSymbols(clip) {
-  const phys = (o) => new THREE.MeshPhysicalMaterial({ clippingPlanes: clip, envMapIntensity: 1.4, ...o });
+function buildSymbols() {
+  const phys = (o) => clipped(new THREE.MeshPhysicalMaterial({ envMapIntensity: 1.4, ...o }));
   const gold = phys({ color: 0xffc53a, metalness: 1, roughness: 0.2, clearcoat: 0.6 });
-  const label = makeLabel(clip);
+  const label = makeLabel();
   const T = {};
-  // the still parts that share a material are welded into one mesh (a lantern's nine bits are two
-  // draws, not nine: 49 symbols on the board add up); named parts move on their own, so they stay
+  // a symbol's parts: the ones that move on their own (named: a flame, a paw…) stay their own
+  // meshes, the rest are merged per material (a lantern was nine draws, now it's two)
   const group = (...parts) => {
     const g = new THREE.Group();
-    const same = new Map();
+    const merge = new Parts();
     for (const [geo, mat, fn] of parts) {
       const m = new THREE.Mesh(geo, mat);
       fn?.(m);
-      if (m.name) {
-        g.add(m);
-        continue;
-      }
-      if (!same.has(mat)) same.set(mat, []);
-      same.get(mat).push(m);
+      if (m.name) g.add(m);
+      else merge.add(m);
     }
-    for (const [mat, ms] of same) {
-      const keys = (x) => `${!!x.index}|${Object.keys(x.attributes).sort()}`;
-      if (ms.length > 1 && ms.every((m) => keys(m.geometry) === keys(ms[0].geometry))) {
-        const geos = ms.map((m) => (m.updateMatrix(), m.geometry.clone().applyMatrix4(m.matrix)));
-        const merged = mergeGeometries(geos);
-        geos.forEach((x) => x.dispose());
-        if (merged) {
-          g.add(new THREE.Mesh(merged, mat));
-          continue;
-        }
-      }
-      ms.forEach((m) => g.add(m));
-    }
+    merge.into(g);
     return g;
   };
 
@@ -393,7 +601,7 @@ function buildSymbols(clip) {
     g.textBaseline = 'middle';
     g.fillText('🐲', 128, 140);
     const ft = tex(c);
-    const face = new THREE.MeshStandardMaterial({ map: ft, roughness: 0.4, emissive: 0xffffff, emissiveMap: ft, emissiveIntensity: 0.35, clippingPlanes: clip });
+    const face = clipped(new THREE.MeshStandardMaterial({ map: ft, roughness: 0.4, emissive: 0xffffff, emissiveMap: ft, emissiveIntensity: 0.35 }));
     const disc = new THREE.CircleGeometry(0.41, 48);
     const side = new THREE.CylinderGeometry(0.43, 0.43, 0.14, 48, 1, true);
     side.rotateX(Math.PI / 2);
@@ -418,23 +626,23 @@ function buildSymbols(clip) {
     fl.addColorStop(1, 'rgba(255,0,0,0)');
     fg.fillStyle = fl;
     fg.fillRect(0, 0, 128, 128);
-    const flame = new THREE.MeshBasicMaterial({ map: tex(fc), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, clippingPlanes: clip });
+    const flame = clipped(new THREE.MeshBasicMaterial({ map: tex(fc), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     T.pearl = group(
       [new THREE.PlaneGeometry(1.1, 1.25), flame, (m) => ((m.position.set(0, 0.08, -0.25)), (m.name = 'flame'))],
       [pearl, mat],
       label('SCATTER'),
     );
   }
-  buildMarkers(T, { clip, phys, gold, group, label });
+  buildMarkers(T, { phys, gold, group, label });
   return T;
 }
 
 // the little tag under a special symbol (SCATTER, WILD, BOOM…)
 const LABEL_GEO = new THREE.PlaneGeometry(0.95, 0.24);
-function makeLabel(clip) {
+function makeLabel() {
   return (text, { top = '#fff6c0', bottom = '#ffb020', stroke = '#5a0510', y = -0.36 } = {}) => {
     const [lc, lg] = canvas(256, 64);
-    const mat = new THREE.MeshBasicMaterial({ map: tex(lc), transparent: true, depthWrite: false, clippingPlanes: clip });
+    const mat = clipped(new THREE.MeshBasicMaterial({ map: tex(lc), transparent: true, depthWrite: false }));
     const draw = () => {
       lg.clearRect(0, 0, 256, 64);
       lg.font = '900 40px Cinzel, Georgia, serif';
@@ -459,14 +667,14 @@ function makeLabel(clip) {
 }
 
 // ---------------------------------------------------------------- ✨ special markers
-function buildMarkers(T, { clip, phys, gold, group, label }) {
-  const std = (o) => new THREE.MeshStandardMaterial({ clippingPlanes: clip, ...o });
+function buildMarkers(T, { phys, gold, group, label }) {
+  const std = (o) => clipped(new THREE.MeshStandardMaterial(o));
   const faceTex = (w, h, draw) => {
     const [c, g] = canvas(w, h);
     draw(g, w, h);
     return tex(c);
   };
-  const glowMat = (inner) => new THREE.MeshBasicMaterial({ map: glowTexture(inner), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, clippingPlanes: clip, toneMapped: false });
+  const glowMat = (inner) => clipped(new THREE.MeshBasicMaterial({ map: glowTexture(inner), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
   const black = std({ color: 0x141414, roughness: 0.5 });
   const white = phys({ color: 0xfaf6f0, roughness: 0.35, clearcoat: 0.6 });
 
@@ -613,14 +821,15 @@ function buildMarkers(T, { clip, phys, gold, group, label }) {
         g.stroke();
       }
     };
+    // (one glow picture for both: a whole egg just doesn't light it up, and both share a shader)
+    const glow = faceTex(512, 256, (g, w, h) => {
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, w, h);
+      cracks(g, w, h);
+    });
     const egg = (cracked) => {
       const map = faceTex(512, 256, (g, w, h) => {
         scales(g, w, h);
-        if (cracked) cracks(g, w, h);
-      });
-      const glow = faceTex(512, 256, (g, w, h) => {
-        g.fillStyle = '#000';
-        g.fillRect(0, 0, w, h);
         if (cracked) cracks(g, w, h);
       });
       const mat = phys({ map, roughness: 0.3, clearcoat: 1, emissive: 0xffffff, emissiveMap: glow, emissiveIntensity: cracked ? 2.4 : 0 });
@@ -675,9 +884,10 @@ function buildMarkers(T, { clip, phys, gold, group, label }) {
     const B = [0, -0.34];
     const L = [-0.3, 0.08];
     const spar = std({ color: 0x6a3a14, roughness: 0.7 });
+    const bows = [0xffd23f, 0xff3d6a, 0x3dafff].map((color) => phys({ color, roughness: 0.4 }));
     const tail = group(
-      ...[0, 1, 2].map((i) => [new THREE.ConeGeometry(0.05, 0.1, 8).rotateZ(Math.PI / 2), phys({ color: [0xffd23f, 0xff3d6a, 0x3dafff][i], roughness: 0.4 }), (m) => m.position.set(0.02 + i * 0.05, -0.1 - i * 0.12, 0)]),
-      ...[0, 1, 2].map((i) => [new THREE.ConeGeometry(0.05, 0.1, 8).rotateZ(-Math.PI / 2), phys({ color: [0xffd23f, 0xff3d6a, 0x3dafff][i], roughness: 0.4 }), (m) => m.position.set(-0.08 + i * 0.05, -0.1 - i * 0.12, 0)]),
+      ...[0, 1, 2].map((i) => [new THREE.ConeGeometry(0.05, 0.1, 8).rotateZ(Math.PI / 2), bows[i], (m) => m.position.set(0.02 + i * 0.05, -0.1 - i * 0.12, 0)]),
+      ...[0, 1, 2].map((i) => [new THREE.ConeGeometry(0.05, 0.1, 8).rotateZ(-Math.PI / 2), bows[i], (m) => m.position.set(-0.08 + i * 0.05, -0.1 - i * 0.12, 0)]),
     );
     tail.name = 'tail';
     tail.position.y = -0.34;
@@ -780,19 +990,20 @@ function buildMarkers(T, { clip, phys, gold, group, label }) {
   // 🐼 sleepy panda head, Zzz floating off it
   {
     const patch = new THREE.SphereGeometry(1, 14, 10);
-    const zzz = new THREE.MeshBasicMaterial({
-      map: faceTex(128, 64, (g) => {
-        g.font = '900 44px Georgia, serif';
-        g.fillStyle = '#ffffff';
-        g.strokeStyle = '#1a2a5a';
-        g.lineWidth = 6;
-        g.strokeText('Zz', 30, 48);
-        g.fillText('Zz', 30, 48);
+    const zzz = clipped(
+      new THREE.MeshBasicMaterial({
+        map: faceTex(128, 64, (g) => {
+          g.font = '900 44px Georgia, serif';
+          g.fillStyle = '#ffffff';
+          g.strokeStyle = '#1a2a5a';
+          g.lineWidth = 6;
+          g.strokeText('Zz', 30, 48);
+          g.fillText('Zz', 30, 48);
+        }),
+        transparent: true,
+        depthWrite: false,
       }),
-      transparent: true,
-      depthWrite: false,
-      clippingPlanes: clip,
-    });
+    );
     T.panda = group(
       [new THREE.SphereGeometry(0.3, 28, 20).scale(1.05, 0.92, 0.9), white],
       [new THREE.SphereGeometry(0.1, 14, 10), black, (m) => m.position.set(-0.23, 0.23, -0.02)],
@@ -859,14 +1070,405 @@ function buildMarkers(T, { clip, phys, gold, group, label }) {
   }
 }
 
+// ---------------------------------------------------------------- the screens' pictures
+// (painted without shadowBlur: a blurred shadow on big text is the slow part of a canvas)
+
+// the multiplier spots' picture: 8 × 4 tiles; each spot says which tile it shows (aTile) and how
+// faded it is (aAlpha)
+const SPOT_COLS = 8;
+const SPOT_ROWS = 4;
+function spotShader(sh) {
+  sh.vertexShader =
+    'attribute float aTile;\nattribute float aAlpha;\nvarying float vSpotA;\n' +
+    sh.vertexShader.replace(
+      '#include <uv_vertex>',
+      `#include <uv_vertex>\n\tvMapUv = (vMapUv + vec2(mod(aTile, ${SPOT_COLS}.0), ${SPOT_ROWS - 1}.0 - floor(aTile / ${SPOT_COLS}.0))) / vec2(${SPOT_COLS}.0, ${SPOT_ROWS}.0);\n\tvSpotA = aAlpha;`,
+    );
+  sh.fragmentShader = 'varying float vSpotA;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n\tdiffuseColor.a *= vSpotA;');
+}
+// overshoots a little, then settles (a slam landing)
+const easeBack = (u) => 1 + 2.70158 * (u - 1) ** 3 + 1.70158 * (u - 1) ** 2;
+const GOLD_FILL = 'gold-gradient';
+const fillFor = (g, fill, y, px) => {
+  if (fill !== GOLD_FILL) return fill;
+  const gr = g.createLinearGradient(0, y - px / 2, 0, y + px / 2);
+  gr.addColorStop(0, '#fffbe0');
+  gr.addColorStop(0.45, '#ffe07a');
+  gr.addColorStop(1, '#ff9a1a');
+  return gr;
+};
+// chunky outlined text, shrunk to fit: a drop shadow, the outline, then the fill
+function bigText(g, text, x, y, maxW, px, fill = '#ffffff', stroke = '#5a0a1a', lw = 10, font = SERIF, weight = 900) {
+  g.font = `${weight} ${px}px ${font}`;
+  const w = g.measureText(text).width;
+  if (w > maxW) {
+    px = Math.max(10, Math.floor((px * maxW) / w));
+    g.font = `${weight} ${px}px ${font}`;
+  }
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.fillStyle = 'rgba(0,0,0,0.45)';
+  g.fillText(text, x, y + px * 0.08);
+  if (lw) {
+    g.lineWidth = (lw * px) / 100;
+    g.strokeStyle = stroke;
+    g.strokeText(text, x, y);
+  }
+  g.fillStyle = fillFor(g, fill, y, px);
+  g.fillText(text, x, y);
+  return px;
+}
+// words into lines that fit maxW (with the font already set)
+function wrapLines(g, text, maxW) {
+  const lines = [];
+  let line = '';
+  for (const word of String(text).split(/\s+/)) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && g.measureText(next).width > maxW) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// 🎆 the bonus screen (its big number is a picture of its own, in front, so it can count up)
+const EPIC_THEME = {
+  base: ['#6a0a52', '#1a0420', '#ff4fa0'],
+  super: ['#7a4a00', '#2a1000', '#ffd23f'],
+  retrigger: ['#7a1a00', '#2a0400', '#ff8a1a'],
+  summary: ['#0a4a2a', '#021a10', '#3dff8a'],
+};
+// what a bonus screen's picture depends on (the big number is painted on its own)
+const epicKey = (o) => JSON.stringify([o.kicker, o.medal, o.title, o.sub, o.button, o.theme]);
+function paintEpic(g, w, h, o) {
+  for (const step of epicSteps(g, w, h, o)) step();
+}
+// …a piece at a time (so painting one ahead can be spread over a few idle moments)
+function epicSteps(g, w, h, o) {
+  return [
+    () => {
+      glassPanel(g, w, h, EPIC_THEME[(o.theme || '').split(' ')[0]] || EPIC_THEME.base);
+      if (o.kicker) bigText(g, o.kicker, w / 2, 130, w - 170, 58, '#fff3b0', '#5a0a1a', 12);
+    },
+    () => {
+      g.font = `190px ${EMOJI}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = '#ffffff';
+      g.fillText(o.medal || '🐉', w / 2, 330);
+    },
+    () => bigText(g, o.title || '', w / 2, 535, w - 130, 120, GOLD_FILL, '#5a0a1a', 14),
+    () => epicFoot(g, w, o),
+  ];
+}
+function epicFoot(g, w, o) {
+  let y = 795;
+  for (const line of o.sub || []) {
+    bigText(g, line, w / 2, y, w - 150, 44, '#ffffff', '#3a0420', 12, 'system-ui, sans-serif', 800);
+    y += 58;
+  }
+  if (o.button) {
+    const bw = 400;
+    const pill = g.createLinearGradient(0, 905, 0, 985);
+    pill.addColorStop(0, '#fff3b0');
+    pill.addColorStop(1, '#ffc233');
+    g.fillStyle = pill;
+    roundRect(g, w / 2 - bw / 2, 905, bw, 80, 40);
+    g.fill();
+    g.lineWidth = 5;
+    g.strokeStyle = '#7a3a00';
+    g.stroke();
+    bigText(g, o.button, w / 2, 947, bw - 60, 46, '#3a1a00', '#fff3b0', 0);
+  }
+}
+
+// 💥 a slam across the reels
+const BANNER_THEME = {
+  combo: { fill: '#ffffff', stroke: '#7a1a00', band: 'rgba(110,20,0,0.62)', small: '#ffd23f' },
+  free: { fill: '#b6ffcf', stroke: '#064d22', band: 'rgba(0,60,25,0.62)', small: '#ffffff' },
+  dragon: { fill: GOLD_FILL, stroke: '#5a0a1a', band: 'rgba(70,0,30,0.7)', small: '#ffd23f' },
+  win: { fill: GOLD_FILL, stroke: '#5a0a1a', band: 'rgba(70,0,50,0.66)', small: '#ffffff' },
+};
+function paintBanner(g, w, h, o) {
+  g.clearRect(0, 0, w, h);
+  if (o.theme === 'receipt') {
+    // 🧾 a till receipt, rather than a slam
+    g.fillStyle = '#fbfaf4';
+    roundRect(g, w / 2 - 300, 6, 600, h - 12, 12);
+    g.fill();
+    g.fillStyle = '#333333';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = 'bold 34px monospace';
+    g.fillText(o.small || '', w / 2, 40);
+    g.fillRect(w / 2 - 260, 64, 520, 3);
+    g.font = '28px monospace';
+    g.textAlign = 'left';
+    (o.lines || []).forEach((line, i) => g.fillText(line, w / 2 - 250, 100 + i * 40));
+    if (o.em) {
+      g.textAlign = 'center';
+      g.font = 'italic 24px Georgia, serif';
+      g.fillText(o.em, w / 2, h - 36);
+    }
+    return;
+  }
+  const T = BANNER_THEME[o.theme] || BANNER_THEME.combo;
+  const band = g.createLinearGradient(0, 0, 0, h);
+  band.addColorStop(0, 'rgba(0,0,0,0)');
+  band.addColorStop(0.2, T.band);
+  band.addColorStop(0.8, T.band);
+  band.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = band;
+  roundRect(g, 10, 0, w - 20, h, 60);
+  g.fill();
+  if (o.small) bigText(g, o.small, w / 2, 48, w - 100, 40, T.small, '#3a0400', 14);
+  if (o.lines) {
+    // (the absurd ones: a number too long for one line)
+    o.lines.forEach((line, i) => bigText(g, line, w / 2, 118 + i * 74, w - 70, 64, T.fill, T.stroke, 12));
+    return;
+  }
+  bigText(g, o.big || '', w / 2, o.em ? 160 : 180, w - 80, 132, T.fill, T.stroke, 13);
+  if (o.em) bigText(g, o.em, w / 2, 272, w - 120, 42, '#ffd23f', '#3a0400', 14);
+}
+
+// a little caption floating off the reels: a win, CRACK!, +2 SPINS, a fortune on a slip of paper
+function paintPop(g, w, h, o) {
+  g.clearRect(0, 0, w, h);
+  if (o.theme === 'fortune' || o.theme === 'small') {
+    g.fillStyle = '#fffdf2';
+    roundRect(g, 10, 14, w - 20, h - 28, 14);
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = '#c0182a';
+    g.stroke();
+    g.fillStyle = '#7a0a14';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    let px = 32;
+    let lines;
+    do {
+      g.font = `italic 600 ${px}px Georgia, serif`;
+      lines = wrapLines(g, o.text, w - 60);
+    } while (lines.length * px * 1.15 > h - 44 && (px -= 3) > 12);
+    lines.forEach((line, i) => g.fillText(line, w / 2, h / 2 + (i - (lines.length - 1) / 2) * px * 1.15));
+    return;
+  }
+  const fill = o.theme === 'good' ? '#7dffb0' : o.theme === 'mult' ? GOLD_FILL : '#ffffff';
+  const stroke = o.theme === 'good' ? '#053a1c' : '#5a0a1a';
+  if (o.sub) {
+    bigText(g, o.text, w / 2, 58, w - 30, 88, fill, stroke, 14);
+    bigText(g, o.sub, w / 2, 128, w - 60, 42, '#ffd23f', '#3a0400', 14);
+  } else bigText(g, o.text, w / 2, h / 2, w - 30, o.theme === 'big' ? 96 : 84, fill, stroke, 14);
+}
+
+// the glass's frame: a glowing panel with a gold rim (the bonus screens, the buy menu, the paytable)
+function glassPanel(g, w, h, [mid, edge, glow]) {
+  g.clearRect(0, 0, w, h);
+  const bg = g.createRadialGradient(w / 2, h * 0.42, 40, w / 2, h / 2, w * 0.72);
+  bg.addColorStop(0, mid);
+  bg.addColorStop(1, edge);
+  g.globalAlpha = 0.94;
+  g.fillStyle = bg;
+  roundRect(g, 18, 18, w - 36, h - 36, 70);
+  g.fill();
+  g.globalAlpha = 1;
+  g.lineWidth = 16;
+  g.strokeStyle = '#ffd76a';
+  g.stroke();
+  g.lineWidth = 5;
+  g.strokeStyle = glow;
+  roundRect(g, 46, 46, w - 92, h - 92, 52);
+  g.stroke();
+}
+// a pill-shaped button on the glass
+function pill(g, x, y, w, h, top, bottom, edge, r = h / 2) {
+  const gr = g.createLinearGradient(0, y, 0, y + h);
+  gr.addColorStop(0, top);
+  gr.addColorStop(1, bottom);
+  g.fillStyle = gr;
+  roundRect(g, x, y, w, h, r);
+  g.fill();
+  g.lineWidth = 5;
+  g.strokeStyle = edge;
+  g.stroke();
+}
+// words with <b>bold</b> bits in them, wrapped to maxW: one list of runs per line
+function richLines(g, html, maxW, font, boldFont) {
+  const lines = [[]];
+  let x = 0;
+  let bold = false;
+  for (const part of String(html).split(/(<\/?b>)/)) {
+    if (part === '<b>' || part === '</b>') {
+      bold = part === '<b>';
+      continue;
+    }
+    for (const word of part.split(/(\s+)/)) {
+      if (!word) continue;
+      g.font = bold ? boldFont : font;
+      const space = /^\s+$/.test(word);
+      const t = space ? ' ' : word;
+      const w = g.measureText(t).width;
+      const line = lines[lines.length - 1];
+      if (space) {
+        if (x > 0) line.push({ t, b: bold, w });
+        x += x > 0 ? w : 0;
+        continue;
+      }
+      if (x > 0 && x + w > maxW) {
+        if (line[line.length - 1]?.t === ' ') line.pop();
+        lines.push([]);
+        x = 0;
+      }
+      lines[lines.length - 1].push({ t, b: bold, w });
+      x += w;
+    }
+  }
+  return lines.filter((l) => l.length);
+}
+function drawRich(g, lines, x, y, lh, font, boldFont, color, boldColor) {
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  for (const line of lines) {
+    let cx = x;
+    for (const r of line) {
+      g.font = r.b ? boldFont : font;
+      g.fillStyle = r.b ? boldColor : color;
+      g.fillText(r.t, cx, y);
+      cx += r.w;
+    }
+    y += lh;
+  }
+  return y;
+}
+const SANS = 'system-ui, sans-serif';
+
+// 💸 the buy menu, on the reel glass: o = { bet, opts: [{ id, name, blurb, price, off, super }] }.
+// Gives back where its buttons are (canvas pixels), for a tap on the glass.
+function paintBuy(g, w, h, o) {
+  glassPanel(g, w, h, EPIC_THEME.base);
+  bigText(g, '💸 BUY BONUS 💸', w / 2, 122, w - 200, 74, GOLD_FILL, '#5a0a1a', 12);
+  bigText(g, `YOUR BET ${o.bet} · TAP ONE`, w / 2, 196, w - 240, 34, '#ffe8f4', '#3a0420', 10, SANS, 800);
+  const hits = [];
+  o.opts.forEach((b, i) => {
+    const x = 92;
+    const bw = w - 184;
+    const y = 238 + i * 304;
+    const bh = 276;
+    pill(g, x, y, bw, bh, b.super ? '#ffe07a' : '#e0344f', b.super ? '#c2410c' : '#6a0620', b.super ? '#ffffff' : '#ffd76a', 60);
+    bigText(g, b.name, w / 2, y + 62, bw - 90, 62, '#ffffff', '#5a0414', 12);
+    g.font = `700 31px ${SANS}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = b.super ? '#3a1400' : '#ffe8f0';
+    // (one you can't afford says so where its blurb would be, not on top of it)
+    if (!b.off)
+      wrapLines(g, b.blurb, bw - 130)
+        .slice(0, 2)
+        .forEach((line, j) => g.fillText(line, w / 2, y + 122 + j * 40));
+    const pw = 400;
+    pill(g, w / 2 - pw / 2, y + bh - 86, pw, 64, '#fff3b0', '#ffc233', '#7a3a00');
+    bigText(g, b.price, w / 2, y + bh - 53, pw - 50, 46, '#3a1a00', '#fff3b0', 0);
+    if (b.off) {
+      g.fillStyle = 'rgba(24, 0, 18, 0.66)';
+      roundRect(g, x, y, bw, bh, 60);
+      g.fill();
+      bigText(g, 'NOT ENOUGH CREDIT', w / 2, y + bh / 2, bw - 120, 50, '#ffb0c8', '#2a0010', 12);
+    }
+    hits.push({ id: b.id, off: !!b.off, x0: x, y0: y, x1: x + bw, y1: y + bh });
+  });
+  const bw = 440;
+  const by = 862;
+  pill(g, w / 2 - bw / 2, by, bw, 84, 'rgba(70, 8, 50, 0.95)', 'rgba(30, 2, 24, 0.95)', 'rgba(255, 255, 255, 0.7)');
+  bigText(g, '✕ NOT TODAY', w / 2, by + 43, bw - 60, 40, '#ffffff', '#2a0010', 0, SANS, 900);
+  hits.push({ id: 'back', x0: w / 2 - bw / 2, y0: by, x1: w / 2 + bw / 2, y1: by + 84 });
+  return hits;
+}
+
+// 📋 one page of the paytable, on the reel glass: o = { n, of, page } where page is
+// { type: 'pays', title, sizes, rows: [{ emoji, pays }], foot } | { type: 'list', title, items }
+// | { type: 'markers', title, items: [{ emoji, name, text }] } (text may have <b>bold</b> in it)
+function paintPay(g, w, h, o) {
+  glassPanel(g, w, h, EPIC_THEME.base);
+  const P = o.page;
+  bigText(g, P.title, w / 2, 116, w - 300, 64, GOLD_FILL, '#5a0a1a', 12);
+  const font = (px, weight = 600) => `${weight} ${px}px ${SANS}`;
+  if (P.type === 'pays') {
+    const cols = P.sizes.map((_, i) => 330 + i * 136);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = font(26, 800);
+    g.fillStyle = '#ffb0e0';
+    g.fillText('IN A CLUSTER →', 170, 196);
+    P.sizes.forEach((n, i) => bigText(g, n, cols[i], 196, 120, 36, '#ffb0e0', '#3a0420', 8, SANS, 900));
+    P.rows.forEach((row, i) => {
+      const y = 262 + i * 70;
+      if (i % 2 === 0) {
+        g.fillStyle = 'rgba(255, 255, 255, 0.07)';
+        roundRect(g, 90, y - 32, w - 180, 64, 18);
+        g.fill();
+      }
+      g.font = `52px ${EMOJI}`;
+      g.textAlign = 'center';
+      g.fillStyle = '#ffffff';
+      g.fillText(row.emoji, 170, y + 2);
+      row.pays.forEach((v, j) => bigText(g, String(v), cols[j], y, 126, 38, j === row.pays.length - 1 ? '#ffe07a' : '#ffffff', '#3a0420', 8, SANS, 900));
+    });
+    const lines = richLines(g, P.foot, w - 220, font(32), font(32, 900));
+    drawRich(g, lines, 110, 262 + P.rows.length * 70 + 34, 42, font(32), font(32, 900), '#ffe8f4', '#ffd23f');
+  } else if (P.type === 'list') {
+    let y = 210;
+    for (const item of P.items) {
+      const lines = richLines(g, item, w - 260, font(31), font(31, 900));
+      g.font = font(31, 900);
+      g.fillStyle = '#ffd23f';
+      g.textAlign = 'left';
+      g.fillText('•', 104, y);
+      y = drawRich(g, lines, 136, y, 42, font(31), font(31, 900), '#ffe8f4', '#ffd23f') + 16;
+    }
+  } else {
+    P.items.forEach((it, i) => {
+      const y = 196 + i * 250;
+      g.font = `96px ${EMOJI}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = '#ffffff';
+      g.fillText(it.emoji, 160, y + 86);
+      g.textAlign = 'left';
+      g.font = `900 40px ${SERIF}`;
+      g.fillStyle = '#fff3b0';
+      g.fillText(it.name, 250, y + 24, w - 320);
+      drawRich(g, richLines(g, it.text, w - 330, font(30), font(30, 900)), 250, y + 76, 40, font(30), font(30, 900), '#ffe8f4', '#ffd23f');
+    });
+  }
+  // a ✕ in the corner, and where you are
+  g.fillStyle = 'rgba(30, 2, 24, 0.9)';
+  g.beginPath();
+  g.arc(w - 112, 112, 46, 0, Math.PI * 2);
+  g.fill();
+  g.lineWidth = 5;
+  g.strokeStyle = '#ffd76a';
+  g.stroke();
+  bigText(g, '✕', w - 112, 114, 60, 50, '#ffffff', '#2a0010', 0, SANS, 900);
+  bigText(g, `${o.n} / ${o.of} · TAP THE GLASS OR ⓘ: NEXT PAGE`, w / 2, h - 78, w - 200, 28, '#ffb0e0', '#2a0010', 0, SANS, 800);
+  return [
+    { id: 'close', x0: w - 172, y0: 52, x1: w - 52, y1: 172 },
+    { id: 'next', x0: 0, y0: 0, x1: w, y1: h },
+  ];
+}
+
 // ---------------------------------------------------------------- the machine
 export class DragonRush3D {
   /** free: you're in the room in first person (room3d.js), and the game's view is your eyes on the stool */
-  constructor(container, { slotEl, onLeverDown, onLeverUp, free = false }) {
+  constructor(container, { slotEl, onLeverDown, onLeverUp, onScreenTap, onMenuTap, free = false }) {
     this.container = container;
     this.slotEl = slotEl;
     this.onLeverDown = onLeverDown;
     this.onLeverUp = onLeverUp;
+    this.onScreenTap = onScreenTap;
+    this.onMenuTap = onMenuTap;
     this.free = free;
     this.speed = 1;
 
@@ -913,16 +1515,14 @@ export class DragonRush3D {
     this.rig.position.set(0, RIG.y, 0);
     this.scene.add(this.rig);
     this.rig.updateMatrixWorld();
-    // symbols are clipped to the window, so they fall in from the top edge like real tumbles
-    // (clipping planes are in the scene's units: the window's edges, where the rig put them)
-    this.clip = [new THREE.Plane(new THREE.Vector3(0, -1, 0), TOP), new THREE.Plane(new THREE.Vector3(0, 1, 0), TOP)].map((p) => p.applyMatrix4(this.rig.matrixWorld));
-    this.kinds = buildSymbols(this.clip);
-    // one of every symbol, far under the floor where it's never drawn: the casino compiles their
-    // shaders with the room's (world.js warm()), not on the spin a rare marker first lands
-    const warmup = new THREE.Group();
-    for (const k of Object.values(this.kinds)) warmup.add(k.clone());
-    warmup.position.y = -1e4;
-    this.scene.add(warmup);
+    // symbols are clipped to the window (windowClip), so they fall in from the top edge like real tumbles
+    this.kinds = buildSymbols();
+    // one of every symbol on a shelf nobody ever sees: the casino's warm-up compiles walk the whole
+    // scene, so the firecracker's shader is ready long before the first firecracker lands
+    this.shelf = new THREE.Group();
+    this.shelf.visible = false;
+    for (const id of Object.keys(this.kinds)) this.shelf.add(this.kinds[id].clone());
+    this.rig.add(this.shelf);
 
     this.inCasino = !!wing;
     this.buildSky();
@@ -932,6 +1532,7 @@ export class DragonRush3D {
     this.buildSparks();
     this.buildLever();
     this.buildRoom();
+    this.buildScreens();
 
     this.board = new THREE.Group();
     this.rig.add(this.board);
@@ -951,6 +1552,19 @@ export class DragonRush3D {
     });
     // the lever: press to pull, hold it down for turbo
     renderer.domElement.addEventListener('pointerdown', (e) => {
+      // the cabinet's screen saying "FREE SPINS!": a tap on it is the START button
+      if (this.epicOn && this.hitsScreen(e)) {
+        e.preventDefault();
+        this.onScreenTap?.();
+        return;
+      }
+      // the buy menu or the paytable on the glass: which bit of it you touched
+      const tap = this.menuOn && this.menuAt(e);
+      if (tap) {
+        e.preventDefault();
+        this.onMenuTap?.(tap);
+        return;
+      }
       if (!this.hitsLever(e)) return;
       e.preventDefault();
       this.leverHeld = true;
@@ -980,9 +1594,68 @@ export class DragonRush3D {
     }
     new ResizeObserver(() => this.resize()).observe(wing ? worldCanvas() : container);
     this.resize();
+    this.preload();
+    // and while nobody's looking: our shaders, the other rooms' and the hall's, a few at a time, and every picture
+    // that has a first time (the fonts, the emoji, the bonus screen), so the first walk-in, the
+    // first win, the first bonus and the walk back out have nothing left to set up
+    setTimeout(() => {
+      if (wing) {
+        this.warm(() => warmShaders(renderer, this.scene, { planes: wing.planes, camera: this.camera }));
+        this.warmAround();
+      }
+      this.prepaint();
+    }, 1200);
+  }
+  // one warm-up at a time (they'd only fight over the same idle moments)
+  warm(fn) {
+    this._warming = (this._warming || Promise.resolve()).then(fn, fn);
+    return this._warming;
+  }
+  // What you'll see on the way back out: the other rooms through their archways (a room you've
+  // never looked at had its whole set of shaders built on the frame you first saw it, a tenth of a
+  // second frozen as you walked out of here) and the hall, everything in it now (things turn up in
+  // it all evening: the next time you walk in here, whatever's new out there gets done while you
+  // play). Each one as it'll be drawn: its own lights, fog and clipping. Rooms first: they're the
+  // ones across the hall, straight ahead as you leave.
+  warmAround() {
+    const W = world();
+    if (!W) return;
+    for (const w of allWings()) {
+      const room = w.room;
+      if (w === this.wing || !room?.scene) continue;
+      this.warm(() => w.room === room && warmShaders(this.renderer, room.scene, { planes: w.planes, camera: w.rc }).then(() => w.room === room && warmTextures(this.renderer, room.scene)));
+    }
+    this.warm(() => warmShaders(this.renderer, W.scene, { camera: W.camera, extra: spares() }));
+  }
+  // Every picture goes up to the graphics card a few at a time while the browser's idle, not all
+  // at once on the first frame you see the room (that was a stall as you came through the arch).
+  preload() {
+    const seen = new Set();
+    const list = [];
+    const grab = (t) => t?.isTexture && !seen.has(t) && seen.add(t) && list.push(t);
+    const walk = (o) =>
+      o.traverse((m) => {
+        for (const mat of [m.material].flat()) if (mat) for (const k of ['map', 'emissiveMap', 'alphaMap']) grab(mat[k]);
+      });
+    walk(this.scene);
+    const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 3000 }) : setTimeout(() => fn({ timeRemaining: () => 8 }), 120));
+    const step = (d) => {
+      const t0 = performance.now();
+      while (list.length && performance.now() - t0 < 6 && d.timeRemaining() > 2) {
+        try {
+          this.renderer.initTexture(list.shift());
+        } catch {}
+      }
+      if (list.length) idle(step);
+    };
+    idle(step);
   }
   /** One frame, drawn by the casino (world.js). */
   tick() {
+    // (walked in: the rooms and the hall you'll see on the way out get done while you're in here)
+    const inside = !!this.wing?.inside;
+    if (inside && !this.wasInside) setTimeout(() => this.warmAround(), 800);
+    this.wasInside = inside;
     this.frame(true);
   }
 
@@ -1021,7 +1694,19 @@ export class DragonRush3D {
     far.add(sun, disc);
     s.add(far);
 
-    // mountain ranges, far → near, with two pagodas on the middle range
+    // mountain ranges, far → near, with two pagodas on the middle range: all one mesh, coloured
+    // per vertex (five flat silhouettes were five draws)
+    const hills = [];
+    const tint = (geo, color) => {
+      const c = new THREE.Color(color);
+      const n = geo.attributes.position.count;
+      const a = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+      geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+      geo.deleteAttribute('uv');
+      geo.deleteAttribute('normal');
+      return geo;
+    };
     const ranges = [
       { z: -95, base: -6, amp: 20, color: 0xc2507e, seed: 3 },
       { z: -70, base: -9, amp: 14, color: 0x8a2468, seed: 7 },
@@ -1037,9 +1722,7 @@ export class DragonRush3D {
         sh.lineTo(x, r.base + peak);
       }
       sh.lineTo(220, -60);
-      const m = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: r.color }));
-      m.position.z = r.z;
-      far.add(m);
+      hills.push(tint(new THREE.ShapeGeometry(sh).translate(0, 0, r.z), r.color));
     }
     const pagoda = () => {
       const sh = new THREE.Shape();
@@ -1059,14 +1742,11 @@ export class DragonRush3D {
       return new THREE.ShapeGeometry(sh);
     };
     const pg = pagoda();
-    [[-40, -2, -69, 1.6], [46, -4, -69, 1.2]].forEach(([x, y, z, k]) => {
-      const m = new THREE.Mesh(pg, new THREE.MeshBasicMaterial({ color: 0x6a1a58 }));
-      m.position.set(x, y, z);
-      m.scale.setScalar(k);
-      far.add(m);
-    });
+    [[-40, -2, -69, 1.6], [46, -4, -69, 1.2]].forEach(([x, y, z, k]) => hills.push(tint(pg.clone().scale(k, k, k).translate(x, y, z), 0x6a1a58)));
+    far.add(new THREE.Mesh(mergeGeometries(hills), new THREE.MeshBasicMaterial({ vertexColors: true })));
+    for (const h of hills) h.dispose();
 
-    // clouds
+    // clouds: one instanced mesh, each its own size, tint and drift
     const [cc, cg] = canvas(256, 128);
     for (let i = 0; i < 9; i++) {
       const x = 40 + Math.random() * 176;
@@ -1078,21 +1758,20 @@ export class DragonRush3D {
       cg.fillStyle = gr;
       cg.fillRect(0, 0, 256, 128);
     }
-    const cloudTex = tex(cc);
-    // the clouds and the sky lanterns are one draw each (instanced), not one per cloud and lantern
-    const drift = (geo, mat, n, make) => {
-      const mesh = new THREE.InstancedMesh(geo, mat, n);
-      mesh.frustumCulled = false; // (they drift: a bounding sphere worked out once would go stale)
-      s.add(mesh);
-      return { mesh, list: Array.from({ length: n }, (_, i) => make(mesh, i)) };
-    };
-    this.clouds = drift(new THREE.PlaneGeometry(1, 0.5), new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, depthWrite: false, opacity: 0.55 }), 16, (mesh, i) => {
-      mesh.setColorAt(i, new THREE.Color().setHSL(0.93 + Math.random() * 0.08, 0.7, 0.75 + Math.random() * 0.2));
+    const CLOUDS = 16;
+    this.clouds = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.5), new THREE.MeshBasicMaterial({ map: tex(cc), transparent: true, depthWrite: false, opacity: 0.55 }), CLOUDS);
+    this.cloudData = [];
+    const col = new THREE.Color();
+    for (let i = 0; i < CLOUDS; i++) {
       const k = 14 + Math.random() * 22;
-      return { p: new THREE.Vector3(-90 + Math.random() * 180, -4 + Math.random() * 26, -20 - Math.random() * 60), k: new THREE.Vector3(k, k, 1), v: 0.4 + Math.random() * 0.9 };
-    });
+      this.cloudData.push({ p: new THREE.Vector3(-90 + Math.random() * 180, -4 + Math.random() * 26, -20 - Math.random() * 60), k, v: 0.4 + Math.random() * 0.9 });
+      // (a thinner cloud is a dimmer one: they were each their own opacity once)
+      this.clouds.setColorAt(i, col.setHSL(0.93 + Math.random() * 0.08, 0.7, 0.9).multiplyScalar(0.75 + Math.random() * 0.45));
+    }
+    this.clouds.frustumCulled = false;
+    s.add(this.clouds);
 
-    // rising sky lanterns
+    // rising sky lanterns: one instanced mesh too
     const [lc, lg] = canvas(64, 96);
     const lgr = lg.createRadialGradient(32, 50, 2, 32, 50, 32);
     lgr.addColorStop(0, 'rgba(255,200,80,0.9)');
@@ -1105,11 +1784,17 @@ export class DragonRush3D {
     lg.fillStyle = '#ffe08a';
     lg.fillRect(22, 28, 20, 4);
     lg.fillRect(22, 64, 20, 4);
-    const lanternTex = tex(lc);
-    this.lanterns = drift(new THREE.PlaneGeometry(0.66, 1), new THREE.MeshBasicMaterial({ map: lanternTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 44, () => {
-      const k = 0.8 + Math.random() * 1.2;
-      return { p: new THREE.Vector3(-40 + Math.random() * 80, -14 + Math.random() * 40, -8 - Math.random() * 40), k: new THREE.Vector3(k, k, k), v: 0.4 + Math.random() * 0.8, ph: Math.random() * 6 };
-    });
+    const LANTERNS = 44;
+    this.lanterns = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.66, 1), new THREE.MeshBasicMaterial({ map: tex(lc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), LANTERNS);
+    this.lanterns.frustumCulled = false;
+    this.lanternData = Array.from({ length: LANTERNS }, () => ({
+      p: new THREE.Vector3(-40 + Math.random() * 80, -14 + Math.random() * 40, -8 - Math.random() * 40),
+      k: 0.8 + Math.random() * 1.2,
+      v: 0.4 + Math.random() * 0.8,
+      ph: Math.random() * 6,
+    }));
+    s.add(this.lanterns);
+    this.updateSky(0, 0);
 
     // golden sparkles in the air
     const n = 260;
@@ -1123,6 +1808,26 @@ export class DragonRush3D {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.dust = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.22, map: glowTexture('rgba(255,240,180,1)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffd98a }));
     s.add(this.dust);
+  }
+
+  // the clouds drift, the lanterns rise (and start again at the bottom)
+  updateSky(dt, t) {
+    const m = this._sm || (this._sm = new THREE.Matrix4());
+    const one = this._q1 || (this._q1 = new THREE.Quaternion());
+    const s = this._ss || (this._ss = new THREE.Vector3());
+    this.cloudData.forEach((c, i) => {
+      c.p.x += c.v * dt * (1 + (this.boost || 0) * 3);
+      if (c.p.x > 100) c.p.x = -100;
+      this.clouds.setMatrixAt(i, m.compose(c.p, one, s.set(c.k, c.k, 1)));
+    });
+    this.clouds.instanceMatrix.needsUpdate = true;
+    this.lanternData.forEach((l, i) => {
+      l.p.y += l.v * dt;
+      l.p.x += Math.sin(t * 0.6 + l.ph) * dt * 0.3;
+      if (l.p.y > 28) l.p.y = -14;
+      this.lanterns.setMatrixAt(i, m.compose(l.p, one, s.set(l.k, l.k, l.k)));
+    });
+    this.lanterns.instanceMatrix.needsUpdate = true;
   }
 
   buildDragon() {
@@ -1191,6 +1896,7 @@ export class DragonRush3D {
 
   buildGate() {
     const s = this.rig; // (the cabinet's screen and frame: shrunk to size with the reels)
+    const parts = new Parts(); // (merged per material at the end: the gate is five draws, not thirty)
     const gold = new THREE.MeshPhysicalMaterial({ color: 0xffc53a, metalness: 1, roughness: 0.22, clearcoat: 0.5 });
     const red = new THREE.MeshPhysicalMaterial({ color: 0xb3121f, roughness: 0.35, clearcoat: 0.9, clearcoatRoughness: 0.15 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x8e0f1f, roughness: 0.45, metalness: 0.2 });
@@ -1211,10 +1917,10 @@ export class DragonRush3D {
         pg.stroke();
       }
     }
-    const panelTex = tex(pc);
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.2, W + 0.2), new THREE.MeshStandardMaterial({ map: panelTex, roughness: 0.9, emissive: 0xffffff, emissiveMap: panelTex, emissiveIntensity: 0.25 }));
+    const pt = tex(pc);
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(W + 0.2, W + 0.2), new THREE.MeshStandardMaterial({ map: pt, roughness: 0.9, emissive: 0xffffff, emissiveMap: pt, emissiveIntensity: 0.25 }));
     panel.position.z = -0.62;
-    s.add(panel);
+    parts.add(panel);
 
     const ring = (ow, iw, depth, mat, z, bevel = 0.06) => {
       const sh = roundShape(ow, ow, 0.35);
@@ -1222,7 +1928,7 @@ export class DragonRush3D {
       const geo = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 10 });
       const m = new THREE.Mesh(geo, mat);
       m.position.z = z;
-      s.add(m);
+      parts.add(m);
       return m;
     };
     ring(W + 0.95, W + 0.2, 0.34, gold, -0.6);
@@ -1236,12 +1942,12 @@ export class DragonRush3D {
     for (const sx of [-1, 1]) {
       const p = new THREE.Mesh(pillar, red);
       p.position.set(sx * px, 0.1, -0.4);
-      s.add(p);
+      parts.add(p);
       for (const y of [-TOP - 0.7, -TOP - 0.45, TOP + 0.6, TOP + 0.85]) {
         const b = new THREE.Mesh(band, gold);
         b.rotation.x = Math.PI / 2;
         b.position.set(sx * px, y, -0.4);
-        s.add(b);
+        parts.add(b);
       }
     }
 
@@ -1258,28 +1964,28 @@ export class DragonRush3D {
     const roof = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 1.6, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 2, curveSegments: 16 }), roofMat);
     const roofY = TOP + 1.1;
     roof.position.set(0, roofY, -1.4);
-    s.add(roof);
+    parts.add(roof);
     const ridge = new THREE.Mesh(new THREE.BoxGeometry(2 * (Wr - 2.6) + 0.5, 0.2, 0.5), gold);
     ridge.position.set(0, roofY + 1.45, -0.6);
-    s.add(ridge);
+    parts.add(ridge);
     const beam = new THREE.Mesh(new THREE.BoxGeometry(2 * px + 0.9, 0.34, 0.6), red);
     beam.position.set(0, roofY - 0.38, -0.4);
-    s.add(beam);
+    parts.add(beam);
     const trim = new THREE.Mesh(new THREE.BoxGeometry(2 * px + 0.95, 0.07, 0.62), gold);
     for (const dy of [-0.2, 0.18]) {
       const t = trim.clone();
       t.position.set(0, roofY - 0.38 + dy, -0.39);
-      s.add(t);
+      parts.add(t);
     }
     const ball = new THREE.SphereGeometry(0.16, 16, 12);
     for (const sx of [-1, 1]) {
       const b = new THREE.Mesh(ball, gold);
       b.position.set(sx * Wr, roofY + 0.5, 0.2);
-      s.add(b);
+      parts.add(b);
       const fin = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.7, 8), gold);
       fin.position.set(sx * (Wr - 2.5), roofY + 1.85, -0.6);
       fin.rotation.z = -sx * 0.35;
-      s.add(fin);
+      parts.add(fin);
     }
     // the 龍 plaque
     const [qc, qg] = canvas(256, 256);
@@ -1298,15 +2004,16 @@ export class DragonRush3D {
     const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 1.25), new THREE.MeshStandardMaterial({ map: qt, roughness: 0.4, metalness: 0.2, emissive: 0xffffff, emissiveMap: qt, emissiveIntensity: 0.3 }));
     // just proud of the roof's front face (-1.4 + 1.6 depth + 0.08 bevel = 0.28), or the two z-fight and flicker
     plaque.position.set(0, roofY + 0.5, 0.34);
-    s.add(plaque);
+    parts.add(plaque);
 
     // base plinth
     const base = new THREE.Mesh(new THREE.BoxGeometry(2 * px + 1.2, 0.55, 1.4), red);
     base.position.set(0, -TOP - 0.95, -0.5);
-    s.add(base);
+    parts.add(base);
     const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(2 * px + 1.25, 0.09, 1.45), gold);
     baseTrim.position.set(0, -TOP - 0.68, -0.5);
-    s.add(baseTrim);
+    parts.add(baseTrim);
+    parts.into(s);
   }
 
   // ---------- 🎰 the room: Dragon Rush's cabinet and its stool, and a floor of other machines ----------
@@ -1320,14 +2027,6 @@ export class DragonRush3D {
     const leather = new THREE.MeshStandardMaterial({ color: 0x5a0f1c, roughness: 0.55 });
     const NEON = ['#ff3da0', '#3dd6ff', '#ffc83d'];
     const neons = NEON.map((c) => new THREE.MeshBasicMaterial({ color: c, toneMapped: false }));
-    // the canvases go up to the GPU now, while the room's being built, not on the first frame you see them
-    const up = (t) => {
-      try {
-        this.renderer.initTexture?.(t);
-      } catch {}
-      return t;
-    };
-
     // everything that just stands there is gathered per material and merged: a whole floor of
     // machines in a handful of draws
     const parts = new Map();
@@ -1373,15 +2072,18 @@ export class DragonRush3D {
       put(gold, box(side.width + 0.65, 4.9, 0.2), at(0.33), [0, yaw]);
     }
     // the belly glass under the deck
-    const belly = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 2.4), new THREE.MeshBasicMaterial({ map: up(bellyTexture()), toneMapped: false }));
+    const belly = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 2.4), new THREE.MeshBasicMaterial({ map: bellyTexture(), toneMapped: false }));
     belly.position.set(0, (top + F) / 2 - 0.1, 0.81);
     s.add(belly);
     stool(0, STOOL.z, STOOL.y - F, 0.85, new THREE.Matrix4().makeTranslation(0, F, 0), true);
 
-    // ---- the other machines: a cabinet, a screen of spinning reels, a sign on top, a stool
-    const strips = REEL_THEMES.map((th) => up(reelStrip(th)));
-    const screenGeo = new THREE.PlaneGeometry(2.5, 2.6);
-    const signGeo = new THREE.PlaneGeometry(3.0, 1.1);
+    // ---- the other machines: a cabinet, a screen of spinning reels, a sign on top, a stool.
+    // All twelve screens are one mesh on one picture (each scrolls its own corner of it), and
+    // all twelve signs another: two draws for the lot
+    const reels = reelAtlas();
+    const signs = signAtlas(BANK.map((_, i) => BANK_NAMES[i % BANK_NAMES.length]), NEON);
+    const screenGeos = [];
+    const signGeos = [];
     this.bank = [];
     BANK.forEach(([x, z, yaw], i) => {
       const P = new THREE.Matrix4().makeRotationY(yaw).setPosition(x, F, z);
@@ -1396,56 +2098,79 @@ export class DragonRush3D {
         put(neons[i % 3], box(0.09, 3.6, 0.09), [sx, 5.1, -0.1], [], P);
       }
       stool(0, BANK_STOOL, 2.1, 0.8, P);
-      const g = new THREE.Group();
-      g.position.set(x, F, z);
-      g.rotation.y = yaw;
-      const reels = strips[i % strips.length].clone();
-      reels.offset.y = ((Math.random() * 8) | 0) / 8;
-      const screen = new THREE.Mesh(screenGeo, new THREE.MeshBasicMaterial({ map: reels, toneMapped: false }));
-      screen.position.set(0, 5.0, -0.04);
-      const signMat = new THREE.MeshBasicMaterial({ map: up(signTexture(BANK_NAMES[i % BANK_NAMES.length], NEON[i % 3])), toneMapped: false });
-      const sign = new THREE.Mesh(signGeo, signMat);
-      sign.position.set(0, 7.6, -0.03);
-      g.add(screen, sign);
-      s.add(g);
-      this.bank.push({ reels, sign: signMat, next: performance.now() + 500 + Math.random() * 6000, until: 0, win: 0 });
+      // its screen: theme i % 3, its own spot on the strip
+      const theme = i % REEL_THEMES.length;
+      const sg = new THREE.PlaneGeometry(2.5, 2.6).applyMatrix4(m4.makeTranslation(0, 5.0, -0.04).premultiply(P));
+      screenGeos.push(sg);
+      // its sign: cell i of the sign picture, and a colour per corner to flash it with
+      const sn = new THREE.PlaneGeometry(3.0, 1.1).applyMatrix4(m4.makeTranslation(0, 7.6, -0.03).premultiply(P));
+      const su = sn.attributes.uv;
+      const sc = i % SIGN.cols;
+      const sr = Math.floor(i / SIGN.cols);
+      for (let k = 0; k < su.count; k++) su.setXY(k, (sc + su.getX(k)) / SIGN.cols, (SIGN.rows - 1 - sr + su.getY(k)) / SIGN.rows);
+      sn.setAttribute('color', new THREE.BufferAttribute(new Float32Array(su.count * 3).fill(1), 3));
+      signGeos.push(sn);
+      this.bank.push({ theme, offset: ((Math.random() * 8) | 0) / 8, next: performance.now() + 500 + Math.random() * 6000, until: 0, win: 0, lit: 1 });
     });
+    this.bankScreens = new THREE.Mesh(mergeGeometries(screenGeos), new THREE.MeshBasicMaterial({ map: reels, toneMapped: false }));
+    this.bankSigns = new THREE.Mesh(mergeGeometries(signGeos), new THREE.MeshBasicMaterial({ map: signs, vertexColors: true, toneMapped: false }));
+    for (const g of [...screenGeos, ...signGeos]) g.dispose();
+    s.add(this.bankScreens, this.bankSigns);
+    this.bank.forEach((m, i) => this.reelAt(i));
 
     for (const [mat, geos] of parts) {
       s.add(new THREE.Mesh(mergeGeometries(geos), mat));
       for (const g of geos) g.dispose();
     }
 
-    // soft shadows on the carpet under every cabinet and stool, so nothing floats (one draw, no
-    // real shadow maps: those cost every light every frame)
-    const [sc, sg] = canvas(128, 128);
-    sg.shadowColor = '#000';
-    sg.shadowBlur = 22;
-    sg.shadowOffsetX = 512; // (the shape's drawn off the canvas: only its blurred shadow lands on it)
-    sg.fillStyle = '#000';
-    roundRect(sg, 30 - 512, 30, 68, 68, 18);
-    sg.fill();
-    const blobs = [];
-    const blob = (w, d, M) => blobs.push(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).applyMatrix4(M));
-    const at = (x, z, yaw = 0) => new THREE.Matrix4().makeRotationY(yaw).setPosition(x, F + 0.03, z);
-    blob(11, 3.6, at(0, -0.1));
-    blob(2.6, 2.6, at(STOOL.x, STOOL.z));
+    // casino carpet, loud on purpose, with a soft shadow under every cabinet and stool so nothing
+    // floats: painted into the carpet itself, a shade per vertex (no extra draw, and no real shadow
+    // maps: those cost every light every frame)
+    const CW = 40;
+    const CD = 42;
+    const NX = 134;
+    const NZ = 140;
+    const floorGeo = new THREE.PlaneGeometry(CW, CD, NX, NZ);
+    const shade = new Float32Array((NX + 1) * (NZ + 1)).fill(1);
+    // (the carpet lies flat at z = 11: vertex ix, iz is at x = -20 + ix·dx, z = -10 + iz·dz)
+    const dx = CW / NX;
+    const dz = CD / NZ;
+    const soft = (t) => {
+      const k = Math.min(1, Math.max(0, (Math.abs(t) - 0.1) / 0.33));
+      return 1 - k * k * (3 - 2 * k);
+    };
+    const blob = (w, d, x, z, yaw = 0, back = 0) => {
+      const c = Math.cos(yaw);
+      const sn = Math.sin(yaw);
+      // (its middle: `back` behind where it stands, turned with it)
+      const cx = x - sn * back;
+      const cz = z - c * back;
+      const r = Math.hypot(w, d) / 2;
+      const x0 = Math.max(0, Math.floor((cx - r + CW / 2) / dx));
+      const x1 = Math.min(NX, Math.ceil((cx + r + CW / 2) / dx));
+      const z0 = Math.max(0, Math.floor((cz - r + 10) / dz));
+      const z1 = Math.min(NZ, Math.ceil((cz + r + 10) / dz));
+      for (let iz = z0; iz <= z1; iz++)
+        for (let ix = x0; ix <= x1; ix++) {
+          const qx = -CW / 2 + ix * dx - cx;
+          const qz = -10 + iz * dz - cz;
+          const a = 0.8 * soft((qx * c - qz * sn) / w) * soft((qx * sn + qz * c) / d);
+          if (a > 0) shade[iz * (NX + 1) + ix] *= 1 - a;
+        }
+    };
+    blob(11, 3.6, 0, -0.1);
+    blob(2.6, 2.6, STOOL.x, STOOL.z);
     for (const [x, z, yaw] of BANK) {
-      blob(4.4, 3.8, at(x, z, yaw).multiply(new THREE.Matrix4().makeTranslation(0, 0, -0.3)));
-      blob(2.4, 2.4, at(x + Math.sin(yaw) * BANK_STOOL, z + Math.cos(yaw) * BANK_STOOL));
+      blob(4.4, 3.8, x, z, yaw, 0.3);
+      blob(2.4, 2.4, x + Math.sin(yaw) * BANK_STOOL, z + Math.cos(yaw) * BANK_STOOL);
     }
-    s.add(
-      new THREE.Mesh(
-        mergeGeometries(blobs),
-        new THREE.MeshBasicMaterial({ map: up(tex(sc)), transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
-      ),
-    );
-    blobs.forEach((g) => g.dispose());
-
-    // casino carpet, loud on purpose
+    const col = new Float32Array(shade.length * 3);
+    for (let i = 0; i < shade.length; i++) col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = shade[i];
+    floorGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const carpet = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 42),
-      new THREE.MeshStandardMaterial({ map: up(carpetTexture(Math.min(16, this.renderer.capabilities.getMaxAnisotropy()))), roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
+      floorGeo,
+      // (its picture goes up with the rest of the room's, while the browser's idle: preload)
+      new THREE.MeshStandardMaterial({ map: carpetTexture(Math.min(16, this.renderer.capabilities.getMaxAnisotropy())), vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }),
     );
     carpet.rotation.x = -Math.PI / 2;
     carpet.position.set(0, F + 0.01, 11);
@@ -1457,20 +2182,36 @@ export class DragonRush3D {
     wash.position.set(0, 10, 18);
     s.add(over, wash);
   }
+  // machine i's screen shows 3 rows of its strip, from where its reels are
+  reelAt(i) {
+    const m = this.bank[i];
+    const uv = this.bankScreens.geometry.attributes.uv;
+    const n = REEL_THEMES.length;
+    // (a plane's corners: top left, top right, bottom left, bottom right)
+    for (let k = 0; k < 4; k++) uv.setXY(i * 4 + k, (m.theme + (k & 1)) / n, (k < 2 ? 3 / 8 : 0) + m.offset);
+    uv.needsUpdate = true;
+  }
   // the other machines: now and then somebody's reels spin, and sometimes they even win
   updateBank(dt, now) {
-    for (const m of this.bank) {
+    const col = this.bankSigns.geometry.attributes.color;
+    this.bank.forEach((m, i) => {
       if (m.until) {
-        m.reels.offset.y = (m.reels.offset.y + dt * 4.5) % 1;
+        m.offset = (m.offset + dt * 4.5) % 1;
         if (now > m.until) {
-          m.reels.offset.y = (Math.round(m.reels.offset.y * 8) / 8) % 1; // stopped on a symbol
+          m.offset = (Math.round(m.offset * 8) / 8) % 1; // stopped on a symbol
           m.until = 0;
           m.next = now + 2500 + Math.random() * 7000;
           if (Math.random() < 0.25) m.win = now + 1800;
         }
+        this.reelAt(i);
       } else if (now > m.next) m.until = now + 900 + Math.random() * 1400;
-      m.sign.color.setScalar(m.win > now ? 1 + 0.6 * Math.abs(Math.sin(now * 0.018)) : 1);
-    }
+      const lit = m.win > now ? 1 + 0.6 * Math.abs(Math.sin(now * 0.018)) : 1;
+      if (lit !== m.lit) {
+        m.lit = lit;
+        for (let k = 0; k < 4; k++) col.setXYZ(i * 4 + k, lit, lit, lit);
+        col.needsUpdate = true;
+      }
+    });
   }
 
   // ---------- the lever (right of the gate) ----------
@@ -1545,26 +2286,49 @@ export class DragonRush3D {
   }
 
   // ---------- multiplier spots ----------
+  // All 49 spots are one instanced mesh on one picture of every value, and their halos another:
+  // two draws however lit up the board gets (it was up to 98)
   buildSpots() {
-    this.spotTex = new Map();
-    const plane = new THREE.PlaneGeometry(0.96, 0.96);
-    const glowPlane = new THREE.PlaneGeometry(1.5, 1.5);
-    const glowMap = glowTexture('rgba(255,255,255,0.9)');
-    this.spots = Array.from({ length: COLS }, (_, c) =>
-      Array.from({ length: ROWS }, (_, r) => {
-        const m = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false }));
-        m.position.set(xOf(c), yOf(r), -0.5);
-        m.visible = false;
-        // a soft pulsing halo behind each multiplier tile
-        const glow = new THREE.Mesh(glowPlane, new THREE.MeshBasicMaterial({ map: glowMap, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-        glow.position.set(xOf(c), yOf(r), -0.55);
-        glow.visible = false;
-        this.rig.add(glow);
-        m.userData = { v: 0, glow, ph: Math.random() * 6.28 };
-        this.rig.add(m);
-        return m;
-      }),
+    const N = COLS * ROWS;
+    const A = (this.atlas = { cols: SPOT_COLS, rows: SPOT_ROWS, size: 128, tiles: new Map(), free: [], fixed: 0 });
+    const [c, g] = canvas(A.cols * A.size, A.rows * A.size);
+    A.g = g;
+    A.tex = tex(c);
+    // the marked frame and every doubling up to ×1024 are painted now; anything else (the moon adds
+    // spots up: ×6, ×12…) gets a spare tile when it turns up
+    for (let i = 0; i < A.cols * A.rows; i++) A.free.push(i);
+    for (let v = 1; v <= MULT_MAX; v *= 2) this.spotTile(v);
+    A.fixed = A.tiles.size;
+
+    const tiles = new THREE.PlaneGeometry(0.96, 0.96);
+    this.spotTiles = new THREE.InstancedBufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage);
+    this.spotAlpha = new THREE.InstancedBufferAttribute(new Float32Array(N), 1).setUsage(THREE.DynamicDrawUsage);
+    tiles.setAttribute('aTile', this.spotTiles);
+    tiles.setAttribute('aAlpha', this.spotAlpha);
+    const mat = new THREE.MeshBasicMaterial({ map: A.tex, transparent: true, depthWrite: false, toneMapped: false });
+    mat.onBeforeCompile = spotShader;
+    this.spotMesh = new THREE.InstancedMesh(tiles, mat, N);
+    this.spotMesh.frustumCulled = false;
+    // a soft pulsing halo behind each lit tile (additive: fading it is dimming its colour)
+    this.spotGlow = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1.5, 1.5),
+      new THREE.MeshBasicMaterial({ map: glowTexture('rgba(255,255,255,0.9)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+      N,
     );
+    this.spotGlow.frustumCulled = false;
+    // (drawn before the symbols' see-through bits: the spots are behind them)
+    this.spotGlow.renderOrder = -2;
+    this.spotMesh.renderOrder = -1;
+    this.spots = [];
+    for (let i = 0; i < N; i++) {
+      const c = Math.floor(i / ROWS);
+      const r = i % ROWS;
+      this.spots.push({ c, r, v: 0, tile: 0, pop: 1, alpha: 1, fade: 0, ph: Math.random() * 6.28 });
+      this.spotGlow.setColorAt(i, new THREE.Color(0, 0, 0));
+    }
+    this.rig.add(this.spotGlow, this.spotMesh);
+    this.spotsDirty = true;
+    this.syncSpots(0);
   }
   // colour tiers: gold ×2–4, pink ×8–16, purple ×32–64, blue ×128–256, rainbow ×512+
   spotTier(v) {
@@ -1574,10 +2338,37 @@ export class DragonRush3D {
     if (v >= 8) return { a: '#ffe0ee', b: '#ff3d8a', edge: '#8a0a3a', glow: '#ff6ab0' };
     return { a: '#fff6c8', b: '#ffb020', edge: '#a0520a', glow: '#ffc53a' };
   }
-  spotTexture(v) {
-    if (this.spotTex.has(v)) return this.spotTex.get(v);
+  /** The atlas tile showing ×v (painted the first time a value turns up). */
+  spotTile(v) {
+    const A = this.atlas;
+    if (A.tiles.has(v)) return A.tiles.get(v);
+    if (!A.free.length) {
+      // every spare tile's taken: hand back one that's not on the board any more
+      const used = new Set(this.spots?.map((s) => s.v));
+      for (const [val, i] of A.tiles)
+        if (i >= A.fixed && !used.has(val)) {
+          A.tiles.delete(val);
+          A.free.push(i);
+          break;
+        }
+    }
+    // (still none: 49 different odd spots at once. The nearest doubling will do)
+    if (!A.free.length) return A.tiles.get(2 ** Math.min(10, Math.max(1, Math.round(Math.log2(v)))));
+    const i = A.free.shift();
+    const g = A.g;
+    const S = A.size;
+    g.save();
+    g.translate((i % A.cols) * S, Math.floor(i / A.cols) * S);
+    g.clearRect(0, 0, S, S);
+    g.scale(S / 256, S / 256);
+    this.paintSpot(g, v);
+    g.restore();
+    A.tex.needsUpdate = true;
+    A.tiles.set(v, i);
+    return i;
+  }
+  paintSpot(g, v) {
     const S = 256;
-    const [c, g] = canvas(S, S);
     if (v === 1) {
       // marked: a gentle golden frame with corner studs
       g.fillStyle = 'rgba(255,200,90,0.22)';
@@ -1592,119 +2383,142 @@ export class DragonRush3D {
         g.arc(x, y, 7, 0, Math.PI * 2);
         g.fill();
       }
-    } else {
-      const t = this.spotTier(v);
-      // tile: glassy radial fill, inner ring, lattice sparkle
-      const fill = g.createRadialGradient(S / 2, S * 0.42, 10, S / 2, S / 2, S * 0.72);
-      fill.addColorStop(0, t.a);
-      fill.addColorStop(0.55, t.b);
-      fill.addColorStop(1, t.edge);
-      g.fillStyle = fill;
-      roundRect(g, 6, 6, S - 12, S - 12, 32);
-      g.fill();
-      if (t.rainbow) {
-        const rb = g.createLinearGradient(0, 0, S, S);
-        ['#ff3d6a', '#ffd23f', '#3dff8a', '#5ab4ff', '#c77dff'].forEach((col, i) => rb.addColorStop(i / 4, col));
-        g.globalAlpha = 0.55;
-        g.fillStyle = rb;
-        g.fill();
-        g.globalAlpha = 1;
-      }
-      g.lineWidth = 8;
-      g.strokeStyle = '#fff6d8';
-      g.stroke();
-      g.lineWidth = 3;
-      g.strokeStyle = 'rgba(255,255,255,0.55)';
-      roundRect(g, 22, 22, S - 44, S - 44, 22);
-      g.stroke();
-      // top gloss
-      const gloss = g.createLinearGradient(0, 6, 0, S * 0.5);
-      gloss.addColorStop(0, 'rgba(255,255,255,0.55)');
-      gloss.addColorStop(1, 'rgba(255,255,255,0)');
-      g.fillStyle = gloss;
-      roundRect(g, 14, 12, S - 28, S * 0.42, 26);
-      g.fill();
-      // compact badge in the top-left corner, peeking out beside the symbol
-      const txt = `×${v}`;
-      g.font = `900 ${txt.length > 4 ? 30 : 36}px Cinzel, Georgia, serif`;
-      const w = Math.max(78, g.measureText(txt).width + 26);
-      const bx = 8;
-      g.fillStyle = 'rgba(40,4,20,0.9)';
-      roundRect(g, bx, 8, w, 50, 25);
-      g.fill();
-      g.lineWidth = 4;
-      g.strokeStyle = '#ffd76a';
-      g.stroke();
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      const tg = g.createLinearGradient(0, 14, 0, 56);
-      tg.addColorStop(0, '#ffffff');
-      tg.addColorStop(0.5, '#fff0a0');
-      tg.addColorStop(1, t.glow);
-      g.lineWidth = 6;
-      g.strokeStyle = '#2a0010';
-      g.strokeText(txt, bx + w / 2, 35);
-      g.fillStyle = tg;
-      g.fillText(txt, bx + w / 2, 35);
-    }
-    const tx = tex(c);
-    this.spotTex.set(v, tx);
-    return tx;
-  }
-  setSpot(c, r, v) {
-    const m = this.spots[c][r];
-    const prev = m.userData.v;
-    const glow = m.userData.glow;
-    m.userData.v = v;
-    if (!v) {
-      m.visible = false;
-      glow.visible = false;
       return;
     }
-    // only the first map needs a shader rebuild; swapping one texture for another doesn't
-    if (!m.material.map) m.material.needsUpdate = true;
-    m.material.map = this.spotTexture(v);
-    m.material.opacity = 1;
-    m.visible = true;
-    glow.visible = v >= 2;
-    if (v >= 2) glow.material.color.set(this.spotTier(v).glow);
+    const t = this.spotTier(v);
+    // tile: glassy radial fill, inner ring, lattice sparkle
+    const fill = g.createRadialGradient(S / 2, S * 0.42, 10, S / 2, S / 2, S * 0.72);
+    fill.addColorStop(0, t.a);
+    fill.addColorStop(0.55, t.b);
+    fill.addColorStop(1, t.edge);
+    g.fillStyle = fill;
+    roundRect(g, 6, 6, S - 12, S - 12, 32);
+    g.fill();
+    if (t.rainbow) {
+      const rb = g.createLinearGradient(0, 0, S, S);
+      ['#ff3d6a', '#ffd23f', '#3dff8a', '#5ab4ff', '#c77dff'].forEach((col, i) => rb.addColorStop(i / 4, col));
+      g.globalAlpha = 0.55;
+      g.fillStyle = rb;
+      g.fill();
+      g.globalAlpha = 1;
+    }
+    g.lineWidth = 8;
+    g.strokeStyle = '#fff6d8';
+    g.stroke();
+    g.lineWidth = 3;
+    g.strokeStyle = 'rgba(255,255,255,0.55)';
+    roundRect(g, 22, 22, S - 44, S - 44, 22);
+    g.stroke();
+    // top gloss
+    const gloss = g.createLinearGradient(0, 6, 0, S * 0.5);
+    gloss.addColorStop(0, 'rgba(255,255,255,0.55)');
+    gloss.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gloss;
+    roundRect(g, 14, 12, S - 28, S * 0.42, 26);
+    g.fill();
+    // compact badge in the top-left corner, peeking out beside the symbol
+    const txt = `×${v}`;
+    g.font = `900 ${txt.length > 4 ? 30 : 36}px ${SERIF}`;
+    const w = Math.max(78, g.measureText(txt).width + 26);
+    const bx = 8;
+    g.fillStyle = 'rgba(40,4,20,0.9)';
+    roundRect(g, bx, 8, w, 50, 25);
+    g.fill();
+    g.lineWidth = 4;
+    g.strokeStyle = '#ffd76a';
+    g.stroke();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const tg = g.createLinearGradient(0, 14, 0, 56);
+    tg.addColorStop(0, '#ffffff');
+    tg.addColorStop(0.5, '#fff0a0');
+    tg.addColorStop(1, t.glow);
+    g.lineWidth = 6;
+    g.strokeStyle = '#2a0010';
+    g.strokeText(txt, bx + w / 2, 35);
+    g.fillStyle = tg;
+    g.fillText(txt, bx + w / 2, 35);
+  }
+  setSpot(c, r, v) {
+    const s = this.spots[c * ROWS + r];
+    const prev = s.v;
+    s.v = v;
+    s.fade++; // (a fade-out still running from the last reset doesn't get to blank this one)
+    s.alpha = 1;
+    s.glowOff = false;
+    this.spotsDirty = true;
+    if (!v) return;
+    s.tile = this.spotTile(v);
     if (v !== prev) {
-      this.tween(360, (u) => m.scale.setScalar(1 + 0.5 * Math.sin(u * Math.PI) * (1 - u * 0.4)));
+      const id = s.fade;
+      this.tween(360, (u) => {
+        if (s.fade === id) s.pop = 1 + 0.5 * Math.sin(u * Math.PI) * (1 - u * 0.4);
+        if (u >= 1) s.pop = 1;
+      });
       if (v >= 2) {
+        const at = this.cellPos(c, r).setZ(-0.5);
         const col = this.spotTier(v).glow;
-        this.flash(m.position, col, 1.2 + Math.log2(v) * 0.18);
-        this.burst(m.position, col, 6 + Math.log2(v) * 2, 0.7);
+        this.flash(at, col, 1.2 + Math.log2(v) * 0.18);
+        this.burst(at, col, 6 + Math.log2(v) * 2, 0.7);
       }
     }
   }
   resetSpots() {
-    for (const col of this.spots) for (const m of col) {
-      if (!m.visible) continue;
-      const glow = m.userData.glow;
-      glow.visible = false;
+    for (const s of this.spots) {
+      if (!s.v) continue;
+      const id = ++s.fade;
+      s.glowOff = true;
       this.tween(300, (u) => {
-        m.material.opacity = 1 - u;
+        if (s.fade !== id) return;
+        s.alpha = 1 - u;
         if (u >= 1) {
-          m.visible = false;
-          m.userData.v = 0;
-          m.material.opacity = 1;
+          s.v = 0;
+          s.alpha = 1;
         }
       });
     }
+    this.spotsDirty = true;
   }
-  pulseSpots(t) {
-    for (const col of this.spots) for (const m of col) {
-      const { v, glow, ph } = m.userData;
-      if (!glow.visible) continue;
-      const k = Math.min(1, 0.35 + Math.log2(v) / 10);
-      const s = 0.5 + 0.5 * Math.sin(t * (2.5 + Math.log2(v) * 0.4) + ph);
-      glow.material.opacity = k * (0.45 + 0.55 * s);
-      glow.scale.setScalar(0.95 + 0.25 * s * k);
-    }
+  // every frame: the tiles where they are (and how popped), the halos breathing
+  syncSpots(t) {
+    const live = this.spots.some((s) => s.v);
+    if (!live && !this.spotsDirty) return;
+    this.spotsDirty = live;
+    const m = (this._spm ||= new THREE.Matrix4());
+    const p = (this._spp ||= new THREE.Vector3());
+    const q = (this._spq ||= new THREE.Quaternion());
+    const sc = (this._sps ||= new THREE.Vector3());
+    const col = (this._spc ||= new THREE.Color());
+    this.spots.forEach((s, i) => {
+      const on = s.v > 0;
+      p.set(xOf(s.c), yOf(s.r), -0.5);
+      const k = on ? s.pop : 0;
+      this.spotMesh.setMatrixAt(i, m.compose(p, q, sc.set(k, k, k)));
+      this.spotTiles.setX(i, s.tile);
+      this.spotAlpha.setX(i, s.alpha);
+      const glow = on && s.v >= 2 && !s.glowOff;
+      let g = 0;
+      let a = 0;
+      if (glow) {
+        const lv = Math.log2(s.v);
+        const kk = Math.min(1, 0.35 + lv / 10);
+        const w = 0.5 + 0.5 * Math.sin(t * (2.5 + lv * 0.4) + s.ph);
+        a = kk * (0.45 + 0.55 * w);
+        g = 0.95 + 0.25 * w * kk;
+        col.set(this.spotTier(s.v).glow).multiplyScalar(a);
+      } else col.setRGB(0, 0, 0);
+      p.z = -0.55;
+      this.spotGlow.setMatrixAt(i, m.compose(p, q, sc.set(g, g, g)));
+      this.spotGlow.setColorAt(i, col);
+    });
+    this.spotMesh.instanceMatrix.needsUpdate = true;
+    this.spotTiles.needsUpdate = true;
+    this.spotAlpha.needsUpdate = true;
+    this.spotGlow.instanceMatrix.needsUpdate = true;
+    this.spotGlow.instanceColor.needsUpdate = true;
   }
-  // the multiplier-spot labels sit at the top of the tile, so they stay readable behind symbols
   spotValue(c, r) {
-    return this.spots[c][r].userData.v;
+    return this.spots[c * ROWS + r].v;
   }
 
   // ---------- particles ----------
@@ -1720,21 +2534,42 @@ export class DragonRush3D {
     }
     this.rig.add(mesh);
     this.sparkNext = 0;
-    this.flashTex = glowTexture('rgba(255,255,255,1)');
-    this.flashes = Array.from({ length: 16 }, () => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: this.flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-      m.visible = false;
-      this.rig.add(m);
-      return m;
+    // flashes and flying orbs: soft glows, all one instanced mesh (additive, so fading one out is
+    // dimming its colour)
+    const glint = () => ({ p: new THREE.Vector3(), s: 0, a: 0, col: new THREE.Color(), id: 0 });
+    this.flashes = Array.from({ length: 16 }, glint);
+    this.orbs = Array.from({ length: 24 }, glint);
+    this.glintList = [...this.flashes, ...this.orbs];
+    this.glints = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: glowTexture('rgba(255,255,255,1)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+      this.glintList.length,
+    );
+    this.glints.frustumCulled = false;
+    this.glints.renderOrder = 5; // (over the symbols' labels)
+    this.glintList.forEach((_, i) => {
+      this.glints.setMatrixAt(i, zero);
+      this.glints.setColorAt(i, new THREE.Color(0, 0, 0));
     });
+    this.rig.add(this.glints);
     this.flashNext = 0;
-    this.orbs = Array.from({ length: 24 }, () => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), new THREE.MeshBasicMaterial({ map: this.flashTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-      m.visible = false;
-      this.rig.add(m);
-      return m;
-    });
     this.orbNext = 0;
+  }
+  syncGlints() {
+    const live = this.glintList.some((f) => f.a > 0);
+    if (!live && !this._glintsWere) return;
+    this._glintsWere = live;
+    const m = (this._gm ||= new THREE.Matrix4());
+    const q = (this._gq ||= new THREE.Quaternion());
+    const s = (this._gs ||= new THREE.Vector3());
+    const c = (this._gc ||= new THREE.Color());
+    this.glintList.forEach((f, i) => {
+      const k = f.a > 0 ? f.s : 0;
+      this.glints.setMatrixAt(i, m.compose(f.p, q, s.set(k, k, k)));
+      this.glints.setColorAt(i, c.copy(f.col).multiplyScalar(Math.max(0, f.a)));
+    });
+    this.glints.instanceMatrix.needsUpdate = true;
+    this.glints.instanceColor.needsUpdate = true;
   }
   burst(pos, color, n = 14, power = 1) {
     const col = (this._burstColor ||= new THREE.Color()).set(color);
@@ -1765,15 +2600,296 @@ export class DragonRush3D {
     }
   }
   flash(pos, color = '#ffffff', size = 1.6) {
-    const m = this.flashes[this.flashNext++ % this.flashes.length];
-    m.material.color.set(color);
-    m.position.set(pos.x, pos.y, 0.6);
-    m.visible = true;
+    const f = this.flashes[this.flashNext++ % this.flashes.length];
+    const id = ++f.id;
+    f.col.set(color);
+    f.p.set(pos.x, pos.y, 0.6);
     this.tween(420, (u) => {
-      m.scale.setScalar(size * (0.4 + u * 1.4));
-      m.material.opacity = 1 - u;
-      if (u >= 1) m.visible = false;
+      if (f.id !== id) return;
+      f.s = size * (0.4 + u * 1.4);
+      f.a = u >= 1 ? 0 : 1 - u;
     });
+  }
+
+  // ---------- 📺 the cabinet's own screens ----------
+  // Everything the machine has to tell you (FREE SPINS!, BOOM! TUMBLE ×3, +$40, a fortune) is
+  // painted on glass in front of its reels, in the room, the way a real cabinet does it: nothing
+  // pops up over your eyes. The pictures are only repainted when they change.
+  buildScreens() {
+    const sign = (w, h, ww, wh, z, order, soft = false) => {
+      const [c, g] = canvas(w, h, soft);
+      const t = tex(c);
+      t.generateMipmaps = false; // (repainted often: no mipmaps to rebuild every time)
+      t.minFilter = THREE.LinearFilter;
+      const mat = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false, opacity: 0 });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(ww, wh), mat);
+      mesh.position.z = z;
+      mesh.renderOrder = order;
+      mesh.visible = false;
+      this.rig.add(mesh);
+      return { g, t, mat, mesh, w, h, id: 0 };
+    };
+    // the bonus screen fills the reel window; light rays turn behind it
+    const [rc, rg] = canvas(512, 512);
+    for (let i = 0; i < 18; i++) {
+      rg.fillStyle = i % 2 ? 'rgba(255,190,80,0.55)' : 'rgba(255,90,160,0.35)';
+      rg.beginPath();
+      rg.moveTo(256, 256);
+      rg.arc(256, 256, 256, (i / 18) * Math.PI * 2, ((i + 0.6) / 18) * Math.PI * 2);
+      rg.fill();
+    }
+    rg.globalCompositeOperation = 'destination-in';
+    const fade = rg.createRadialGradient(256, 256, 30, 256, 256, 256);
+    fade.addColorStop(0, 'rgba(0,0,0,1)');
+    fade.addColorStop(1, 'rgba(0,0,0,0)');
+    rg.fillStyle = fade;
+    rg.fillRect(0, 0, 512, 512);
+    this.rays = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), new THREE.MeshBasicMaterial({ map: tex(rc), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0 }));
+    this.rays.position.z = 1.55;
+    this.rays.renderOrder = 11;
+    this.rays.visible = false;
+    this.rig.add(this.rays);
+    this.epic = sign(1024, 1024, 7.6, 7.6, 1.7, 12, true);
+    this.epicNum = sign(1024, 160, 6.4, 1.0, 1.75, 13);
+    this.epicNum.mesh.position.y = (0.5 - 690 / 1024) * 7.6; // (where the big number goes on the screen)
+    this.bannerSign = sign(1024, 320, 9.6, 3.0, 1.9, 15);
+    this.bannerSign.mesh.position.y = 0.4;
+    this.pops = Array.from({ length: 10 }, () => sign(512, 160, 3.2, 1.0, 1.2, 14));
+    this.popNext = 0;
+    this.epicOn = false;
+    // the buy menu and the paytable come up on the same glass, as big as the reels
+    this.menu = sign(1024, 1024, 7.6, 7.6, 1.72, 12, true);
+    this.menuOn = false;
+  }
+  /** 🎆 The bonus screen: { kicker, medal, title, num, sub: [lines], button, theme }. */
+  showEpic(o) {
+    const E = this.epic;
+    const id = ++E.id;
+    // (painted ahead, while you were choosing: just copied over)
+    const ready = this.epicReady?.get(epicKey(o));
+    if (ready) {
+      E.g.clearRect(0, 0, E.w, E.h);
+      E.g.drawImage(ready, 0, 0);
+    } else paintEpic(E.g, E.w, E.h, o);
+    E.t.needsUpdate = true;
+    this.setEpicNum(o.num || '', o.theme);
+    this.epicOn = true;
+    this.rays.visible = true;
+    for (const s of [E, this.epicNum]) s.mesh.visible = true;
+    this.tween(460, (u) => {
+      if (E.id !== id) return;
+      const k = u < 1 ? 0.55 + 0.45 * easeBack(u) : 1;
+      E.mesh.scale.setScalar(k);
+      this.epicNum.mesh.scale.setScalar(k);
+      E.mat.opacity = this.epicNum.mat.opacity = Math.min(1, u * 2.5);
+      this.rays.material.opacity = Math.min(1, u * 2);
+    });
+  }
+  /** Paint bonus screens that may well be next (the buy menu's up: one per thing on it), one per
+   *  idle moment, so the click that buys one has nothing big left to paint. */
+  prepareEpics(list) {
+    const C = (this.epicReady ||= new Map());
+    const todo = list.filter((o) => !C.has(epicKey(o)));
+    let job = null;
+    const step = () => {
+      if (!job) {
+        const o = todo.shift();
+        if (!o) return;
+        const [c, g] = canvas(this.epic.w, this.epic.h, true);
+        job = { o, c, g, steps: epicSteps(g, c.width, c.height, o) };
+      }
+      // a piece of the picture per idle moment, really painted there and then
+      job.steps.shift()();
+      flush(job.g);
+      if (!job.steps.length) {
+        // (a couple kept: one canvas each)
+        if (C.size >= 2) C.delete(C.keys().next().value);
+        C.set(epicKey(job.o), job.c);
+        job = null;
+      }
+      if (job || todo.length) idle(step);
+    };
+    if (todo.length) idle(step);
+  }
+  /** Just the big number on the bonus screen (the count-up). */
+  setEpicNum(text, theme = '') {
+    const N = this.epicNum;
+    if (N.text === text) return;
+    N.text = text;
+    const g = N.g;
+    g.clearRect(0, 0, N.w, N.h);
+    if (text) bigText(g, text, N.w / 2, N.h / 2 + 4, N.w - 60, 128, theme === 'summary' ? GOLD_FILL : '#ffffff', '#5a0a1a', 14);
+    N.t.needsUpdate = true;
+  }
+  hideEpic() {
+    const E = this.epic;
+    const id = ++E.id;
+    this.epicOn = false;
+    const k0 = E.mesh.scale.x;
+    this.tween(380, (u) => {
+      if (E.id !== id) return;
+      E.mat.opacity = this.epicNum.mat.opacity = this.rays.material.opacity = 1 - u;
+      const k = k0 * (1 + 0.12 * u);
+      E.mesh.scale.setScalar(k);
+      this.epicNum.mesh.scale.setScalar(k);
+      if (u >= 1) for (const m of [E.mesh, this.epicNum.mesh, this.rays]) m.visible = false;
+    });
+  }
+  /** 💥 A slam across the reels: { small, big, em, lines, theme }, for ms. */
+  banner(o, ms = 1600) {
+    const B = this.bannerSign;
+    const id = ++B.id;
+    paintBanner(B.g, B.w, B.h, o);
+    B.t.needsUpdate = true;
+    B.mesh.visible = true;
+    this.kick(0.35);
+    const inT = Math.min(0.3, 260 / ms);
+    const outT = Math.max(0.6, 1 - 320 / ms);
+    this.tween(ms, (u) => {
+      if (B.id !== id) return;
+      const a = u < inT ? u / inT : u > outT ? 1 - (u - outT) / (1 - outT) : 1;
+      B.mat.opacity = Math.max(0, a);
+      B.mesh.scale.setScalar(u < inT ? 2 - easeBack(u / inT) : 1 + 0.03 * Math.sin(u * 30) * (1 - u));
+      if (u >= 1) B.mesh.visible = false;
+    });
+  }
+  /** A little caption floating up off some cells: { text, sub, theme } (theme 'fortune': a slip of paper). */
+  pop(cells, o) {
+    const P = this.pops[this.popNext++ % this.pops.length];
+    const id = ++P.id;
+    paintPop(P.g, P.w, P.h, o);
+    P.t.needsUpdate = true;
+    const at = new THREE.Vector3();
+    for (const [c, r] of cells) at.x += xOf(c) / cells.length;
+    for (const [c, r] of cells) at.y += yOf(r) / cells.length;
+    at.x = THREE.MathUtils.clamp(at.x, -W / 2 + 1.4, W / 2 - 1.4);
+    const ms = o.theme === 'fortune' ? 3400 : 1700;
+    P.mesh.visible = true;
+    P.mesh.position.set(at.x, at.y, 1.2 + (this.popNext % 4) * 0.02);
+    this.tween(ms, (u) => {
+      if (P.id !== id) return;
+      const e = 1 - (1 - u) * (1 - u);
+      P.mesh.position.y = at.y + e * 0.9;
+      P.mesh.scale.setScalar(u < 0.1 ? 0.5 + 5 * u : 1);
+      P.mat.opacity = u > 0.65 ? 1 - (u - 0.65) / 0.35 : Math.min(1, u * 8);
+      if (u >= 1) P.mesh.visible = false;
+    });
+  }
+  // where a tap lands on one of the glass's pictures (with the crosshair: the middle of your view),
+  // only once you're sat at the machine
+  rayTo(e, mesh) {
+    if (this.wing && !(this.wing.inside && this.wing.seat > 0.5)) return null;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    this.ray.setFromCamera(v, this.camera);
+    return this.ray.intersectObject(mesh, false)[0] || null;
+  }
+  hitsScreen(e) {
+    return !!this.rayTo(e, this.epic.mesh);
+  }
+  /** The bit of the menu on the glass a tap landed on: { id, off } (null: none of it). */
+  menuAt(e) {
+    const M = this.menu;
+    const hit = this.rayTo(e, M.mesh);
+    if (!hit?.uv) return null;
+    const x = hit.uv.x * M.w;
+    const y = (1 - hit.uv.y) * M.h;
+    return (this.menuHits || []).find((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) || null;
+  }
+  /** 📋 The buy menu ({ kind: 'buy', bet, opts }) or a page of the paytable ({ kind: 'pay', n, of, page }),
+   *  big on the reel glass, right in front of your eyes. Called again while it's up: just repainted. */
+  showMenu(o) {
+    const M = this.menu;
+    this.menuHits = (o.kind === 'buy' ? paintBuy : paintPay)(M.g, M.w, M.h, o);
+    M.t.needsUpdate = true;
+    const id = ++M.id;
+    const k0 = this.menuOn ? 0.96 : 0.8;
+    this.menuOn = true;
+    M.mesh.visible = true;
+    this.tween(260, (u) => {
+      if (M.id !== id) return;
+      M.mesh.scale.setScalar(k0 + (1 - k0) * easeBack(u));
+      M.mat.opacity = Math.max(M.mat.opacity, Math.min(1, u * 2.5));
+    });
+  }
+  hideMenu() {
+    if (!this.menuOn) return;
+    this.menuOn = false;
+    const M = this.menu;
+    const id = ++M.id;
+    this.tween(200, (u) => {
+      if (M.id !== id) return;
+      M.mat.opacity = 1 - u;
+      M.mesh.scale.setScalar(1 + 0.06 * u);
+      if (u >= 1) M.mesh.visible = false;
+    });
+  }
+  // The first time a font or an emoji is drawn the browser goes looking for it, and the first big
+  // picture sent up is the slowest: all of that now, a step per idle moment, not on your first win.
+  prepaint() {
+    const up = (s) => {
+      s.t.needsUpdate = true;
+      this.renderer.initTexture(s.t);
+    };
+    // (painted in memory, flushed: so the looking-up really happens in its own moment, a few at a time)
+    const [, scratch] = canvas(256, 256, true);
+    const emoji = [...new Set([...Object.values(SYMBOL_INFO).map((s) => s.emoji), '💰', '💸', '😤', '🐾', '✨', '🔥', '💎'])];
+    const glyphs = [];
+    for (const px of [190, 96, 52])
+      for (let i = 0; i < emoji.length; i += 3)
+        glyphs.push(() => {
+          scratch.font = `${px}px ${EMOJI}`;
+          for (const e of emoji.slice(i, i + 3)) scratch.fillText(e, 10, 200);
+          flush(scratch);
+          scratch.clearRect(0, 0, 256, 256);
+        });
+    const E = this.epic;
+    const free = { kicker: '💸 BONUS BOUGHT 💸', title: 'FREE SPINS', sub: ['✨ MULTIPLIER SPOTS STICK ALL BONUS ✨', `up to ×${MULT_MAX}`], button: 'START!', medal: '🐉' };
+    const P = this.pops;
+    const pops = [{ text: '$15' }, { text: '$40', sub: '×2', theme: 'mult' }, { text: '“You will spin again.”', theme: 'fortune' }, { text: 'CRACK!', theme: 'good' }];
+    const M = this.menu;
+    const steps = [
+      ...glyphs,
+      // the FREE SPINS screen: painted a piece at a time, then sent up on its own
+      ...epicSteps(E.g, E.w, E.h, free).map((paint) => () => {
+        paint();
+        flush(E.g);
+      }),
+      () => up(E),
+      () => {
+        this.setEpicNum('$1,234,567', 'summary');
+        this.epicNum.text = null; // (so the real one paints)
+        up(this.epicNum);
+      },
+      () => {
+        const B = this.bannerSign;
+        paintBanner(B.g, B.w, B.h, { theme: 'receipt', small: '🧾 DRAGON TAX RECEIPT 🧾', lines: ['WIN ........ $100'], em: 'Thank you.' });
+        paintBanner(B.g, B.w, B.h, { small: 'MEGA WIN', big: '+$1,000', em: '50.0× YOUR BET', theme: 'win' });
+        up(B);
+      },
+      ...pops.map((o, i) => () => {
+        paintPop(P[i].g, P[i].w, P[i].h, o);
+        up(P[i]);
+      }),
+      () => {
+        const opts = [
+          { id: 'a', name: 'FREE SPINS', blurb: 'Ten of them.', price: '$2,000' },
+          { id: 'b', name: 'SUPER FREE SPINS', blurb: 'Chaos.', price: '$11,600', super: true, off: true },
+        ];
+        paintBuy(M.g, M.w, M.h, { bet: '$20', opts });
+        flush(M.g);
+      },
+      () => up(M),
+    ];
+    const next = () => {
+      const step = steps.shift();
+      if (!step) return;
+      try {
+        step();
+      } catch {}
+      idle(next);
+    };
+    idle(next);
   }
 
   // ---------- tweens ----------
@@ -2013,14 +3129,16 @@ export class DragonRush3D {
   }
   /** A glowing orb flies from one point to another (moon gathering, cat waving at a spot…). */
   orb(from, to, color = '#ffe08a', delay = 0, dur = 560) {
-    const m = this.orbs[this.orbNext++ % this.orbs.length];
-    m.material.color.set(color);
+    const o = this.orbs[this.orbNext++ % this.orbs.length];
+    const id = ++o.id;
+    o.col.set(color);
     return this.tween(dur / this.speed, (u) => {
-      m.visible = u < 1;
-      m.position.lerpVectors(from, to, 1 - (1 - u) * (1 - u));
-      m.position.y += Math.sin(u * Math.PI) * 0.9;
-      m.position.z = 0.9;
-      m.scale.setScalar(0.55 + Math.sin(u * Math.PI) * 0.6);
+      if (o.id !== id) return;
+      o.a = u < 1 ? 1 : 0;
+      o.p.lerpVectors(from, to, 1 - (1 - u) * (1 - u));
+      o.p.y += Math.sin(u * Math.PI) * 0.9;
+      o.p.z = 0.9;
+      o.s = 0.7 * (0.55 + Math.sin(u * Math.PI) * 0.6);
       if (u >= 1) this.flash(to, color, 1.5);
     }, delay / this.speed);
   }
@@ -2064,14 +3182,6 @@ export class DragonRush3D {
     this.cells.forEach((col, c) => col.forEach((o, r) => o?.userData.id === id && out.push([c, r])));
     return out;
   }
-  // screen position (px, relative to the container) of the centre of some cells
-  screenOf(cells) {
-    const v = new THREE.Vector3();
-    for (const [c, r] of cells) v.add(new THREE.Vector3(xOf(c), yOf(r), 0.4));
-    v.divideScalar(Math.max(1, cells.length));
-    this.rig.localToWorld(v).project(this.camera);
-    return { x: ((v.x + 1) / 2) * this.W, y: ((1 - v.y) / 2) * this.H };
-  }
 
   // ---------- moods ----------
   kick(amount = 0.25) {
@@ -2082,43 +3192,6 @@ export class DragonRush3D {
   }
   swoop() {
     this.boost = 1;
-  }
-
-  // ---------- icons for the HTML (paytable, win tally) ----------
-  // (filled in a moment later: the ~20 symbol shaders compile in the background first, where the
-  // browser can, instead of freezing the casino for a second as you walk up to the machine)
-  icons(size = 96) {
-    if (this._icons) return this._icons;
-    const out = (this._icons = {});
-    const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-    r.setSize(size, size);
-    r.toneMapping = THREE.ACESFilmicToneMapping;
-    const scene = new THREE.Scene();
-    const pm = new THREE.PMREMGenerator(r);
-    scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.add(new THREE.HemisphereLight(0xfff0f4, 0x301030, 0.9));
-    const key = new THREE.DirectionalLight(0xffffff, 2.3);
-    key.position.set(3, 6, 10);
-    scene.add(key);
-    const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
-    cam.position.set(0, 0, 2.3);
-    const all = Object.keys(this.kinds).map((id) => {
-      const o = this.kinds[id].clone();
-      scene.add(o);
-      return [id, o];
-    });
-    const draw = () => {
-      for (const [id, o] of all) {
-        for (const [, x] of all) x.visible = x === o;
-        r.render(scene, cam);
-        out[id] = r.domElement.toDataURL();
-      }
-      pm.dispose();
-      r.dispose();
-      r.forceContextLoss();
-    };
-    r.compileAsync(scene, cam).then(draw, draw);
-    return out;
   }
 
   // ---------- loop ----------
@@ -2146,6 +3219,17 @@ export class DragonRush3D {
       this.renderer.domElement.style.width = '100%';
       this.renderer.domElement.style.height = '100%';
     }
+    this.camera.aspect = w / h;
+    if (this.free) {
+      // room3d.js: you walk about, the view isn't framed round a layout (and nothing to measure).
+      // Sat down, your eyes take in the whole cabinet, side screens and all: in a narrow window
+      // that's a wider look (~84° across), not screens cut in half at the edges
+      const across = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(42)) / this.camera.aspect));
+      this.camera.fov = THREE.MathUtils.clamp(across, 62, 74);
+      this.camera.clearViewOffset();
+      this.camera.updateProjectionMatrix();
+      return;
+    }
     const cr = this.container.getBoundingClientRect();
     const sr = this.slotEl.getBoundingClientRect();
     const rw = sr.width > 40 ? sr.width : w;
@@ -2154,9 +3238,7 @@ export class DragonRush3D {
     const cy = sr.height > 40 ? sr.top - cr.top + sr.height / 2 : h / 2;
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     this.dist = RIG.k * Math.max((FIT.h * h) / (2 * tan * rh), (FIT.w * h) / (2 * tan * rw));
-    this.camera.aspect = w / h;
-    if (this.free) this.camera.clearViewOffset(); // room3d.js: you walk about, the view isn't framed round a layout
-    else this.camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
+    this.camera.setViewOffset(w, h, w / 2 - cx, h / 2 - cy, w, h);
     this.camera.updateProjectionMatrix();
   }
   // watch the frame rate in half-second windows: slow → render fewer pixels, calm for a while → back up
@@ -2260,24 +3342,14 @@ export class DragonRush3D {
     this.mode += (this.modeTarget - this.mode) * 0.02;
     this.boost *= Math.pow(0.35, dt);
     this.sky.material.uniforms.uFree.value = this.mode;
-    const q0 = this._q.identity();
-    this.clouds.list.forEach((c, i) => {
-      c.p.x += c.v * dt * (1 + this.boost * 3);
-      if (c.p.x > 100) c.p.x = -100;
-      this.clouds.mesh.setMatrixAt(i, this._m.compose(c.p, q0, c.k));
-    });
-    this.lanterns.list.forEach((l, i) => {
-      l.p.y += l.v * dt;
-      l.p.x += Math.sin(t * 0.6 + l.ph) * dt * 0.3;
-      if (l.p.y > 28) l.p.y = -14;
-      this.lanterns.mesh.setMatrixAt(i, this._m.compose(l.p, q0, l.k));
-    });
-    this.clouds.mesh.instanceMatrix.needsUpdate = this.lanterns.mesh.instanceMatrix.needsUpdate = true;
+    this.updateSky(dt, t);
     this.dust.rotation.y = Math.sin(t * 0.05) * 0.1;
     this.updateDragon(dt);
     this.updateBank(dt, now);
     this.updateLever(dt, t);
-    this.pulseSpots(t);
+    this.syncSpots(t);
+    this.syncGlints();
+    if (this.rays.visible) this.rays.rotation.z -= dt * 0.35;
 
     for (const f of this.afterUpdate || []) f(dt, t); // room3d.js: your head
     if (inWorld) return; // the casino draws us, with everything else

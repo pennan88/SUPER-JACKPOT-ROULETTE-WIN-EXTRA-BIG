@@ -40,6 +40,11 @@ export function rack(side, n = 6) {
   return cups;
 }
 
+/** A bounce shot takes two cups (house rules): the one it went in, and this one, the nearest
+ *  other cup to `hit` (an index into what's left once the hit one's gone). */
+export const nearestCup = (cups, hit) =>
+  cups.reduce((b, c, i) => (Math.hypot(c.x - hit.x, c.z - hit.z) < Math.hypot(cups[b].x - hit.x, cups[b].z - hit.z) ? i : b), 0);
+
 /** Launch speed for a lob that comes down `dist` away and `drop` lower than it started. */
 export function speedFor(dist, drop) {
   const c = Math.cos(PITCH);

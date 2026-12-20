@@ -10,13 +10,19 @@ const TIERS = {
 };
 
 const metal = (tier) => new THREE.MeshStandardMaterial({ ...TIERS[tier], metalness: 1 });
-const marble = () => new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.35, metalness: 0.2 });
+// bits every trophy has the same of: made once, and kept (disposeTree leaves anything marked keep alone)
+const kept = (o) => ((o.userData.keep = true), o);
+const PLINTH = 0.5; // how wide a plinth is (the shelf spaces trophies so they never touch)
+const BASE_GEO = kept(new THREE.BoxGeometry(PLINTH, 0.14, PLINTH));
+const CAP_GEO = kept(new THREE.BoxGeometry(0.4, 0.06, 0.4));
+const MARBLE = kept(new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.35, metalness: 0.2 }));
+const NOTCH = kept(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
 
-function plinth(g) {
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.5), marble());
+function plinth(g, m = MARBLE) {
+  const base = new THREE.Mesh(BASE_GEO, m);
   base.position.y = 0.07;
   g.add(base);
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.4), marble());
+  const cap = new THREE.Mesh(CAP_GEO, m);
   cap.position.y = 0.17;
   g.add(cap);
 }
@@ -59,7 +65,7 @@ function chip(g, m, tier) {
   c.position.y = 0.46;
   g.add(c);
   for (let i = 0; i < 6; i++) {
-    const notch = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.03), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
+    const notch = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.03), NOTCH);
     const a = (i / 6) * Math.PI * 2;
     notch.position.set(Math.cos(a) * 0.19, 0.46 + Math.sin(a) * 0.19, 0);
     notch.rotation.z = a;
@@ -115,11 +121,10 @@ export function buildTrophy(kind = 'cup', tier = 'gold') {
   return g;
 }
 
-/** An empty spot on the shelf: a dim plinth with a question mark floating over it. */
-function emptySpot() {
-  const g = new THREE.Group();
-  plinth(g);
-  g.children.forEach((c) => (c.material = new THREE.MeshStandardMaterial({ color: 0x2a1a20, roughness: 0.8, transparent: true, opacity: 0.55 })));
+// every empty spot shares one dim plinth and one "?" (they used to paint a canvas each)
+let ghost = null;
+function ghostKit() {
+  if (ghost) return ghost;
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const x = c.getContext('2d');
@@ -128,59 +133,102 @@ function emptySpot() {
   x.textAlign = 'center';
   x.textBaseline = 'middle';
   x.fillText('?', 32, 34);
-  const tex = new THREE.CanvasTexture(c);
-  const q = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  return (ghost = {
+    dim: kept(new THREE.MeshStandardMaterial({ color: 0x2a1a20, roughness: 0.8, transparent: true, opacity: 0.55 })),
+    q: kept(new THREE.SpriteMaterial({ map: kept(new THREE.CanvasTexture(c)), transparent: true, depthWrite: false })),
+  });
+}
+
+/** An empty spot on the shelf: a dim plinth with a question mark floating over it. */
+function emptySpot() {
+  const g = new THREE.Group();
+  const k = ghostKit();
+  plinth(g, k.dim);
+  const q = new THREE.Sprite(k.q);
   q.scale.setScalar(0.3);
   q.position.y = 0.42;
   g.add(q);
   return g;
 }
 
+const SHELF_X = 3.1; // each side's shelves sit this far out from the turntable
+const SHELF_W = 2.3;
+const FIT = SHELF_W - 0.1; // edge of the first plinth to edge of the last, along a shelf
+
+/** Where every spot goes for n trophies, and how big they can be without touching. 39 trophies on
+ *  two shelves a side had them 0.23 apart on 0.5-wide plinths, all piled into each other: past ten
+ *  a side we add a third shelf, and the trophies shrink to fit the gaps. */
+function shelfLayout(n) {
+  const perSide = Math.ceil(n / 2);
+  const rowY = perSide > 10 ? [0.55, 1.33, 2.1] : [0.55, 2.1];
+  const perRow = Math.max(1, Math.ceil(perSide / rowY.length));
+  // centre to centre: roomy, but every plinth on the board, and (shrunk to 0.9 of the gap) never touching
+  const tight = FIT / (perRow - 0.1); // (when they have to shrink to fit)
+  const gap = Math.min(0.72, (tight * 0.9) / PLINTH <= 1.05 ? tight : (FIT - PLINTH * 1.05) / Math.max(1, perRow - 1));
+  const scale = Math.min(1.05, (gap * 0.9) / PLINTH);
+  const spots = [];
+  for (const side of [-1, 1])
+    for (const y of rowY)
+      for (let i = 0; i < perRow; i++) spots.push(new THREE.Vector3(side * SHELF_X + (i - (perRow - 1) / 2) * gap, y + 0.05, 0.05));
+  return { rowY, spots, scale };
+}
+
 /**
- * Two wooden shelves, one each side of the turntable, with a trophy for every achievement you
- * have (and a "?" for the rest).
+ * Wooden shelves, either side of the turntable, with a trophy for every achievement you have (and
+ * a "?" for the rest). One warm display light for the lot (it was one per shelf, and every light
+ * costs every material in the scene; one, always there, also means the room's shaders never change
+ * when your trophies go up).
  * @param list [{ kind, tier, earned }]
  */
 export function buildShelf(list) {
+  const steps = shelfSteps(list);
+  for (;;) {
+    const { value, done } = steps.next();
+    if (done) return value;
+  }
+}
+
+/** The same, a few trophies at a time (each yield: a moment to breathe, for the phone's spare moments).
+ *  The dressing room only asks for a new one when your list really changed, and merges it into a
+ *  handful of meshes once it's up. */
+export function* shelfSteps(list) {
   const root = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: 0x4a2412, roughness: 0.45 });
   const brass = new THREE.MeshStandardMaterial({ color: 0xe8c35a, metalness: 1, roughness: 0.3 });
-  const perSide = Math.ceil(list.length / 2);
-  const perRow = Math.ceil(perSide / 2);
-  const spots = [];
-  for (const side of [-1, 1]) {
-    for (let row = 0; row < 2; row++) {
-      const y = row ? 2.1 : 0.55;
-      const board = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.1, 0.8), wood);
-      board.position.set(side * 3.1, y, 0);
-      root.add(board);
-      // a little display light over each shelf
-      const lamp = new THREE.PointLight(0xfff0d0, 16, 4, 1.4);
-      lamp.position.set(side * 3.1, y + 1.0, 0.9);
-      root.add(lamp);
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.03, 0.03), brass);
-      lip.position.set(side * 3.1, y + 0.02, 0.41);
-      root.add(lip);
-      for (let i = 0; i < perRow; i++) spots.push(new THREE.Vector3(side * 3.1 + (i - (perRow - 1) / 2) * Math.min(0.72, 2.1 / Math.max(1, perRow - 1)), y + 0.05, 0.05));
+  const boardGeo = new THREE.BoxGeometry(SHELF_W, 0.1, 0.8);
+  const lipGeo = new THREE.BoxGeometry(SHELF_W, 0.03, 0.03);
+  // (high over the middle: it warms both sides and only grazes you on the turntable)
+  const lamp = new THREE.PointLight(0xfff0d0, 18, 6.5, 1.2);
+  lamp.position.set(0, 3.6, 0.2);
+  root.add(lamp);
+  const laid = shelfLayout(list.length);
+  for (const side of [-1, 1])
+    for (const y of laid.rowY) {
+      const board = new THREE.Mesh(boardGeo, wood);
+      board.position.set(side * SHELF_X, y, 0);
+      const lip = new THREE.Mesh(lipGeo, brass);
+      lip.position.set(side * SHELF_X, y + 0.02, 0.41);
+      root.add(board, lip);
     }
-  }
-  list.forEach((t, i) => {
-    const spot = spots[i];
-    if (!spot) return;
+  for (let i = 0; i < list.length && i < laid.spots.length; i++) {
+    const t = list[i];
+    const spot = laid.spots[i];
     const m = t.earned ? buildTrophy(t.kind, t.tier) : emptySpot();
     m.position.copy(spot);
-    m.scale.setScalar(t.earned ? 1.05 : 0.9);
+    m.scale.setScalar(laid.scale * (t.earned ? 1 : 0.86));
     m.rotation.y = -Math.sign(spot.x) * 0.25; // turned slightly towards the middle
     root.add(m);
-  });
+    if (i % 6 === 5) yield;
+  }
   return root;
 }
 
 export function disposeTree(o) {
   o?.traverse((n) => {
-    n.geometry?.dispose();
+    if (!n.geometry?.userData.keep) n.geometry?.dispose();
     [].concat(n.material || []).forEach((m) => {
-      m.map?.dispose();
+      if (m.userData.keep) return; // (shared by every trophy: see kept())
+      if (!m.map?.userData.keep) m.map?.dispose(); // (the "?" picture is shared too)
       m.dispose();
     });
   });

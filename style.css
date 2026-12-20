@@ -203,6 +203,8 @@ main { flex: 1; display: flex; flex-direction: column; }
   white-space: nowrap;
 }
 .result.show { opacity: 1; transform: none; }
+/* (it's the roulette table's news: in another room it's not yours to read over their banners) */
+body.world.in-wing .result.show { opacity: 0; transform: translateX(20px); }
 .result.win { border-color: var(--pos); box-shadow: 0 0 30px rgba(94, 224, 143, 0.35); }
 .result.lose { border-color: rgba(255, 107, 107, 0.6); }
 .ball-num {
@@ -1234,124 +1236,6 @@ body.drunk-4 .rack-col { animation: sway 2.2s ease-in-out infinite; --sway: 3deg
   animation: pulse 1s ease-in-out infinite;
 }
 .ad-btn[hidden] { display: none; }
-.adbreak {
-  position: fixed;
-  inset: 0;
-  z-index: 44;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  background: var(--ad-bg, #222);
-  animation: fadeIn 0.3s ease-out;
-}
-.adbreak::before {
-  content: "";
-  position: absolute;
-  width: 240vmax;
-  height: 240vmax;
-  background: repeating-conic-gradient(rgba(255, 255, 255, 0.1) 0 10deg, transparent 10deg 20deg);
-  animation: rays 10s linear infinite;
-}
-.adbreak.out { animation: fadeOut 0.45s ease-in forwards; }
-.ad-top {
-  position: absolute;
-  top: 14px;
-  left: 16px;
-  z-index: 1;
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-  font-size: 14px;
-}
-.ad-label { background: #ffd23f; color: #111; font-weight: 900; padding: 1px 6px; border-radius: 4px; }
-.adbreak.twist .ad-count { color: #ff6b6b; font-weight: 900; }
-.ad-frame { position: relative; width: min(640px, 92vw); }
-.ad-card {
-  position: relative;
-  padding: 26px 24px 22px;
-  border-radius: 24px;
-  background: rgba(255, 255, 255, 0.96);
-  color: #111;
-  text-align: center;
-  transform: rotate(-1.5deg);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
-  animation: bSceneIn 0.5s cubic-bezier(0.2, 1.4, 0.4, 1) both;
-}
-.ad-brand { font-weight: 900; letter-spacing: 0.2em; font-size: 13px; color: #666; }
-.ad-hero { font-size: clamp(90px, 16vw, 150px); line-height: 1.15; display: inline-block; }
-.ad-bounce { animation: bBounce 0.5s ease-in-out infinite alternate; }
-.ad-spin { animation: adSpin 2.4s linear infinite; }
-@keyframes adSpin { to { transform: rotate(360deg); } }
-.ad-walk { animation: adWalk 1.8s ease-in-out infinite alternate; }
-@keyframes adWalk { from { transform: translateX(-90px) rotate(-6deg); } to { transform: translateX(90px) rotate(6deg); } }
-.ad-card h2 { font-family: Georgia, serif; font-weight: 900; font-size: clamp(24px, 4.4vw, 40px); margin: 6px 0; }
-.ad-card p { font-size: 17px; margin: 0 0 16px; color: #333; }
-.ad-cta {
-  display: inline-block;
-  padding: 12px 20px;
-  border-radius: 12px;
-  background: #ff2d55;
-  color: #fff;
-  font-weight: 900;
-  animation: pulse 1s ease-in-out infinite;
-}
-.ad-fine { display: block; margin-top: 10px; color: #888; font-size: 11px; }
-.ad-burst {
-  position: absolute;
-  top: -22px;
-  right: -22px;
-  width: 84px;
-  height: 84px;
-  display: grid;
-  place-items: center;
-  background: #ffd23f;
-  color: #d0002c;
-  font-weight: 900;
-  font-size: 15px;
-  clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
-  animation: bBounce 0.6s ease-in-out infinite alternate;
-}
-.ad-skip {
-  position: absolute;
-  right: 20px;
-  bottom: 40px;
-  z-index: 1;
-  padding: 10px 18px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  background: rgba(0, 0, 0, 0.7);
-  color: #fff;
-  font-weight: 700;
-}
-.ad-skip.ready { background: #fff; color: #111; }
-.ad-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 7px; background: rgba(0, 0, 0, 0.45); }
-.ad-progress i { display: block; height: 100%; width: 0; background: #ffd23f; transition: width 0.1s linear; }
-.ad-done {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 16px;
-  border-radius: 24px;
-  background: rgba(10, 4, 20, 0.88);
-  color: #fff;
-  font-size: 22px;
-  font-weight: 800;
-  animation: fadeIn 0.3s ease-out;
-}
-.ad-claim {
-  padding: 16px 38px;
-  border: 0;
-  border-radius: 16px;
-  font-weight: 900;
-  font-size: 24px;
-  color: #04260f;
-  background: linear-gradient(#86efac, #22c55e);
-  box-shadow: 0 6px 0 #14532d, 0 12px 30px rgba(34, 197, 94, 0.45);
-  animation: pulse 0.8s ease-in-out infinite;
-}
 
 /* ================= SLOTS: DRAGON RUSH WIN BIG (3D) ================= */
 main { position: relative; overflow: clip; } /* clip both ways: nothing inside may grow the page */
@@ -1368,72 +1252,6 @@ body.quick-move .slots-view.open { transition: transform 0.55s cubic-bezier(0.7,
   0%, 50%, 100% { translate: 0 0; }
   25%, 75% { translate: 0 -7px; }
 }
-
-.sm-winpop {
-  position: absolute;
-  left: 50%;
-  top: 33%;
-  z-index: 4;
-  transform: translate(-50%, -50%) scale(0);
-  padding: 10px 26px;
-  border-radius: 18px;
-  background: rgba(40, 4, 8, 0.9);
-  border: 4px solid #ffd23f;
-  color: #ffd23f;
-  font-weight: 900;
-  font-size: clamp(34px, 5vw, 64px);
-  text-align: center;
-  white-space: nowrap;
-  pointer-events: none;
-  box-shadow: 0 0 40px rgba(255, 210, 60, 0.7);
-}
-.sm-winpop small { display: block; font-size: 14px; letter-spacing: 0.15em; color: #fff; }
-.sm-winpop em { display: block; font-style: normal; font-size: 15px; color: #ff9a3d; letter-spacing: 0.05em; }
-.sm-winpop.show { animation: winPop 2.4s cubic-bezier(0.2, 1.6, 0.4, 1) forwards; }
-.sm-winpop.big { font-size: clamp(44px, 7vw, 90px); }
-@keyframes winPop {
-  0% { transform: translate(-50%, -50%) scale(0) rotate(-10deg); }
-  15%, 82% { transform: translate(-50%, -50%) scale(1) rotate(0); opacity: 1; }
-  100% { transform: translate(-50%, -80%) scale(0.9); opacity: 0; }
-}
-
-
-/* the big slams: BOOM ×3 COMBO / FREE SPINS / DRAGON */
-.sm-banner {
-  position: fixed;
-  left: 50%;
-  top: 40%;
-  z-index: 41;
-  transform: translate(-50%, -50%) scale(0);
-  pointer-events: none;
-  text-align: center;
-  font-family: Cinzel, serif;
-  font-weight: 900;
-  font-size: clamp(60px, 12vw, 170px);
-  line-height: 0.95;
-  white-space: nowrap;
-  color: #fff3b0;
-  -webkit-text-stroke: 4px #7a1a00;
-  paint-order: stroke fill;
-  text-shadow: 0 8px 0 #5a1000, 0 0 40px rgba(255, 140, 30, 0.9);
-}
-.sm-banner small { display: block; font-size: 0.26em; letter-spacing: 0.08em; -webkit-text-stroke: 2px #7a1a00; }
-.sm-banner em { display: block; font-style: normal; font-size: 0.34em; color: #ffd23f; }
-.sm-banner.show { animation: bannerSlam 1.3s cubic-bezier(0.2, 1.8, 0.4, 1) forwards; }
-.sm-banner.free.show, .sm-banner.dragon.show { animation-duration: 2.4s; }
-.sm-banner.combo { color: #fff; text-shadow: 0 8px 0 #5a1000, 0 0 60px #ff3d00, 0 0 120px #ffb020; }
-.sm-banner.combo.c4 { font-size: clamp(90px, 18vw, 260px); }
-.sm-banner.free { color: #b6ffcf; -webkit-text-stroke-color: #064d22; text-shadow: 0 8px 0 #043317, 0 0 60px #3dff8a; }
-.sm-banner.dragon { white-space: normal; width: min(92vw, 1100px); }
-.sm-banner .absurd { display: block; font-size: clamp(22px, 3.4vw, 54px); word-break: break-all; color: #ffd23f; }
-/* transform + opacity only: animating the filter re-ran the stacked drop-shadows on every frame */
-@keyframes bannerSlam {
-  0% { transform: translate(-50%, -50%) scale(3.5) rotate(-8deg); opacity: 0; }
-  18% { transform: translate(-50%, -50%) scale(1) rotate(0); opacity: 1; }
-  80% { transform: translate(-50%, -50%) scale(1.05); opacity: 1; }
-  100% { transform: translate(-50%, -50%) scale(0.8); opacity: 0; }
-}
-
 
 /* ---- the slots room: DRAGON RUSH WIN BIG ---- */
 html:has(> body.in-slots) { overflow: hidden; }
@@ -1537,7 +1355,7 @@ html:has(> body.in-slots) { overflow: hidden; }
   border: 2px solid rgba(255, 200, 240, 0.5);
   animation: tallyIn 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
-.dr-tally img { width: 36px; height: 36px; }
+.dr-tally .dr-ico { font-size: 24px; }
 .dr-tally em { font-style: normal; color: #ffd23f; font-size: 14px; }
 .dr-tally b { justify-self: end; color: #fff3b0; }
 @keyframes tallyIn { from { transform: translateX(-40px) scale(0.6); opacity: 0; } }
@@ -1663,58 +1481,9 @@ html:has(> body.in-slots) { overflow: hidden; }
   letter-spacing: 0.08em;
 }
 .dr-toggles button.on { background: linear-gradient(180deg, #fff3b0, #ffb627); color: #3a1a00; border-color: #fff; }
-
-/* floating cluster wins */
-.dr-pops { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
-.dr-pop {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  font-family: Cinzel, Georgia, serif;
-  font-size: 30px;
-  font-weight: 900;
-  color: #fff;
-  white-space: nowrap;
-  -webkit-text-stroke: 2px #7a0a2a;
-  paint-order: stroke fill;
-  text-shadow: 0 4px 0 #7a0a2a, 0 0 20px rgba(255, 180, 60, 0.9);
-  animation: popFloat 1.6s ease-out forwards;
-}
-.dr-pop small { display: block; text-align: center; font-size: 22px; color: #ffd23f; }
-.dr-pop.mult { font-size: 38px; color: #fff3b0; }
-@keyframes popFloat {
-  0% { transform: translate(-50%, -50%) scale(0.3); opacity: 0; }
-  15% { transform: translate(-50%, -60%) scale(1.25); opacity: 1; }
-  30% { transform: translate(-50%, -65%) scale(1); }
-  80% { opacity: 1; }
-  100% { transform: translate(-50%, -140%) scale(0.9); opacity: 0; }
-}
-
-/* paytable */
-.dr-paytable { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; padding: 16px; background: rgba(10, 0, 12, 0.7); }
-.dr-paytable[hidden] { display: none; }
-.dr-pt-card {
-  position: relative;
-  width: min(760px, 100%);
-  max-height: 100%;
-  overflow: auto;
-  padding: 20px 22px;
-  border-radius: 20px;
-  color: #ffe8f4;
-  background: linear-gradient(180deg, #5a0a4a, #2a0428);
-  border: 3px solid #ffd76a;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
-}
-.dr-pt-card h3 { margin: 0 0 12px; font-family: Cinzel, Georgia, serif; color: #ffd23f; text-align: center; }
-.dr-pt-close { position: absolute; top: 10px; right: 12px; border: 0; background: none; color: #fff; font-size: 22px; }
-.dr-pt-card table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
-.dr-pt-card th { color: #ffb0e0; font-size: 11px; letter-spacing: 0.1em; }
-.dr-pt-card td { text-align: center; padding: 1px 4px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-.dr-pt-card td img { width: 40px; height: 40px; display: block; margin: auto; }
-.dr-pt-scatter { font-weight: 900; color: #ffd23f; }
-.dr-pt-card ul { margin: 14px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
-.dr-pt-card li b { color: #ffd23f; }
-
-.slots-view .sm-winpop { top: 42%; }
+/* BUY BONUS on the deck too, under your hands (its menu comes up on the reel glass) */
+.dr-toggles .dr-buyd { border-color: #ffd76a; background: linear-gradient(180deg, #e0344f, #9a0f2e); }
+.dr-toggles button:disabled { opacity: 0.4; }
 
 /* drunk slots */
 body.drunk-2 .dr-canvas, body.drunk-3 .dr-canvas, body.drunk-4 .dr-canvas { animation: blurPulse 2.6s ease-in-out infinite; --blur: 2px; }
@@ -1741,7 +1510,7 @@ body:is(.drunk-3, .drunk-4) .slots-view { --sway: 1.2deg; --room-sway: sway 3.5s
   .dr-fs small { font-size: 11px; }
   .dr-tally { flex: 1; grid-auto-flow: column; justify-content: start; overflow: hidden; }
   .dr-tally li { grid-template-columns: auto 26px auto auto; padding: 2px 8px; font-size: 12px; }
-  .dr-tally img { width: 26px; height: 26px; }
+  .dr-tally .dr-ico { font-size: 18px; }
   .dr-tally li:nth-child(n + 3) { display: none; }
 }
 @media (max-width: 700px) {
@@ -1759,8 +1528,6 @@ body:is(.drunk-3, .drunk-4) .slots-view { --sway: 1.2deg; --room-sway: sway 3.5s
   .dr-spin { width: 76px; height: 76px; margin: 0; padding: 13px; }
   .dr-stat b { font-size: 15px; }
   .dr-win { font-size: 22px; }
-  .dr-pop { font-size: 22px; }
-  .dr-pop.mult { font-size: 26px; }
 }
 
 /* ================= 🍾 Drinks menu + VIP bottle service ================= */
@@ -2450,47 +2217,39 @@ html:has(> body.vip-party-on) { overflow: hidden; }
   .vp-lights i, .vp-floor, .vp-ball, .bgirl.dancing .bg-spin { animation: none; }
 }
 
-/* BUY BONUS menu */
-.dr-buymenu { position: absolute; inset: 0; z-index: 9; display: grid; place-items: center; padding: 16px; background: rgba(10, 0, 12, 0.72); }
-.dr-buymenu[hidden] { display: none; }
-.dr-bm-card {
-  position: relative;
-  width: min(640px, 100%);
-  max-height: 100%;
-  overflow: auto;
-  padding: 22px;
-  border-radius: 22px;
-  text-align: center;
-  color: #ffe8f4;
-  background: linear-gradient(180deg, #5a0a4a, #2a0428);
-  border: 3px solid #ffd76a;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), 0 0 50px rgba(255, 190, 60, 0.35);
-  animation: tallyIn 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
-}
-.dr-bm-card h3 { margin: 0; font-family: Cinzel, Georgia, serif; font-size: 30px; color: #ffd23f; text-shadow: 0 3px 0 #7a0a2a; }
-.dr-bm-sub { margin: 6px 0 16px; font-size: 13px; color: #ffb0e0; }
-.dr-bm-options { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.dr-bm-opt {
-  display: grid;
-  gap: 8px;
-  justify-items: center;
-  padding: 16px 12px;
-  border-radius: 18px;
-  border: 4px solid #ffd76a;
-  color: #fff;
-  background: linear-gradient(180deg, #e0344f, #9a0f2e 60%, #6a0620);
-  box-shadow: 0 6px 0 #4a0414, 0 10px 24px rgba(0, 0, 0, 0.4);
-  cursor: pointer;
-}
-.dr-bm-opt.super { background: linear-gradient(180deg, #ffe07a, #ff9a1a 55%, #c2410c); border-color: #fff; box-shadow: 0 6px 0 #7a2a00, 0 0 40px rgba(255, 200, 60, 0.7); animation: buyGlow 1.4s ease-in-out infinite; }
-.dr-bm-opt strong { font-family: Cinzel, Georgia, serif; font-size: 20px; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
-.dr-bm-opt span { font-size: 12px; line-height: 1.4; }
-.dr-bm-price { font-size: 26px; color: #fff3b0; text-shadow: 0 2px 0 #5a0414; }
-.dr-bm-opt em { font-style: normal; font-weight: 900; letter-spacing: 0.2em; padding: 6px 22px; border-radius: 99px; color: #3a1a00; background: linear-gradient(180deg, #fff3b0, #ffc233); }
-.dr-bm-opt:hover:not(:disabled) { transform: translateY(-3px) scale(1.02); filter: brightness(1.1); }
-.dr-bm-opt:disabled { filter: grayscale(0.7) brightness(0.6); cursor: not-allowed; animation: none; }
+/* 🐉 Dragon Rush's side screens, either side of the reels: BUY BONUS and this spin's wins on the
+   left, the logo and what's on offer on the right. A fixed size, filled edge to edge (so their 3D
+   frames never have to be rebuilt); the buy menu and the paytable come up big on the reel glass */
+.slots-view.fp3d .dr-left, .slots-view.fp3d .dr-right { height: 470px; box-sizing: border-box; overflow: hidden; }
+/* (the same in a narrow window: they're screens in the room, not a phone layout) */
+.slots-view.fp3d .dr-left { flex-direction: column; align-items: stretch; }
+.slots-view.fp3d .dr-right { flex-direction: column; align-items: center; }
+.slots-view.fp3d .dr-logo { grid-auto-flow: row; }
+.slots-view.fp3d .dr-feature { display: block; }
+.slots-view.fp3d .dr-fs { padding: 14px 10px 12px; font-size: 20px; }
+.slots-view.fp3d .dr-tally { grid-auto-flow: row; }
+.slots-view.fp3d .dr-tally li:nth-child(n + 3) { display: grid; }
+.slots-view.fp3d .dr-left { padding: 14px; gap: 12px; }
+.slots-view.fp3d .dr-buy { padding: 18px 10px 16px; font-size: 30px; }
+.slots-view.fp3d .dr-buy small { font-size: 16px; }
+.slots-view.fp3d .dr-buy b { font-size: 18px; }
+.slots-view.fp3d .dr-right { padding: 20px 14px 16px; justify-content: space-between; }
+.slots-view.fp3d .dr-logo .l1 { font-size: 40px; }
+.slots-view.fp3d .dr-logo .l2 { font-size: 62px; }
+.slots-view.fp3d .dr-logo .l3 { font-size: 34px; }
+.slots-view.fp3d .dr-feature { font-size: 16px; line-height: 1.75; }
+.dr-wins { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px; border-radius: 16px; background: rgba(40, 4, 34, 0.75); border: 2px solid rgba(255, 176, 224, 0.4); }
+.dr-wins > small { font-family: Cinzel, Georgia, serif; font-weight: 900; font-size: 15px; letter-spacing: 0.12em; text-align: center; color: #ffd23f; }
+.slots-view.fp3d .dr-tally li { font-size: 17px; }
+/* (nothing won yet: what wins look like) */
+.dr-tally:empty::before { content: 'Clusters of 5+ touching symbols pay. Your wins land here.'; display: block; padding: 18px 8px; font-size: 15px; font-weight: 700; line-height: 1.5; text-align: center; color: rgba(255, 220, 240, 0.7); }
+.dr-hint { margin: 0; font-size: 14px; font-weight: 800; letter-spacing: 0.04em; line-height: 1.4; text-align: center; color: #ffb0e0; }
+.slots-view:not(.fp3d) .dr-hint { display: none; }
 .slots-view.lever-turbo .dr-canvas { filter: saturate(1.3) contrast(1.05); }
-@media (max-width: 520px) { .dr-bm-options { grid-template-columns: 1fr; } }
+/* the bonus screen's up on the reel glass: SPIN is its START button, and says so */
+.slots-view.epic .dr-spin { animation: smashPulse 0.9s ease-in-out infinite; }
+/* the symbols on the side screens: their emoji, big and glowing */
+.dr-ico { display: inline-block; width: 1.5em; font-style: normal; font-size: 22px; line-height: 1; text-align: center; filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.4)); }
 
 /* Add funds, in the Bank app: the (fake) Swish approval */
 .amounts.amounts-4 { grid-template-columns: repeat(4, 1fr); }
@@ -2504,228 +2263,6 @@ html:has(> body.vip-party-on) { overflow: hidden; }
 .sp-amt { font-size: 34px; font-weight: 900; }
 .sp-msg { font-size: 11px; color: #777; font-style: italic; }
 .sp-approve { padding: 12px; border: 0; border-radius: 99px; font-weight: 900; color: #fff; background: linear-gradient(135deg, #ff5a8a, #f7a23a); animation: pulse 1s ease-in-out infinite; }
-
-/* ============ EPIC BONUS SCREENS ============ */
-/* chunky metallic 3D lettering: gradient fill + a sweeping shine, extruded with stacked drop-shadows */
-.de-title, .de-num, .sm-banner {
-  color: transparent;
-  background:
-    linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) no-repeat,
-    linear-gradient(180deg, #fffbe0 0%, #ffe066 30%, #ffb020 58%, #ff7a00 78%, #c2410c 100%);
-  background-size: 250% 100%, 100% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-stroke: 3px #5a1400;
-  paint-order: stroke fill;
-  text-shadow: none;
-  filter: drop-shadow(0 2px 0 #d97706) drop-shadow(0 2px 0 #b45309) drop-shadow(0 2px 0 #92400e) drop-shadow(0 3px 0 #5a1400)
-    drop-shadow(0 12px 18px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 26px rgba(255, 160, 40, 0.65));
-}
-.sm-banner small, .sm-banner em, .sm-banner .absurd { color: transparent; -webkit-text-stroke-width: 2px; }
-/* no shine sweep on the banners: they pop up mid-tumble, and a moving shine repaints the whole filtered text every frame */
-.sm-banner.show { animation: bannerSlam 1.3s cubic-bezier(0.2, 1.8, 0.4, 1) forwards; will-change: transform, opacity; }
-.sm-banner.free.show, .sm-banner.dragon.show { animation: bannerSlam 2.4s cubic-bezier(0.2, 1.8, 0.4, 1) forwards; }
-.sm-banner.combo {
-  background:
-    linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) no-repeat,
-    linear-gradient(180deg, #fff 0%, #ffd0a0 25%, #ff6a2a 55%, #e0102a 80%, #7a0015 100%);
-  background-size: 250% 100%, 100% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  text-shadow: none;
-}
-.sm-banner.free {
-  background:
-    linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) no-repeat,
-    linear-gradient(180deg, #f0fff4 0%, #7dffb0 35%, #1fbf6a 65%, #0a6a3a 100%);
-  background-size: 250% 100%, 100% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-stroke-color: #033319;
-  text-shadow: none;
-}
-.sm-banner.dragon {
-  background:
-    linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) no-repeat,
-    linear-gradient(90deg, #ff3d6a, #ffd23f, #3dff8a, #5ab4ff, #c77dff, #ff3d6a);
-  background-size: 250% 100%, 100% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  text-shadow: none;
-}
-@keyframes epicShine { from { background-position: 160% 0, 0 0; } to { background-position: -60% 0, 0 0; } }
-
-.dr-epic {
-  position: absolute;
-  inset: 0;
-  z-index: 7;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  cursor: pointer;
-  background: radial-gradient(circle at 50% 45%, rgba(150, 20, 70, 0.55), rgba(14, 0, 14, 0.9) 72%);
-  opacity: 0;
-}
-.dr-epic[hidden] { display: none; }
-.dr-epic.show { animation: epicIn 0.35s ease-out forwards; }
-.dr-epic.out { animation: epicOut 0.38s ease-in forwards; }
-@keyframes epicIn { from { opacity: 0; } to { opacity: 1; } }
-@keyframes epicOut { from { opacity: 1; } to { opacity: 0; transform: scale(1.15); } }
-.de-rays {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  width: 160vmax;
-  height: 160vmax;
-  translate: -50% -50%;
-  background: repeating-conic-gradient(from 0deg, rgba(255, 214, 90, 0.34) 0 5deg, rgba(255, 120, 40, 0.08) 5deg 9deg, transparent 9deg 15deg);
-  -webkit-mask: radial-gradient(circle, #000 0, #000 18%, transparent 67.5%);
-  mask: radial-gradient(circle, #000 0, #000 18%, transparent 67.5%);
-  animation: raysSpin 16s linear infinite;
-}
-@keyframes raysSpin { to { rotate: 360deg; } }
-/* flames licking up from the bottom */
-.de-flames {
-  position: absolute;
-  inset: auto -10% -6% -10%;
-  height: 42%;
-  background:
-    radial-gradient(ellipse 8% 60% at 10% 100%, rgba(255, 200, 60, 0.9), transparent 70%),
-    radial-gradient(ellipse 9% 75% at 24% 100%, rgba(255, 110, 20, 0.85), transparent 70%),
-    radial-gradient(ellipse 7% 55% at 37% 100%, rgba(255, 220, 90, 0.9), transparent 70%),
-    radial-gradient(ellipse 10% 80% at 50% 100%, rgba(255, 90, 20, 0.85), transparent 70%),
-    radial-gradient(ellipse 7% 60% at 63% 100%, rgba(255, 210, 70, 0.9), transparent 70%),
-    radial-gradient(ellipse 9% 72% at 76% 100%, rgba(255, 110, 20, 0.85), transparent 70%),
-    radial-gradient(ellipse 8% 58% at 90% 100%, rgba(255, 200, 60, 0.9), transparent 70%);
-  filter: blur(6px);
-  mix-blend-mode: screen;
-  transform-origin: bottom;
-  animation: flicker 0.35s ease-in-out infinite alternate;
-}
-@keyframes flicker { from { transform: scaleY(0.88) skewX(-2deg); opacity: 0.8; } to { transform: scaleY(1.08) skewX(2deg); opacity: 1; } }
-.de-content { position: relative; display: grid; justify-items: center; gap: 6px; padding: 16px; text-align: center; }
-.de-kicker {
-  padding: 6px 18px;
-  border-radius: 99px;
-  font-weight: 900;
-  font-size: clamp(13px, 1.6vw, 18px);
-  letter-spacing: 0.08em;
-  color: #fff;
-  background: linear-gradient(180deg, #e0344f, #8a0a2a);
-  border: 3px solid #ffd76a;
-  box-shadow: 0 0 24px rgba(255, 80, 120, 0.7);
-  animation: kickerIn 0.5s cubic-bezier(0.2, 1.8, 0.4, 1) both;
-}
-.de-kicker[hidden] { display: none; }
-@keyframes kickerIn { from { transform: translateY(-40px) scale(0.4); opacity: 0; } }
-.de-medal {
-  display: grid;
-  place-items: center;
-  width: clamp(90px, 13vw, 150px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ff6b6b, #b30d1d 60%, #5a0510);
-  border: 7px solid transparent;
-  background-clip: padding-box;
-  box-shadow: 0 0 0 7px #ffc53a, 0 0 0 11px #7a3a00, 0 0 60px 10px rgba(255, 190, 60, 0.8), inset 0 -10px 20px rgba(0, 0, 0, 0.35);
-  animation: medalIn 1s cubic-bezier(0.2, 1.3, 0.4, 1) both, medalFloat 2.4s ease-in-out 1s infinite;
-}
-.de-medal span { font-size: clamp(54px, 8vw, 96px); line-height: 1; filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.35)); }
-@keyframes medalIn { from { transform: scale(0) rotateY(900deg); } }
-@keyframes medalFloat { 50% { transform: translateY(-10px) rotate(-4deg); } }
-.de-title {
-  font-family: Cinzel, Georgia, serif;
-  font-weight: 900;
-  font-size: clamp(40px, 8.5vw, 116px);
-  line-height: 0.95;
-  white-space: nowrap;
-  animation: titleSlam 0.7s cubic-bezier(0.2, 1.8, 0.4, 1) 0.15s both, epicShine 1.2s linear 0.8s infinite;
-}
-.de-num {
-  position: relative;
-  font-family: Cinzel, Georgia, serif;
-  font-weight: 900;
-  font-size: clamp(80px, 17vw, 230px);
-  line-height: 0.9;
-  background:
-    linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) no-repeat,
-    linear-gradient(180deg, #ffffff 0%, #ffd0ea 25%, #ff4fa0 55%, #c0106a 80%, #6a0038 100%);
-  background-size: 250% 100%, 100% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-stroke: 4px #3a0020;
-  filter: drop-shadow(0 3px 0 #ff9ad0) drop-shadow(0 3px 0 #b0106a) drop-shadow(0 3px 0 #6a0038) drop-shadow(0 4px 0 #2a0014)
-    drop-shadow(0 14px 22px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 40px rgba(255, 80, 180, 0.8));
-  font-variant-numeric: tabular-nums;
-  animation: numSlam 0.8s cubic-bezier(0.2, 2, 0.4, 1) 0.45s both, epicShine 1.2s linear 1.2s infinite;
-}
-.de-sub { font-weight: 800; font-size: clamp(13px, 1.7vw, 20px); line-height: 1.5; color: #fff; text-shadow: 0 2px 0 #5a0414, 0 0 14px rgba(255, 120, 200, 0.8); animation: kickerIn 0.5s ease-out 0.8s both; }
-.de-sub b { color: #ffd23f; }
-.de-go {
-  margin-top: 10px;
-  padding: 14px 44px;
-  border: 4px solid #fff;
-  border-radius: 99px;
-  font-family: Cinzel, Georgia, serif;
-  font-weight: 900;
-  font-size: clamp(18px, 2.2vw, 26px);
-  letter-spacing: 0.08em;
-  color: #fff;
-  text-shadow: 0 3px 0 #5a0428;
-  background: radial-gradient(circle at 35% 25%, #ff9ad0, #e0206e 55%, #8a0a40);
-  box-shadow: 0 6px 0 #5a0428, 0 0 30px rgba(255, 80, 180, 0.8);
-  animation: kickerIn 0.5s ease-out 1s both, smashPulse 1s ease-in-out 1.5s infinite;
-}
-@keyframes titleSlam { from { transform: scale(3) rotate(-6deg); opacity: 0; filter: blur(8px); } }
-@keyframes numSlam { 0% { transform: scale(4) rotate(8deg); opacity: 0; } 60% { opacity: 1; } }
-/* shockwave when the number lands */
-.de-num::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  translate: -50% -50%;
-  border: 6px solid rgba(255, 230, 150, 0.9);
-  opacity: 0;
-  animation: shock 0.9s ease-out 0.75s;
-}
-@keyframes shock { from { opacity: 1; transform: scale(0.3); } to { opacity: 0; transform: scale(9); } }
-/* variants */
-.dr-epic.super { background: radial-gradient(circle at 50% 45%, rgba(40, 90, 200, 0.55), rgba(8, 0, 20, 0.92) 72%); }
-.dr-epic.super .de-rays { background: repeating-conic-gradient(from 0deg, rgba(120, 220, 255, 0.35) 0 5deg, rgba(255, 120, 220, 0.18) 5deg 9deg, transparent 9deg 15deg); }
-.dr-epic.super .de-medal { background: radial-gradient(circle at 35% 30%, #9ad8ff, #2f6bff 60%, #0a1a60); background-clip: padding-box; }
-.dr-epic.super .de-title {
-  background:
-    linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, 0.95) 50%, transparent 62%) no-repeat,
-    linear-gradient(180deg, #ffffff 0%, #bff0ff 30%, #5ab4ff 55%, #7a3dff 80%, #3a0a8a 100%);
-  background-size: 250% 100%, 100% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-stroke-color: #14003a;
-  filter: drop-shadow(0 2px 0 #7ad0ff) drop-shadow(0 2px 0 #3a6aff) drop-shadow(0 2px 0 #2a1a8a) drop-shadow(0 3px 0 #14003a)
-    drop-shadow(0 12px 18px rgba(0, 0, 0, 0.55)) drop-shadow(0 0 30px rgba(120, 200, 255, 0.8));
-}
-.dr-epic.retrigger .de-title { font-size: clamp(34px, 6vw, 80px); }
-.dr-epic.summary .de-num { font-size: clamp(56px, 11vw, 150px); }
-.dr-epic.summary.huge .de-rays { animation-duration: 5s; }
-@media (max-width: 700px) {
-  .de-title { white-space: normal; }
-  .de-go { padding: 12px 32px; }
-}
-
-/* calmer sizes: big, but not eating the whole screen */
-.sm-banner { font-size: clamp(36px, 6.5vw, 96px); -webkit-text-stroke-width: 2px; }
-.sm-banner.combo.c4 { font-size: clamp(48px, 9vw, 130px); }
-.sm-banner .absurd { font-size: clamp(16px, 2.4vw, 34px); }
-.de-title { font-size: clamp(28px, 5.2vw, 70px); -webkit-text-stroke-width: 2px; }
-.de-num { font-size: clamp(56px, 10vw, 132px); -webkit-text-stroke-width: 3px; }
-.dr-epic.retrigger .de-title { font-size: clamp(26px, 4.4vw, 58px); }
-.dr-epic.summary .de-num { font-size: clamp(40px, 7.5vw, 96px); }
-.de-medal { width: clamp(70px, 9vw, 112px); }
-.de-medal span { font-size: clamp(40px, 5.6vw, 70px); }
 
 /* ================= 🧾 Bar tab + 🧽 kitchen duty ================= */
 .tab-chip {
@@ -3044,15 +2581,16 @@ body.hungover main { animation: throb 1.3s ease-in-out infinite; }
 .phone-spare { display: none; position: fixed; right: 12px; top: 50%; z-index: 59; width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(224, 180, 92, 0.5); background: rgba(8, 8, 14, 0.8); font-size: 22px; cursor: pointer; }
 body:is(.in-heist, .vip-party-on):not(.phone-on) .phone-spare { display: block; }
 body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
-/* the phone layer */
-.phone-layer { position: fixed; inset: 0; z-index: 56; touch-action: none; } /* the phone scrolls its own lists (phone.js assistScroll) */
-.ph-dim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.35); backdrop-filter: blur(2px); opacity: 0; transition: opacity 0.35s; }
-.phone-layer.on .ph-dim { opacity: 1; }
-.ph-stage { position: absolute; inset: 0; pointer-events: none; }
-.ph-gl, .ph-css { position: absolute !important; inset: 0; }
-.ph-css { pointer-events: none; }
-/* 🤚 your right hand, over the screen (its finger in front of the apps): never in the way of a tap */
-.ph-hand { position: absolute !important; inset: 0; pointer-events: none; }
+/* the phone, in your hand over the casino (phone3d.js lays this exactly over the casino's canvas):
+   its HTML screen, and over that the picture of the phone and your hands, with a hole for the screen */
+.phone-layer { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 56; touch-action: none; } /* the phone scrolls its own lists (phone.js assistScroll) */
+.phone-layer[hidden] { display: none; }
+.ph-css { position: absolute !important; inset: 0; pointer-events: none; }
+/* 🤚 the handset and your hands: never in the way of a tap (your finger's in front of the apps it presses) */
+.ph-pic { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* an app's 3D scene (the map, your turntable, the goat, Rot, the camera): drawn by the casino (screen3d.js) */
+.ph-3d { display: block; width: 100%; height: 100%; }
+.ph-park { display: none; }
 .ph-screen {
   pointer-events: auto;
   position: relative;
@@ -3172,7 +2710,6 @@ body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 /* camera */
 .v-camera { background: #000; }
 .cam-finder { position: relative; flex: 1; min-height: 0; margin: 0 10px; border-radius: 22px; overflow: hidden; }
-.cam-canvas { width: 100%; height: 100%; display: block; }
 .cam-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .cam-flash.go { animation: camFlash 0.4s ease-out; }
 @keyframes camFlash { from { opacity: 1; } }
@@ -3287,7 +2824,6 @@ body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 /* 🗺️ the map */
 .mp-map { position: relative; flex: 1; min-height: 0; margin: 0 10px; border-radius: 22px; overflow: hidden; background: #0c0610; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
 .mp-map::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.75); pointer-events: none; }
-.mp-canvas { display: block; width: 100%; height: 100%; }
 .mp-legend { position: absolute; z-index: 1; left: 50%; bottom: 10px; translate: -50% 0; padding: 4px 10px; border-radius: 99px; background: rgba(0, 0, 0, 0.6); font-size: 11.5px; white-space: nowrap; color: rgba(255, 255, 255, 0.8); pointer-events: none; animation: mpLegend 5s ease-in forwards; }
 @keyframes mpLegend { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 .mp-info { flex: none; padding: 10px 12px 4px; }
@@ -3299,10 +2835,11 @@ body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 .mp-go { flex: none; padding: 10px 15px; border: 0; border-radius: 99px; background: var(--c, #ffd23f); color: #120610; font-weight: 900; font-size: 14px; box-shadow: 0 0 18px color-mix(in srgb, var(--c, #ffd23f) 60%, transparent); animation: mpGo 1.2s ease-in-out infinite; }
 .mp-go:is(.here, .soon) { background: rgba(255, 255, 255, 0.1); color: #fff; box-shadow: none; animation: none; }
 @keyframes mpGo { 50% { scale: 1.07; } }
-.mp-list { flex: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; padding: 6px 12px 6px; }
-.mp-place { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: #fff; transition: background 0.15s, border-color 0.15s; }
+.mp-list { flex: none; display: flex; gap: 8px; padding: 8px 12px 6px; overflow-x: auto; scrollbar-width: none; } /* one row, every room: it scrolls sideways */
+.mp-list::-webkit-scrollbar { display: none; }
+.mp-place { flex: 0 0 84px; position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04); color: #fff; transition: background 0.15s, border-color 0.15s; }
 .mp-place span { font-size: 26px; }
-.mp-place small { font-size: 11.5px; font-weight: 700; }
+.mp-place small { font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 .mp-place.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 18%, transparent); box-shadow: 0 0 14px color-mix(in srgb, var(--c) 40%, transparent); }
 .mp-place.soon { opacity: 0.7; border-style: dashed; }
 .mp-place.soon i { background: #3fa9ff; color: #04203a; }
@@ -3489,24 +3026,6 @@ html:has(> body.in-blackjack) { overflow: hidden; }
 }
 .bj-title b { display: block; font-family: Cinzel, serif; font-size: 26px; line-height: 1.1; letter-spacing: 0.1em; background: linear-gradient(180deg, #fff6d8, #e8c35a 55%, #a8741e); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 2px 0 #3a2106); }
 .bj-title small { display: block; margin-top: 3px; color: rgba(255, 244, 214, 0.75); font-size: 11.5px; letter-spacing: 0.04em; }
-.bj-labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-.bj-total { position: absolute; left: 0; top: 0; padding: 4px 11px; border-radius: 99px; background: rgba(10, 6, 8, 0.82); border: 1px solid rgba(232, 195, 90, 0.5); color: #fff4d6; font-weight: 800; font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.bj-total.on { border-color: #2de0ff; box-shadow: 0 0 0 3px rgba(45, 224, 255, 0.3); }
-.bj-total.bust { background: #8a1024; border-color: #ff6b81; }
-.bj-total.bj { background: linear-gradient(90deg, #e8c35a, #ffdf7a); color: #2a1a03; border-color: #fff4d6; }
-.bj-total.small { font-size: 12.5px; padding: 3px 9px; }
-/* the other players: a name over their head, and their own speech bubbles */
-.bj-name { position: absolute; left: 0; top: 0; padding: 2px 9px; border-radius: 99px; background: rgba(10, 6, 8, 0.72); color: #ffe9a8; font-size: 11.5px; font-weight: 700; white-space: nowrap; pointer-events: none; }
-.bj-bubble.bot { max-width: 190px; padding: 6px 11px; font-size: 12.5px; border-radius: 12px; background: #fff8e6; }
-.bj-bubble.bot::after { border-top-color: #fff8e6; }
-/* the dealer's speech bubble */
-.bj-bubble { position: absolute; left: 0; top: 0; z-index: 3; max-width: 260px; padding: 9px 14px; border-radius: 14px; background: #fff; color: #1a1a1a; font-size: 14px; font-weight: 600; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45); opacity: 0; transition: opacity 0.25s; pointer-events: none; }
-.bj-bubble::after { content: ""; position: absolute; left: 50%; bottom: -8px; translate: -50% 0; border: 8px solid transparent; border-top-color: #fff; border-bottom: 0; }
-.bj-bubble.on { opacity: 1; }
-.bj-banner { position: absolute; left: 50%; top: 40%; z-index: 3; translate: -50% -50%; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(30px, 6vw, 64px); color: #fff4d6; text-shadow: 0 4px 20px #000, 0 0 30px rgba(232, 195, 90, 0.6); white-space: nowrap; opacity: 0; scale: 0.6; transition: opacity 0.25s, scale 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); pointer-events: none; }
-.bj-banner.on { opacity: 1; scale: 1; }
-.bj-banner.win { color: #ffdf7a; }
-.bj-banner.lose { color: #ff8a9a; }
 /* the bar along the bottom: money, chips, what you can do */
 .bj-bar { position: absolute; left: 50%; bottom: 14px; translate: -50% 0; z-index: 3; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; justify-content: center; width: min(900px, calc(100% - 24px)); padding: 10px 14px; border-radius: 18px; background: rgba(10, 6, 8, 0.85); border: 1px solid rgba(232, 195, 90, 0.35); backdrop-filter: blur(4px); }
 .bj-money { display: flex; gap: 14px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
@@ -3542,10 +3061,9 @@ html:has(> body.in-blackjack) { overflow: hidden; }
 .bj-heat { display: block; margin-top: 6px; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; color: rgba(255, 244, 214, 0.65); }
 .bj-heat.hot { color: #ffb347; text-shadow: 0 0 10px rgba(255, 120, 20, 0.8); }
 .bj-heat.cold { color: #8fc8ff; text-shadow: 0 0 10px rgba(80, 150, 255, 0.7); }
-.bj-name.staff { background: rgba(20, 20, 26, 0.85); color: #fff; border: 1px solid rgba(255, 255, 255, 0.3); }
-.bj-name.boss { background: #8a1024; color: #fff; border-color: #ff6b81; }
-/* the labels layer lets clicks through to the table; the waiter's buttons need to catch them */
-.bj-offer { position: absolute; left: 0; top: 0; z-index: 4; display: flex; gap: 6px; pointer-events: auto; }
+/* the waiter's offer: a row on the rail's touch screen while he's at your elbow */
+.bj-offer { display: flex; gap: 8px; align-items: center; justify-content: center; flex-basis: 100%; }
+.bj-offer[hidden] { display: none; }
 .bj-offer .btn { padding: 7px 12px; font-size: 13px; font-weight: 800; }
 /* the high-limit table: burgundy and gold */
 .bj.high-limit .bj-title { border-color: #ffdf7a; background: linear-gradient(180deg, #3a0612, #14030a); }
@@ -3555,63 +3073,8 @@ body.drunk-2 .bj-stage canvas { filter: blur(0.5px); }
 body.drunk-3 .bj-stage canvas { filter: blur(1.1px) saturate(1.2); }
 body.drunk-4 .bj-stage canvas { filter: blur(2px) saturate(1.35); }
 
-/* ============ ✨ DRAGON RUSH SPECIAL MARKERS ============ */
-/* floating captions over cells: CRACK!, +2 SPINS, fortunes… */
-.dr-pop.note { font-size: 24px; }
-.dr-pop.note.good { color: #b6ffcf; -webkit-text-stroke-color: #064d22; text-shadow: 0 3px 0 #064d22, 0 0 18px rgba(60, 255, 140, 0.8); }
-.dr-pop.note.big { font-size: 34px; }
-.dr-pop.note.fortune {
-  width: max-content;
-  max-width: 240px;
-  white-space: normal;
-  text-align: center;
-  font-family: Georgia, serif;
-  font-style: italic;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.2;
-  color: #5a1400;
-  -webkit-text-stroke: 0;
-  text-shadow: none;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: #fffaf0;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  animation-duration: 3.2s;
-}
-.dr-pop.note.fortune.small { font-size: 14px; max-width: 170px; padding: 5px 9px; animation-duration: 1.8s; }
+/* ✨ Dragon Rush: a marker's note in the win list (the tax man's cut) */
 .dr-tally li.note { grid-template-columns: 1fr auto; color: #d8ffe6; background: linear-gradient(90deg, rgba(10, 80, 40, 0.92), rgba(6, 50, 26, 0.88)); border-color: rgba(120, 255, 170, 0.5); }
-
-/* the tax man's receipt */
-.sm-banner.receipt small { color: #b6ffcf; -webkit-text-fill-color: #b6ffcf; }
-.sm-banner .receipt {
-  display: block;
-  margin: 10px auto 0;
-  padding: 14px 20px 18px;
-  width: max-content;
-  font-family: ui-monospace, 'Courier New', monospace;
-  font-size: clamp(14px, 2vw, 22px);
-  font-weight: 700;
-  line-height: 1.5;
-  text-align: left;
-  white-space: pre;
-  color: #222;
-  -webkit-text-fill-color: #222;
-  -webkit-text-stroke: 0;
-  background: #fbfaf4;
-  -webkit-background-clip: border-box;
-  background-clip: border-box;
-  border-radius: 4px;
-  clip-path: polygon(0 0, 100% 0, 100% 92%, 95% 100%, 90% 92%, 85% 100%, 80% 92%, 75% 100%, 70% 92%, 65% 100%, 60% 92%, 55% 100%, 50% 92%, 45% 100%, 40% 92%, 35% 100%, 30% 92%, 25% 100%, 20% 92%, 15% 100%, 10% 92%, 5% 100%, 0 92%);
-}
-.sm-banner .receipt i { color: #777; -webkit-text-fill-color: #777; font-size: 0.8em; }
-
-/* paytable: what the markers do */
-.dr-pt-h { margin: 18px 0 8px; font-family: Cinzel, Georgia, serif; color: #ffd23f; text-align: center; letter-spacing: 0.05em; }
-.dr-pt-card .dr-pt-markers { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px 14px; }
-.dr-pt-markers li { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); line-height: 1.35; }
-.dr-pt-markers img { width: 46px; height: 46px; flex: none; }
-.dr-pt-markers strong { display: block; color: #fff3b0; font-size: 12px; letter-spacing: 0.08em; }
 
 /* 🔥 you're on fire (three roulette wins in a row) */
 .hype { position: absolute; left: 50%; top: 38%; z-index: 6; translate: -50% -50%; pointer-events: none; text-align: center; white-space: nowrap; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(34px, 6.5vw, 72px); color: #fff3b0; text-shadow: 0 0 12px #ff8a00, 0 0 30px #ff3d00, 0 4px 0 #7a1400; animation: hype 2.6s ease-out forwards; }
@@ -3684,50 +3147,6 @@ body.reduce-motion .mg-btn.on { animation: none; }
 @media (max-width: 640px) {
   .mg-meter { margin: 8px 0 0; font-size: 12px; }
 }
-/* ===== 📢 Happenings ===== */
-/* the PA announcement, and the choice card under it */
-.hp-banner { position: absolute; left: 50%; top: 52px; z-index: 8; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); padding: 8px 16px 10px; border-radius: 14px; background: rgba(12, 10, 24, 0.92); border: 1px solid rgba(255, 210, 63, 0.6); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); color: #fff4d6; font-size: 14px; text-align: center; pointer-events: none; animation: hpBanner 5s ease-out forwards; }
-.hp-banner small { display: block; font-family: Cinzel, serif; font-weight: 900; letter-spacing: 0.06em; color: #ffd23f; }
-@keyframes hpBanner { 0% { opacity: 0; translate: -50% -12px; } 8%, 85% { opacity: 1; translate: -50% 0; } 100% { opacity: 0; } }
-.hp-card { position: absolute; left: 50%; bottom: 14px; z-index: 8; translate: -50% 0; width: min(360px, calc(100% - 24px)); padding: 12px 14px; border-radius: 16px; background: rgba(14, 10, 26, 0.95); border: 1px solid rgba(255, 210, 63, 0.55); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55); animation: pop 0.25s ease-out; }
-.hp-who { font-family: Cinzel, serif; font-weight: 900; color: #ffd23f; letter-spacing: 0.05em; }
-.hp-card p { margin: 6px 0 10px; color: #fff4d6; font-size: 14px; }
-.hp-choices { display: flex; flex-direction: column; gap: 6px; }
-.hp-choices .btn { text-align: left; padding: 9px 12px; font-size: 13.5px; white-space: normal; }
-.hp-choices small { margin-left: 4px; opacity: 0.7; }
-
-/* 🔥 alarm lighting (a slow pulse, steady red with reduce motion) */
-.hp-alarm { position: absolute; inset: 0; z-index: 5; pointer-events: none; background: radial-gradient(circle at 50% 0%, rgba(255, 30, 30, 0.55), rgba(150, 0, 0, 0.3) 70%); animation: hpAlarm 1s ease-in-out infinite alternate; }
-@keyframes hpAlarm { from { opacity: 0.25; } to { opacity: 0.9; } }
-
-/* 💡 the lights go out, and chips on the floor glow */
-.hp-dim { position: absolute; inset: 0; z-index: 6; pointer-events: none; background: rgba(0, 0, 20, 0.45); -webkit-backdrop-filter: brightness(0.3) saturate(0.4); backdrop-filter: brightness(0.3) saturate(0.4); animation: hpFade 0.4s ease-out; }
-@keyframes hpFade { from { opacity: 0; } }
-.hp-chip.fly-chip { position: absolute; z-index: 7; width: 40px; height: 40px; margin: -20px 0 0 -20px; padding: 0; pointer-events: auto; cursor: pointer; touch-action: manipulation; box-shadow: 0 0 14px 4px rgba(255, 220, 90, 0.7); animation: hpGlow 0.9s ease-in-out infinite alternate; }
-@keyframes hpGlow { to { box-shadow: 0 0 22px 8px rgba(255, 220, 90, 0.95); } }
-
-/* ⭐🤵🕴️🐦 the cast */
-.hp-sprite { position: absolute; z-index: 6; display: grid; justify-items: center; font-size: 46px; line-height: 1; pointer-events: none; filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.5)); animation: hpPop 0.4s ease-out; }
-.hp-sprite small { margin-top: 2px; padding: 2px 8px; border-radius: 99px; background: rgba(0, 0, 0, 0.7); color: #ffd23f; font: 800 11px/1.4 system-ui, sans-serif; white-space: nowrap; }
-@keyframes hpPop { from { opacity: 0; scale: 0.4; } }
-.hp-dj { right: 10%; top: 26%; animation: hpPop 0.4s ease-out, hpBob 0.5s ease-in-out 0.4s infinite alternate; }
-@keyframes hpBob { to { translate: 0 -6px; } }
-.hp-roller { left: 4%; top: 32%; }
-.hp-guard { right: 6%; top: 32%; }
-.hp-dj-mark { position: absolute; top: 1px; left: 3px; z-index: 7; font-size: 13px; pointer-events: none; filter: drop-shadow(0 0 4px #ffd23f); }
-.hp-pigeon { left: 50%; top: 46%; translate: -50% -50%; padding: 4px; border: 0; background: none; font-size: 40px; pointer-events: auto; cursor: pointer; animation: hpLand 0.9s ease-out; }
-@keyframes hpLand { from { opacity: 0; transform: translate(-160px, -140px) rotate(-20deg); } }
-.hp-pigeon.riding { animation: hpRide 1.6s linear infinite; }
-@keyframes hpRide { from { transform: rotate(0deg) translateX(70px) rotate(0deg); } to { transform: rotate(-360deg) translateX(70px) rotate(360deg); } }
-.hp-pigeon.away { animation: none; opacity: 0; transform: translate(220px, -200px) rotate(15deg); transition: transform 0.9s ease-in, opacity 0.9s; }
-
-/* 🍹 the happy hour countdown (tap it for the menu) */
-.hp-happy { position: absolute; right: 12px; bottom: 12px; z-index: 7; padding: 7px 14px; border-radius: 99px; border: 1px solid #ffdf7a; background: linear-gradient(90deg, #ff5fa2, #ff9a3d); color: #fff; font-weight: 800; font-size: 13px; white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); cursor: pointer; }
-.hp-happy b { margin-left: 6px; font-variant-numeric: tabular-nums; }
-
-body.reduce-motion :is(.hp-banner, .hp-card, .hp-chip, .hp-sprite, .hp-dim) { animation: none; }
-body.reduce-motion .hp-alarm { animation: none; opacity: 0.55; }
-body.reduce-motion .hp-pigeon.away { transform: none; transition: opacity 0.6s; }
 /* ===== 📉 $YOU on the fake stock exchange (Stonks) ===== */
 /* the ticker runs full width along the bottom of the top bar (it wraps onto its own row) */
 .stk-ticker { flex: 1 0 calc(100% + 40px); margin: -4px -20px -12px; height: 22px; overflow: hidden; background: #040a06; border-top: 1px solid rgba(224, 180, 92, 0.18); font: 600 11.5px/22px Inter, sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
@@ -3747,17 +3166,9 @@ body.reduce-motion .stk-ticker { overflow-x: auto; scrollbar-width: none; }
   .stk-i { padding: 0 10px; }
 }
 
-/* the circuit breaker: a red flash with the boom, and the banner slams in */
-.stk-crash { position: fixed; inset: 0; z-index: 66; display: grid; place-items: center; pointer-events: none; animation: stkFlash 3s ease-out forwards; }
-@keyframes stkFlash { 0%, 30% { background: rgba(255, 20, 40, 0); } 34% { background: rgba(255, 20, 40, 0.55); } 100% { background: rgba(120, 0, 10, 0); } }
-.stk-crash-band { width: 100%; padding: 22px 16px; text-align: center; color: #fff; background: linear-gradient(90deg, transparent, rgba(30, 0, 4, 0.92) 12%, rgba(30, 0, 4, 0.92) 88%, transparent); border-block: 2px solid #ff3b4a; animation: stkStamp 0.35s 1s cubic-bezier(0.2, 1.6, 0.4, 1) backwards; }
-.stk-crash-band b { display: block; font-size: 12px; letter-spacing: 0.3em; color: #ff8a8a; }
-.stk-crash-band strong { display: block; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(20px, 6.5vw, 56px); letter-spacing: 0.08em; color: #ff3b4a; text-shadow: 0 0 18px rgba(255, 40, 60, 0.6); }
-.stk-crash-band small { display: block; margin-top: 6px; font-size: 13px; color: #ffd0d0; }
-@keyframes stkStamp { from { opacity: 0; transform: scale(1.6); } }
-body.reduce-motion .stk-crash { animation: none; background: rgba(120, 0, 10, 0.3); }
-body.reduce-motion .stk-crash-band { animation: none; }
+/* the circuit breaker: it trips on the LED board by the wheel (props3d.js); the spin button and the ticker go grey and red */
 body.trading-halted #spinBtn { opacity: 0.45; filter: grayscale(1); }
+body.trading-halted .stk-ticker { background: rgba(120, 0, 12, 0.55); }
 
 /* the 📉 Stonks app */
 .v-stonks { background: radial-gradient(120% 60% at 50% 0%, #0c2a1a, #040a06 70%); }
@@ -3816,47 +3227,8 @@ body.reduce-motion .rival-talk { animation: none; }
 .ar-owed b, .ar-debt b { color: #ffdf7a; }
 .ar-foot { margin: 0; text-align: center; font-size: 12px; color: var(--muted); }
 
-/* a game: the numbers, the play area, what just happened, the button */
-.ar-game { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 12px; }
-.ar-hud { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ar-line { min-height: 34px; margin: 0; font-size: 12.5px; line-height: 1.35; text-align: center; color: #ffe9a8; }
-.ar-prizes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 0; font-size: 11px; color: var(--muted); text-align: center; }
-.ar-prizes b { color: #fff; }
-
-/* 👊 nine tiny slot machines, with Daves in them */
-.ar-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.ar-hole { position: relative; height: 112px; overflow: hidden; padding: 0; border: 0; border-radius: 14px; background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.09), transparent 70%); }
-.ar-cab { position: absolute; left: 10%; right: 10%; bottom: 0; z-index: 2; height: 50px; display: grid; place-items: center; border-radius: 12px 12px 4px 4px; background: linear-gradient(#e8b650, #8a5a12); box-shadow: inset 0 -6px 0 rgba(0, 0, 0, 0.25); }
-.ar-cab b { padding: 2px 6px; border-radius: 4px; background: #160a04; color: #ff4d5e; font-size: 12px; letter-spacing: 1px; }
-.ar-pop { position: absolute; left: 0; right: 0; bottom: 26px; z-index: 1; font-size: 40px; line-height: 1; font-style: normal; transform: translateY(64px); transition: transform 0.12s ease-in; }
-.ar-pop small { margin-left: -10px; font-size: 17px; vertical-align: top; }
-.ar-hole.up .ar-pop { transform: none; transition: transform 0.1s ease-out; }
-.ar-hole.k-gold .ar-pop { filter: sepia(1) saturate(5) hue-rotate(-10deg) brightness(1.2) drop-shadow(0 0 8px #ffd34d); }
-.ar-say { position: absolute; left: 4px; right: 4px; top: 4px; z-index: 3; font-style: normal; font-size: 10.5px; font-weight: 700; line-height: 1.2; }
-.ar-say:not(:empty) { padding: 3px 5px; border-radius: 8px; background: rgba(0, 0, 0, 0.7); }
-.ar-hole.k-grandma .ar-say, .ar-hole.k-date .ar-say { color: #ffb3c7; }
-.ar-hole.oops .ar-say { color: #ff8a8a; }
-.ar-hole.grabbed .ar-say { color: #7dffb0; }
-.ar-hole.bonked::after { content: "💥"; position: absolute; left: 50%; top: 45%; z-index: 4; font-size: 34px; translate: -50% -50%; pointer-events: none; animation: arBonk 0.35s ease-out forwards; }
-.ar-hole.bonked .ar-cab { animation: arShake 0.25s; }
-@keyframes arBonk { from { scale: 0.3; opacity: 1; } to { scale: 1.4; opacity: 0; } }
-@keyframes arShake { 25% { translate: -3px 0; } 75% { translate: 3px 0; } }
-
-/* 🗼 the tower: a felt, a sliding chip, and a stack of squashed chips (the shared chip look, seen from the side) */
-.ar-stage { position: relative; display: block; flex: 1; min-height: 0; width: 100%; padding: 0; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 18px; background: radial-gradient(circle at 50% 110%, rgba(255, 200, 90, 0.18), transparent 60%), linear-gradient(#141020, #0b0b10); }
-.ar-stage.fell { overflow: visible; z-index: 5; } /* the chips go everywhere */
-.ar-felt { position: absolute; left: 0; right: 0; bottom: 0; height: 28px; border-top: 2px solid var(--gold-2); border-radius: 0 0 17px 17px; background: linear-gradient(var(--felt), var(--felt-dark)); }
-.ar-cam { position: absolute; left: 50%; bottom: 28px; width: 0; height: 0; }
-.ar-tower { position: absolute; left: 0; bottom: 0; width: 0; height: 0; }
-.ar-stage .pchip { position: absolute; width: 64px; height: 20px; border-width: 1.5px; background: radial-gradient(ellipse, var(--c) 50%, transparent 52%), repeating-conic-gradient(var(--c) 0 30deg, #fff 30deg 45deg); box-shadow: 0 4px 0 color-mix(in srgb, var(--c) 55%, #000), 0 6px 6px rgba(0, 0, 0, 0.5); }
-.ar-slider { top: 14px; left: calc(50% - 32px); opacity: 0.35; }
-.ar-stage.live .ar-slider { opacity: 1; }
-.ar-hand { position: absolute; left: 0; font-size: 44px; font-style: normal; transform: translateX(280px); }
-.ar-bets { display: flex; justify-content: center; gap: 6px; }
-.ar-bets .st-chip:disabled { opacity: 0.4; }
-body.reduce-motion .ar-pop { transition: none; }
-body.reduce-motion .ar-hole.bonked::after { display: none; }
-body.reduce-motion .ar-hole.bonked .ar-cab, body.reduce-motion .ar-card { animation: none; transition: none; }
+/* (the games themselves are cabinets in the arcade now: arcade3d.js) */
+body.reduce-motion .ar-card { transition: none; }
 /* ===== 🐂 OL' PAYOUT (the mechanical bull) ===== */
 html:has(> body.in-rodeo) { overflow: hidden; }
 /* like blackjack, the ring sits under the top bar so the phone, wallet and drinks still work */
@@ -4006,47 +3378,63 @@ body.reduce-motion .dd-goggles i { bottom: auto; top: 30%; opacity: 0.6; }
 body.reduce-motion .dd-banner { transition: none; }
 /* ===== 🌀 THE BLACKOUT DREAM ===== */
 html:has(> body.dreaming) { overflow: hidden; }
-/* above the hotel room (57), so the white can lift off it */
+/* above the hotel room (57), so the white can lift off it. The dream itself is drawn on the casino's
+   own canvas (dream.js): this layer is just your hands on it (look, roll) and a few words on the glass */
 .dm { position: fixed; inset: 0; z-index: 58; transition: opacity 1.2s; }
 .dm.waking { opacity: 0; pointer-events: none; }
-.dm-stage { position: absolute; inset: 0; background: #12042e; opacity: 0; transition: opacity 0.9s; touch-action: none; cursor: grab; }
-.dm.open .dm-stage { opacity: 1; }
-.dm-stage canvas { display: block; width: 100%; height: 100%; }
-/* the tunnel: a black ring closing in on the middle of the screen */
+.dm-stage { position: absolute; inset: 0; touch-action: none; cursor: grab; }
+.dm-stage:active { cursor: grabbing; }
+.dm.locked .dm-stage { cursor: none; }
+.dm-cross { display: none; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #ffe2a0; box-shadow: 0 0 0 2px rgba(42, 10, 64, 0.6), 0 0 10px rgba(255, 190, 90, 0.8); }
+.dm.locked .dm-cross { display: block; }
+/* while the dream has the casino's canvas, the casino's own things step out of the way, and the
+   canvas stops swaying and blurring (the dream does its own swimming) */
+body.dream-world :is(.topbar, .table-area, .history, .result, .ctl-card, .seat-hint, .fp-hint, .fp-aim, .fp-cross, .fp-stick, .w3-bubble, .phone-spare, #onlineBar, .bar-hud) { visibility: hidden !important; }
+body.dream-world :is(main, .stage, #wheel) { animation: none !important; filter: none !important; transform: none !important; }
+/* …and the canvas has the whole window: you're in the dream, not looking at it under the top bar
+   (it's resized while the tunnel's shut, and back again under the white) */
+body.dream-world #wheel { position: fixed; inset: 0; z-index: 56; }
+/* the tunnel: a dark ring closing in on the middle of the screen as the casino swims away */
 .dm-tunnel { position: absolute; inset: 0; overflow: hidden; pointer-events: none; transition: opacity 1s 0.3s; }
-.dm-tunnel::before { content: ''; position: absolute; left: 50%; top: 50%; width: 160vmax; height: 160vmax; border-radius: 50%; transform: translate(-50%, -50%) scale(1); box-shadow: 0 0 0 160vmax #000, inset 0 0 10vmax 6vmax #000; transition: transform 1.6s cubic-bezier(0.6, 0, 0.9, 0.6); }
+.dm-tunnel::before { content: ''; position: absolute; left: 50%; top: 50%; width: 160vmax; height: 160vmax; border-radius: 50%; transform: translate(-50%, -50%) scale(1); box-shadow: 0 0 0 160vmax #0d0322, inset 0 0 10vmax 6vmax #0d0322; transition: transform 1.6s cubic-bezier(0.6, 0, 0.9, 0.6); }
 .dm.closing .dm-tunnel::before { transform: translate(-50%, -50%) scale(0); }
 .dm-tunnel b { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 54px; letter-spacing: 0.2em; color: #c9a8ff; opacity: 0; transition: opacity 0.6s 1s; }
 .dm.closing .dm-tunnel b { opacity: 1; }
 .dm.open .dm-tunnel { opacity: 0; }
 .dm-hud { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.8s; }
 .dm.playing .dm-hud { opacity: 1; }
-.dm-title { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 16px 7px; border-radius: 14px; text-align: center; white-space: nowrap; background: linear-gradient(180deg, rgba(60, 16, 100, 0.85), rgba(26, 6, 50, 0.85)); border: 2px solid #ffcf6b; box-shadow: 0 0 24px rgba(255, 180, 94, 0.35); }
-.dm-title b { display: block; font-family: Cinzel, serif; font-size: 20px; letter-spacing: 0.08em; color: #ffe2a0; }
-.dm-title small { font-size: 12px; color: #e6d2ff; }
-.dm-time { position: absolute; top: 80px; left: 50%; transform: translateX(-50%); font-family: Cinzel, serif; font-size: 52px; font-weight: 700; color: #ffe2a0; text-shadow: 0 0 18px rgba(255, 190, 90, 0.8), 0 3px 0 #3a0f55; }
+.dm-time { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); font-family: Cinzel, serif; font-size: 52px; font-weight: 700; color: #ffe2a0; text-shadow: 0 0 18px rgba(255, 190, 90, 0.8), 0 3px 0 #3a0f55; }
 .dm-time.low { color: #ff9ec8; animation: dmPulse 1s ease-in-out infinite; }
 @keyframes dmPulse { 50% { transform: translateX(-50%) scale(1.12); } }
 .dm-bottom { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.dm-take { pointer-events: auto; font-size: 16px; padding: 11px 20px; box-shadow: 0 0 22px rgba(255, 207, 107, 0.6); }
-.dm-pocket { padding: 8px 14px; border-radius: 12px; background: rgba(26, 6, 50, 0.8); border: 1px solid rgba(255, 207, 107, 0.5); color: #f3e6ff; font-size: 14px; text-align: center; }
+.dm-offer { padding: 7px 14px; border-radius: 99px; background: rgba(255, 207, 107, 0.92); color: #2a0a40; font-size: 14px; font-weight: 600; text-align: center; box-shadow: 0 0 22px rgba(255, 207, 107, 0.6); animation: dmPulse2 1.2s ease-in-out infinite; }
+.dm-offer[hidden] { display: none; }
+@keyframes dmPulse2 { 50% { transform: scale(1.05); } }
+.dm-pocket { padding: 6px 12px; border-radius: 12px; background: rgba(26, 6, 50, 0.55); border: 1px solid rgba(255, 207, 107, 0.4); color: #f3e6ff; font-size: 14px; text-align: center; }
+.dm-pocket:empty { display: none; }
 .dm-pocket b { font-size: 18px; margin-right: 6px; color: #fff; }
 .dm-pocket i { font-style: normal; font-weight: 800; color: #ffcf6b; }
 .dm-hint { font-size: 12px; color: rgba(243, 230, 255, 0.75); text-align: center; text-shadow: 0 1px 3px #000; }
-.dm-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100% - 32px)); padding: 20px; border-radius: 18px; text-align: center; color: #f3e6ff; background: rgba(30, 8, 56, 0.82); backdrop-filter: blur(6px); border: 2px solid #ffcf6b; box-shadow: 0 0 40px rgba(255, 180, 94, 0.4); }
-.dm-card h3 { margin: 0 0 6px; font-family: Cinzel, serif; font-size: 34px; color: #ffe2a0; }
+/* what the dream paid: a caption low on the glass, not a card over the world */
+.dm-card { position: absolute; left: 50%; bottom: 110px; transform: translateX(-50%); width: min(380px, calc(100% - 32px)); padding: 12px 16px; border-radius: 16px; text-align: center; color: #f3e6ff; background: rgba(30, 8, 56, 0.6); border: 1px solid rgba(255, 207, 107, 0.6); text-shadow: 0 1px 3px #000; }
+.dm-card[hidden] { display: none; }
+.dm-card h3 { margin: 0 0 4px; font-family: Cinzel, serif; font-size: 30px; color: #ffe2a0; }
 .dm-card h3 small { font-family: system-ui, sans-serif; font-size: 13px; font-weight: 400; opacity: 0.75; }
 .dm-card p { margin: 0 0 10px; font-size: 14px; }
 .dm-prize { font-size: 22px; color: #ffcf6b; }
 .dm-white { position: absolute; inset: 0; background: #fff8ee; opacity: 0; pointer-events: none; transition: opacity 1.4s ease-in; }
 .dm.white .dm-white { opacity: 1; }
 @media (max-width: 480px) {
-  .dm-title b { font-size: 16px; }
-  .dm-time { top: 70px; font-size: 42px; }
+  .dm-time { top: 16px; font-size: 42px; }
   .dm-hint { font-size: 11px; }
 }
-body.reduce-motion .dm-time.low { animation: none; }
+body.reduce-motion :is(.dm-time.low, .dm-offer) { animation: none; }
 body.reduce-motion .dm-tunnel::before { transition-duration: 1.2s; }
+/* the morning the dream wakes you into: in the casino its card sits over the live hotel room, so no
+   blur behind it or in its entrance (each blur size is a new shader for the browser to make, and on
+   a cold start making them held the casino's frames up just as the card came in) */
+body.world .hangover.world-event .h-card { backdrop-filter: none; background: rgba(20, 14, 10, 0.86); animation-name: hInWorld; }
+@keyframes hInWorld { from { opacity: 0; transform: translateY(-50%) translateX(-30px); } }
 /* ===== 🍺 Beer Pong vs Dave ===== */
 html:has(> body.in-pong) { overflow: hidden; }
 .pg { position: fixed; inset: 0; z-index: 55; background: #0c0610; opacity: 0; transition: opacity 0.35s; }
@@ -4095,6 +3483,8 @@ body.reduce-motion .pg-bubble, body.reduce-motion .pg-banner { transition: opaci
 
 /* ===== 🦹 Dave's Big Score (the heist) ===== */
 html:has(> body.in-heist) { overflow: hidden; }
+/* no drinks on a job: the bar card steps aside so your watch (heat + clock, bottom left) is never covered */
+body.in-heist :is(.bar-hud, .fp-stick) { visibility: hidden; pointer-events: none; }
 /* the whole screen: no top bar, just you, a balaclava and some lasers */
 .hs { position: fixed; inset: 0; z-index: 57; background: #07070c; opacity: 0; transition: opacity 0.35s; color: #fff; }
 .hs.on { opacity: 1; }
@@ -4409,6 +3799,29 @@ html:has(> body.in-derby) { overflow: hidden; }
 .gt-actions .btn { padding: 10px 14px; font-weight: 800; }
 .gt-actions .gt-go { min-width: 140px; font-size: 16px; letter-spacing: 0.05em; }
 .gt-cheer b { margin-left: 4px; }
+.gt-screen { display: contents; } /* (on its own screen, the banner and the commentator float as they are) */
+/* 🏁 in the casino: the chalkboard and the buttons on the bookie's counter, and the big screen across
+   the track (room3d.js pins them in the lot; the commentator's last line stays up there, the big
+   moments flash up over it). Under the casino's own controls card, never over it; the lot's name is
+   painted on the screen in 3D (goat3d.js) */
+.gt-room.world-room { z-index: 53; }
+.gt-room.world-room .gt-title { display: none; }
+/* (the screen's one fixed size, whatever's on it: nothing in the lot is rebuilt when the commentator talks) */
+.gt-room.world-room .gt-screen { display: flex; flex-direction: column; align-items: stretch; gap: 6px; box-sizing: border-box; height: 240px; overflow: hidden; padding: 10px 12px 12px; pointer-events: none; }
+.gt-room.world-room .gt-screen > * { position: static; left: auto; top: auto; translate: none; max-width: none; flex: none; }
+.gt-room.world-room .gt-banner { height: 46px; overflow: hidden; font-size: 38px; line-height: 46px; text-align: center; white-space: nowrap; text-overflow: ellipsis; scale: 1; transition: opacity 0.25s; text-shadow: 0 2px 0 #000, 0 0 10px rgba(184, 240, 122, 0.6); }
+/* (the commentator's line: room for three lines, and derby.js brings a long one down a size till it's all on) */
+.gt-room.world-room .gt-say { opacity: 1; height: 70px; padding: 6px 14px; overflow: hidden; font-size: 19px; line-height: 1.2; border-radius: 14px; box-shadow: none; }
+.gt-room.world-room .gt-tote { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 14px; flex: 1; min-height: 0; color: #f4f8ee; font-size: 15px; }
+.gt-tote { display: none; } /* (just on the big screen in the casino) */
+.gt-thead { grid-column: 1 / -1; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #b8f07a; }
+.gt-trow { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 6px; }
+.gt-trow b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gt-trow em { font-style: normal; font-weight: 800; font-variant-numeric: tabular-nums; color: #ffdf7a; }
+.gt-trow.you b { color: #ffd23f; }
+.gt-room.world-room .gt-bar { backdrop-filter: none; } /* (a blur through a console that's tilted in 3D costs every frame) */
+.gt-room.world-room.gt-racing .gt-board { opacity: 0; visibility: hidden; } /* (your eyes are up on the race) */
+.gt-room.world-room .gt-odd:disabled { cursor: default; }
 @media (max-width: 640px) {
   .gt-title { display: none; }
   .gt-say { top: auto; bottom: 175px; max-width: calc(100% - 24px); font-size: 13px; }
@@ -4506,6 +3919,22 @@ body.world.in-slots .stage, body.world.in-slots .table-area { transform: none; o
 .world-room .bj-stage, .world-room .rd-stage, .world-room .pg-stage, .world-room .dr-canvas { pointer-events: none; }
 /* sat at the bull or the pong table: drag anywhere to lean / throw, as before */
 body.world-seated .world-room .rd-stage, body.world-seated .world-room .pg-stage { pointer-events: auto; }
+/* 🐂 Ol' Payout in the casino: its counter's console is solid (a blur through a console tilted in 3D
+   costs every frame, and the browser makes it again at each new size as you move: a hitch as you
+   climb on), and the banners are up on the bull's own dashboard (rodeo3d.js flash), not over the screen */
+.rd.world-room .rd-bar { backdrop-filter: none; background: rgba(14, 7, 3, 0.94); }
+.rd.world-room .rd-banner { display: none; }
+/* (and its glows are crisp edges: a soft one is a blur too, and DISCO's and the lean warning's came
+   in for the first time mid-ride) */
+.rd.world-room .rd-title { box-shadow: 0 0 0 4px rgba(255, 160, 64, 0.15); }
+.rd.world-room .rd-needle { box-shadow: 0 0 0 2px #140b06; }
+.rd.world-room .rd-gauge::before { box-shadow: none; }
+.rd.world-room.disco :is(.rd-hud, .rd-bar) { box-shadow: 0 0 0 2px rgba(255, 45, 154, 0.5); }
+/* 😵‍💫 Buzzed and up, in the casino the room swims a little (booze.js): no blur pulsing over the
+   casino's canvas (every size of blur it went through was a new shader for the browser to make, and
+   the first time round that held the frame up) */
+body.world:is(.drunk-2, .drunk-3, .drunk-4) #wheel { animation: none; filter: none; }
+body.world:is(.drunk-2, .drunk-3, .drunk-4) :is(.dr-canvas, .bj-stage canvas) { animation: none; filter: none; }
 .slots-view.world-room { transform: none; visibility: hidden; transition: none; }
 .slots-view.world-room.open { visibility: visible; }
 
@@ -4514,9 +3943,32 @@ body.world .world-event { background: transparent !important; }
 /* the sink is scrubbed on the casino's own canvas, under the kitchen's HUD */
 body.world .kitchen.world-event,
 body.world .kitchen.world-event .k-stage { pointer-events: none; }
-/* their solid backdrops used to cover the top bar: with the casino showing through, it steps aside
-   (the game show keeps it: it sits below it on purpose) */
-body.world:is(.in-heist, .kitchen-on, .hangover-on):not(.dreaming) .topbar { visibility: hidden; }
+/* their solid backdrops used to cover the top bar: with the casino showing through, it steps aside,
+   right out of the way, so the room fills the screen to the top (the game show keeps it: it sits
+   below it on purpose) */
+body.world:is(.in-heist, .kitchen-on, .hangover-on):not(.dreaming) .topbar { display: none; }
+/* 🧾 the kitchen's screens are things in the kitchen (Stage3D.pin): the card reader by the till,
+   the ticket screen behind the sink, with the chef's yelling on it */
+.k-ui .k-choices { background: rgba(16, 9, 6, 0.97); box-shadow: none; }
+.k-ui .k-hud { background: rgba(8, 14, 18, 0.97); }
+.k-ui .k-result-card { box-shadow: none; }
+.k-hud .k-chef { position: static; transform: none; max-width: none; margin-top: 8px; padding: 7px 12px; font-size: 14px; box-shadow: none; }
+.k-hud .k-chef.pop { animation: kChefSay 3.2s ease-out forwards; }
+@keyframes kChefSay { 0% { opacity: 0; } 8%, 85% { opacity: 1; } 100% { opacity: 0.35; } }
+.k-hud .k-hint { position: static; transform: none; display: inline-block; margin-top: 8px; }
+/* ☀️ the morning after: this morning's card is on the hotel's tablet, on your knees */
+.hangover .h-card.in-room { backdrop-filter: none; background: rgba(16, 12, 10, 0.97); box-shadow: none; max-height: 640px; overflow-y: auto; }
+/* (and last night's drinks aren't on the table in front of you: the tablet is) */
+body.hangover-on .bar-hud { visibility: hidden; }
+/* 🧾 while something's got you, the bill waits (tab.js) */
+body:is(.hangover-on, .in-heist, .in-show, .dreaming, .bw-dying, .bonus-active, .vip-party-on, .in-derby) .tab-chip { opacity: 0.5; filter: grayscale(0.6); cursor: default; }
+/* and your eyes open on the room, slowly, unwillingly */
+.h-lids { position: absolute; inset: 0; pointer-events: none; }
+.h-lids::before, .h-lids::after { content: ''; position: absolute; left: 0; right: 0; height: 51%; background: #000; transition: transform 2.2s cubic-bezier(0.6, 0, 0.3, 1); }
+.h-lids::before { top: 0; }
+.h-lids::after { bottom: 0; }
+.h-lids.open::before { transform: translateY(-101%); }
+.h-lids.open::after { transform: translateY(101%); }
 
 /* 🍸 the waiter's speech bubble, over his head on the casino floor (waiter3d.js) */
 .w3-bubble {

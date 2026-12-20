@@ -4,7 +4,7 @@
 // The other half is server/rooms.mjs. Until you join a room, all that is ever sent is the secret code, to see which rooms are open.
 
 import { on, emit } from './events.js';
-import { portrait, publicLook } from './avatar.js';
+import { portraitAsync, publicLook } from './avatar.js';
 
 // Where the room server lives. Your own machine: the dev server runs one. Otherwise: index.html says.
 const BASE = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? '' : document.querySelector('meta[name="sjr-rooms"]')?.content.replace(/\/$/, '') || '';
@@ -209,6 +209,9 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
   function got(r) {
     const before = room; // (null: this is the first we've heard of the room, on this connection)
     room = r;
+    // 🤖 a regular off for a stroll: when they got up, on our own clock (others3d.js walks them)
+    const now = performance.now();
+    for (const p of r.players || []) if (p.walk) p.walk.from = now - (Number(p.walk.ago) || 0);
     const fresh = (r.feed || []).filter((f) => feedSeen !== null && f.id > feedSeen && (f.type === 'joined' || f.type === 'left'));
     feedSeen = Math.max(feedSeen ?? 0, ...(r.feed || []).map((f) => f.id || 0));
     for (const f of fresh.reverse()) if (f.name !== me.name) toast(f.type === 'joined' ? `👋 ${f.name} walked into the room` : `🚪 ${f.name} went home`);
@@ -238,20 +241,39 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
   // ---------- what it looks like ----------
   const ranked = () => [...room.players].sort((a, b) => b.won - a.won || a.id - b.id);
   const dot = (p) => `<i class="on-dot" style="--c:${color(p.id)}">${esc([...p.name][0])}</i>`;
-  // 🧑 their character's face (a 3D render, so one per look, kept), or their initial without one
+  // 🧑 their character's face (a 3D render, so one per look, kept), or their initial without one.
+  // Taken one at a time, each in the background (avatar.js portraitAsync: built in a spare moment,
+  // its shaders made off to the side, the picture taken in another spare moment), never all at
+  // once: walk into a room of eight and that's eight renders, and the phone would freeze in your hand
   const faces = new Map();
+  const sitting = new Map(); // look key → look: the faces still to take
+  let taking = false;
   function face(p) {
     if (!p?.look) return dot(p ?? { id: 0, name: '?' });
     const l = publicLook(p.look);
     const k = JSON.stringify(l);
     if (!faces.has(k)) {
-      try {
-        faces.set(k, portrait(l, 48));
-      } catch {
-        faces.set(k, ''); // no WebGL: initials it is
-      }
+      sitting.set(k, l);
+      takeFaces();
     }
     return faces.get(k) ? `<img class="on-face" src="${faces.get(k)}" alt="" style="--c:${color(p.id)}">` : dot(p);
+  }
+  function takeFaces() {
+    if (taking || !sitting.size) return;
+    taking = true;
+    const [[k, l]] = sitting;
+    sitting.delete(k);
+    faces.set(k, ''); // (being taken: their initial till it's ready, and not asked for twice)
+    portraitAsync(l, 48, { quiet: true })
+      .then(
+        (url) => faces.set(k, url),
+        () => faces.set(k, '') // no WebGL: initials it is
+      )
+      .then(() => {
+        taking = false;
+        paintApp(); // (in place: only what changed)
+        takeFaces();
+      });
   }
   // 🤫 (nobody tells you this)
   const boss = () => me.name.trim().toLowerCase() === 'admin';
@@ -491,7 +513,7 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     tell(item) {
       news = [...news, item].slice(-5);
     },
-    /** everybody else in your room (others3d.js walks them round the casino), and their colour */
+    /** everybody else in your room, 🤖 regulars and all (others3d.js walks them round the casino), and their colour */
     others: () => (inRoom() ? room.players.filter((p) => p.id !== id) : []),
     colorOf: color,
     /** which player in the room is you (0: not in one) */

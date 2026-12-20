@@ -1,9 +1,14 @@
 // 📱 YOUR PHONE: Messages (Dave, who has feelings), a cab home, food delivery and a selfie
-// camera. The handset is 3D (phone3d.js); this file is the phone's apps. Other modules plug in
-// their own apps too: the bank, the map, your style, the store, goals, settings, Coming Soon™.
+// camera. The handset is 3D (phone3d.js), held in your hand in the casino and drawn by the casino's
+// renderer; this file is the phone's apps. Other modules plug in their own apps too: the bank, the
+// map, your style, the store, goals, settings, Coming Soon™.
 
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { PhoneOverlay, SelfieCam, SCREEN_PX } from './phone3d.js';
+import { screens, snapshotAsync, idleSlot } from './screen3d.js';
+import { getRenderer, roomEnv } from './world.js';
+import { rig } from './bake3d.js';
 import { REPLIES, buildDave } from './dave.js';
 import { DATES, GIFTS, RING, PROPOSE_AT } from './girlfriend.js';
 import { WALLPAPERS, playRingtone } from './skins.js';
@@ -23,6 +28,31 @@ const FOOD = [
 ];
 const ETA_S = 8;
 const MAX_PHOTOS = 6;
+
+/**
+ * Do some work in the browser's spare moments. work() can return a promise (waited for), or an
+ * iterator (a generator): its steps are run one after another while there's time to spare, then
+ * the rest at the next spare moment; a step that yields a promise waits for it. Each step's small:
+ * however much there is to do, no frame waits long for it.
+ */
+async function slowly(work) {
+  let dl = await idleSlot();
+  let it;
+  try {
+    it = work();
+    if (!it || typeof it.next !== 'function') return await it;
+    for (;;) {
+      const { value, done } = it.next();
+      if (done) return await value;
+      if (typeof value?.then === 'function') {
+        await value;
+        dl = await idleSlot();
+      } else if (dl.timeRemaining() < 3) dl = await idleSlot();
+    }
+  } catch (err) {
+    console.warn('📱', err);
+  }
+}
 
 const moodLabel = (m) => (m >= 40 ? '🥰 loves you' : m >= 10 ? '🙂 in a good mood' : m > -25 ? '😐 normal Dave' : m > -45 ? '😒 annoyed' : '😤 FURIOUS');
 const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -121,30 +151,40 @@ function assistScroll(screen) {
   );
 }
 
+// 🍺 the Dave wallpaper: a picture of him, taken once by the casino's renderer (in the background,
+// so it's ready before you ever see it; red till then)
 let daveWallpaper = null;
-function renderDaveWallpaper() {
-  if (daveWallpaper) return daveWallpaper;
-  const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  r.setSize(380, 800, false);
-  r.toneMapping = THREE.ACESFilmicToneMapping;
+let daveShooting = false;
+function renderDaveWallpaper(then) {
+  if (daveWallpaper || daveShooting || !getRenderer()) return daveWallpaper;
+  daveShooting = true;
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xc0182a);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x552222, 1.2));
   const key = new THREE.DirectionalLight(0xffffff, 1.6);
   key.position.set(1, 2, 3);
   scene.add(key);
   const d = buildDave();
-  d.root.scale.setScalar(1);
   d.armL.g.rotation.x = -2.2; // cheers 🍺
+  rig(d.root);
   scene.add(d.root);
   const cam = new THREE.PerspectiveCamera(32, 380 / 800, 0.1, 50);
   cam.position.set(0.3, 1.5, 6.5);
   cam.lookAt(0, 1.2, 0);
-  r.render(scene, cam);
-  daveWallpaper = r.domElement.toDataURL('image/jpeg', 0.85);
-  r.dispose();
-  r.forceContextLoss?.();
-  return daveWallpaper;
+  snapshotAsync(scene, cam, 380, 800, { mime: 'image/jpeg', bg: '#c0182a' })
+    .then((url) => {
+      daveWallpaper = url;
+      then?.();
+    })
+    .catch(() => {})
+    .finally(() => {
+      daveShooting = false;
+      scene.traverse((o) => {
+        o.skeleton?.dispose();
+        o.geometry?.dispose();
+        [].concat(o.material || []).forEach((m) => m.dispose());
+      });
+    });
+  return null;
 }
 
 /**
@@ -158,12 +198,12 @@ function renderDaveWallpaper() {
  *     update?(view) (redraw in place, for apps with a 3D scene in them),
  *     click?(button) → true if it was theirs, input?(el), change?(el) }
  */
-export function createPhone({ button, store, sound, toast, booze, dave, gf, hangover, settings, courier, getBalance, spend, pause3d, resume3d, canOpen, roomVisible, bannersOn = () => true, room = () => null }) {
+export function createPhone({ button, store, sound, toast, booze, dave, gf, hangover, settings, courier, getBalance, spend, pause3d, resume3d, canOpen, roomVisible, bannersOn = () => true, room = () => null, warmUp = [] }) {
   const apps = new Map(); // the plug-in apps, by id
-  let layer = null;
+  let layer = null; // truthy while the phone's out (its 3D layer)
   let grabbed = null; // the canvas that had the mouse when you took the phone out
-  let overlay = null;
-  let screen = null;
+  let overlay = null; // the handset and your hands: made once, kept (phone3d.js)
+  let screen = null; // its screen (the HTML on the glass), likewise
   let view = 'home';
   let selfie = null;
   let typing = false;
@@ -201,43 +241,150 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     else open();
   });
 
-  // ---------- open / close ----------
-  function open(app = 'home') {
-    if (layer) return show(app);
-    if (!canOpen()) return toast('📱 Not now, you have your hands full.');
-    // the mouse is your finger now: let it go first. (Pressing P while walking round, it's grabbed by
-    // the casino, and pause3d() stops the frames that would have let it go: your finger sat dead still
-    // in the middle and every tap went to the casino behind the phone)
-    grabbed = document.pointerLockElement; // (and you'll get it back when you put the phone away)
-    if (grabbed) document.exitPointerLock?.();
-    layer = document.createElement('div');
-    layer.className = 'phone-layer';
-    layer.innerHTML = `<div class="ph-dim"></div><div class="ph-stage"></div>`;
-    document.body.appendChild(layer);
-    document.body.classList.add('phone-on');
+  // ---------- the handset, made once ----------
+  // Everything the phone needs is built, its shaders compiled and everything drawn once while the
+  // browser's idle, a small piece at a time, starting while the curtain's still up: taking it out
+  // never builds or compiles anything (that was the ¾-second freeze, plus two new WebGL contexts,
+  // every time it came out).
+  // The casino's reflection map, first: making it compiles shaders on the spot, so it's made now,
+  // while the casino's still loading, not as you walk in.
+  if (getRenderer()) roomEnv(getRenderer(), () => new RoomEnvironment());
+  const glass = () => `
+      <div class="ph-status"><span class="ph-time">${clock()}</span><span class="ph-island"></span><span class="ph-icons">📶 🔋</span></div>
+      <div class="ph-view"></div>
+      <button type="button" class="ph-homebar" aria-label="Home"></button>`;
+  function buildScreen() {
+    if (screen || !getRenderer()) return;
     screen = document.createElement('div');
     screen.className = `ph-screen skin-${settings.look().phoneSkin}`;
     screen.style.width = SCREEN_PX.w + 'px';
     screen.style.height = SCREEN_PX.h + 'px';
-    screen.innerHTML = `
-      <div class="ph-status"><span class="ph-time">${clock()}</span><span class="ph-island"></span><span class="ph-icons">📶 🔋</span></div>
-      <div class="ph-view"></div>
-      <button type="button" class="ph-homebar" aria-label="Home"></button>`;
+    screen.innerHTML = glass();
     assistScroll(screen);
     screen.addEventListener('click', onClick);
     screen.addEventListener('input', (e) => apps.get(view)?.input?.(e.target));
     screen.addEventListener('change', (e) => apps.get(view)?.change?.(e.target));
-    layer.querySelector('.ph-dim').addEventListener('click', () => close());
-    layer.addEventListener('wheel', (e) => e.preventDefault(), { passive: false }); // the page stays put behind the phone
-    pause3d();
-    overlay = new PhoneOverlay(layer.querySelector('.ph-stage'), screen, {
+  }
+  /** The handset: made now, put together a piece at a time (what's returned: the rest of it). */
+  function buildPhone() {
+    if (overlay || !getRenderer()) return;
+    buildScreen();
+    overlay = new PhoneOverlay(screen, {
       skin: settings.look().phoneSkin,
       look: settings.look(), // your hands, holding it
       drunk: () => Math.min(1, (booze?.level?.() ?? 0) / 4), // and how steady they are
+      onOutside: () => close(),
     });
+    screens.prefill(3); // the canvases the apps' 3D scenes are copied into
+    return overlay.building();
+  }
+  /** All of it, right now (you got it out before the browser had a moment to spare). */
+  function build() {
+    buildPhone();
+    overlay?.complete();
+    overlay?.setLook(settings.look());
+  }
+  let inTheDark = (async () => {
+    await slowly(buildScreen);
+    await slowly(buildPhone); // the handset first: P pressed early mustn't have to build it on the spot
+    await slowly(() => overlay?.dress(settings.look())); // (your hands: the biggest bit)
+    await slowly(() => overlay?.warm());
+    // then every app's page, laid out once in the dark: it's quick, and it's what an app opened in
+    // the first half minute tripped over (the 3D below can take that long on a cold GPU)
+    for (const [id, a] of apps) await slowly(() => layOut(id, a));
+    await slowly(() => {
+      if (getRenderer()) selfie ??= new SelfieCam({ look: settings.look() });
+      return selfie?.building(); // (you, Dave, the bills: a piece at a time)
+    });
+    await slowly(() => selfie?.warm());
+    for (const fn of warmUp) await slowly(fn); // the apps' own scenes (your dressing room…)
+    // and all the pages once more: the bits above load fonts of their own, and each font that comes
+    // in has the browser forget what it had worked out for every page's text (the Store paid 90 ms
+    // for that, opened after another app)
+    await document.fonts?.ready;
+    again = false; // (a font that comes in from here on: one more go, after this one)
+    for (const [id, a] of apps) {
+      const v = await slowly(() => layOut(id, a)); // (the second time's quick)
+      if (a.warm) await slowly(() => a.warm(v)); // (…the map, the goat's pen)
+    }
+    dark?.remove();
+    dark = null;
+    await slowly(() => wallpaperCss() && null); // (the Dave wallpaper, if that's yours)
+  })();
+  // A font that comes in later still (a new letter somewhere, the goat's pen's lettering) does the
+  // same: the pages are laid out in the dark again once it's in, one go at a time, after the rest
+  let again = true; // (a go's already on its way: the one just above)
+  const goAgain = async () => {
+    await document.fonts.ready;
+    again = false;
+    for (const [id, a] of apps) await slowly(() => layOut(id, a));
+    dark?.remove();
+    dark = null;
+  };
+  document.fonts?.addEventListener?.('loadingdone', () => {
+    if (again) return;
+    again = true;
+    inTheDark = inTheDark.then(goAgain, goAgain);
+  });
+
+  // ---------- the apps' pages, laid out once in the dark ----------
+  // A page's first layout costs many times what any later one does (its styles, fonts and emoji all
+  // worked out for the first time): the Store's was 130 ms, in the middle of a frame, the first
+  // time you tapped it. So each app's page is put together once on a hidden copy of the screen,
+  // a dozen boxes at a time, each lot laid out before the next, while the browser's idle. Tapping
+  // it for real is then as quick as the second time.
+  let dark = null;
+  function* layOut(id, a) {
+    if (!screen) return null;
+    if (!dark) {
+      dark = document.createElement('div');
+      dark.setAttribute('aria-hidden', 'true');
+      dark.inert = true;
+      dark.style.cssText = `position:fixed;left:-9999px;top:0;width:${SCREEN_PX.w}px;height:${SCREEN_PX.h}px;visibility:hidden;pointer-events:none;contain:strict`;
+      dark.innerHTML = glass();
+      document.body.appendChild(dark);
+    }
+    dark.className = `ph-screen skin-${settings.look().phoneSkin}`;
+    const v = dark.querySelector('.ph-view');
+    v.replaceChildren();
+    v.className = `ph-view v-${id}`;
+    const page = document.createElement('template');
+    page.innerHTML = a.html(header);
+    yield;
+    const into = new Map([[page.content, v]]);
+    const walk = document.createTreeWalker(page.content);
+    let n = 0;
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const copy = node.cloneNode(false);
+      into.get(node.parentNode).appendChild(copy);
+      into.set(node, copy);
+      if (++n % 12 === 0) {
+        void v.offsetHeight; // (laid out: now, while there's time, not when it's tapped)
+        yield;
+      }
+    }
+    void v.offsetHeight;
+    return v;
+  }
+
+  // ---------- open / close ----------
+  function open(app = 'home') {
+    if (layer) return show(app);
+    if (!canOpen()) return toast('📱 Not now, you have your hands full.');
+    build(); // (only if you got it out before the browser had a moment to)
+    if (!overlay) return toast('📱 One sec, your phone is still in your pocket.');
+    // the mouse is your finger now: let it go first. (Pressing P while walking round, it's grabbed by
+    // the casino: your finger would sit dead still in the middle and every tap go to the casino)
+    grabbed = document.pointerLockElement; // (and you'll get it back when you put the phone away)
+    if (grabbed) document.exitPointerLock?.();
+    layer = overlay.layer;
+    document.body.classList.add('phone-on');
+    screen.className = `ph-screen skin-${settings.look().phoneSkin}`;
+    overlay.setSkin(settings.look().phoneSkin);
+    overlay.setLook(settings.look());
+    pause3d(); // (the games of skill wait for you; the casino doesn't)
     overlay.open();
     addEventListener('keydown', onKey, true);
-    requestAnimationFrame(() => layer?.classList.add('on'));
     show(app);
     sound.blip(1200, 0.04, 'triangle', 0.07);
     sound.blip(1600, 0.05, 'triangle', 0.06, 0.05);
@@ -255,22 +402,18 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
         was.requestPointerLock()?.catch?.(() => {});
       } catch {}
     }
-    const dying = layer;
-    const o = overlay;
     stopCamera();
     apps.get(view)?.unmount?.();
+    view = 'home'; // (the next time it comes out, it's on its home screen)
     layer = null;
-    overlay = null;
-    screen = null;
     removeEventListener('keydown', onKey, true);
-    dying.classList.remove('on');
-    o.close(() => {
-      o.dispose();
-      dying.remove();
-      // (put away and straight back out again: the new one's still in your hand)
+    document.body.classList.remove('phone-on');
+    resume3d();
+    overlay.close(() => {
+      // (put away and straight back out again: it's still in your hand)
       if (layer) return;
-      document.body.classList.remove('phone-on');
-      resume3d();
+      overlay.hide();
+      screen.querySelector('.ph-view').replaceChildren(); // the screen goes dark in your pocket
     });
     sound.blip(900, 0.04, 'triangle', 0.06);
     badge();
@@ -299,13 +442,12 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
       markRead();
     }
     render();
-    if (app === 'camera') startCamera();
     badge();
   }
 
   // ---------- screens ----------
   function render() {
-    if (!screen) return;
+    if (!screen || !layer) return; // (in your pocket, it's dark)
     screen.querySelector('.ph-time').textContent = clock();
     const v = screen.querySelector('.ph-view');
     const ext = apps.get(view);
@@ -317,6 +459,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     } else {
       v.innerHTML = { home: homeHtml, messages: messagesHtml, cab: cabHtml, food: foodHtml, camera: cameraHtml }[view]();
     }
+    if (view === 'camera' && viewing == null) startCamera(); // (a new viewfinder: the camera's on it)
     if (view === 'messages') {
       const list = v.querySelector('.msg-list');
       if (list) list.scrollTop = list.scrollHeight;
@@ -326,7 +469,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
 
   /** Redraw an app if it's on screen, keeping your scroll (an app with a 3D scene redraws itself in place). */
   function refresh(id) {
-    if (!screen || (id && view !== id && view !== 'home')) return;
+    if (!screen || !layer || (id && view !== id && view !== 'home')) return;
     const v = screen.querySelector('.ph-view');
     const ext = apps.get(view);
     if (ext?.update) return ext.update(v);
@@ -339,7 +482,10 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   function wallpaperCss() {
     const id = settings.look().wallpaper.replace(/wall$/, '');
     if (id === 'selfie' && photos.length) return `center/cover no-repeat url(${photos[photos.length - 1]})`;
-    if (id === 'dave') return `center/cover no-repeat url(${renderDaveWallpaper()})`;
+    if (id === 'dave') {
+      const url = renderDaveWallpaper(() => view === 'home' && refresh());
+      return url ? `center/cover no-repeat url(${url})` : '#c0182a'; // (Dave's red, till his photo's ready)
+    }
     return (WALLPAPERS[id] || WALLPAPERS.neon).css || WALLPAPERS.neon.css;
   }
 
@@ -509,7 +655,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     }
     return `
       ${header('Camera', 'selfie mode 🤳')}
-      <div class="cam-finder"><canvas class="cam-canvas"></canvas><div class="cam-flash"></div></div>
+      <div class="cam-finder"><div class="cam-flash"></div></div>
       <div class="cam-emotes">${ownedEmotes()
         .map((e) => `<button type="button" class="cam-emote${e.id === emote ? ' on' : ''}" data-emote="${e.id}" title="${e.name}">${e.emoji}</button>`)
         .join('')}</div>
@@ -524,23 +670,31 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   // ---------- the selfie camera ----------
   let emote = settings.look().emote;
   const ownedEmotes = () => CATALOG.filter((c) => c.slot === 'emote' && settings.owns(c.id));
+  // (one camera scene, kept: it's shown on the viewfinder while the app's open)
   function startCamera() {
-    const canvas = screen?.querySelector('.cam-canvas');
-    if (!canvas) return;
-    stopCamera();
-    selfie = new SelfieCam(canvas, { look: settings.look(), drunk: booze.level(), dave: dave.met() && (dave.here() || Math.random() < 0.4), emote });
+    const finder = screen?.querySelector('.cam-finder');
+    if (!finder) return;
+    selfie ??= new SelfieCam({ look: settings.look() });
+    selfie.show(finder, { drunk: booze.level(), dave: dave.met() && (dave.here() || Math.random() < 0.4), emote });
+    finder.prepend(finder.lastChild); // the picture under the flash
   }
   function stopCamera() {
-    selfie?.dispose();
-    selfie = null;
+    selfie?.hide();
   }
+  let lookKey = JSON.stringify(settings.look());
   settings.onChange((look) => {
-    selfie?.setLook(look);
+    // a new you, in the camera (only if something about you changed: building you isn't free)
+    const k = JSON.stringify(look);
+    if (k !== lookKey) {
+      lookKey = k;
+      // (in a spare moment: you might be coming round in the parking lot with a new tattoo right now)
+      if (selfie) idleSlot().then(() => lookKey === k && selfie?.setLook(look));
+    }
     if (look.emote !== emote && !layer) emote = look.emote;
   });
 
   function shoot() {
-    if (!selfie) return;
+    if (!selfie?.canvas) return;
     const f = screen.querySelector('.cam-flash');
     f.classList.remove('go');
     void f.offsetWidth;
@@ -548,13 +702,13 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     sound.blip(2400, 0.03, 'square', 0.08);
     sound.blip(900, 0.08, 'triangle', 0.07, 0.04);
     const url = selfie.snap({ caption: `Club Jackpot · ${money(getBalance())} 💸` });
+    if (!url) return; // (the viewfinder hasn't drawn yet)
     photos = [...photos, url].slice(-MAX_PHOTOS);
     emit('selfie');
     try {
       store.set('fr.selfies', photos);
     } catch {}
     render();
-    startCamera();
   }
 
   // ---------- the cab home ----------
@@ -704,8 +858,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     }
     if (t.dataset.photoClose != null) {
       viewing = null;
-      render();
-      return startCamera();
+      return render();
     }
     if (t.dataset.settings != null) show('style');
   }

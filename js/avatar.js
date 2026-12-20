@@ -3,9 +3,11 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Stage3D } from './kitchen3d.js';
+import { getRenderer, roomEnv } from './world.js';
+import { screens, compileQuietly, prime, snapshot, snapshotAsync, idleSlot } from './screen3d.js';
+import { rig } from './bake3d.js';
 import { caseMaterial, wallpaperTexture } from './skins.js';
-import { buildShelf, disposeTree } from './trophies3d.js';
+import { shelfSteps, disposeTree } from './trophies3d.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -1322,6 +1324,7 @@ export function buildAvatar(look = DEFAULT_LOOK, opts = {}) {
 /** Throw a character away (geometries, materials, textures). */
 export function disposeAvatar(a) {
   a?.root.traverse((o) => {
+    o.skeleton?.dispose(); // (merged into a few meshes: bake3d.js)
     o.geometry?.dispose();
     [].concat(o.material || []).forEach((m) => {
       m.map?.dispose();
@@ -1385,13 +1388,18 @@ export function animateAvatar(a, t, { pose = 'idle', emote = null } = {}) {
   }
 }
 
-// ---------- the dressing room: your character on a turntable ----------
-export class AvatarStage extends Stage3D {
-  constructor(container, look) {
-    super(container, 32);
-    const s = this.scene;
+// ---------- the dressing room: your character on a turntable (the Style, Store and Goals apps) ----------
+// One of it, kept for good and drawn on your phone's screen by the casino's renderer (screen3d.js):
+// built once while the browser's idle (warmDressingRoom), your trophies and all, its shaders compiled
+// and everything drawn once in the background, so opening Style is just showing it. You're only
+// rebuilt when your look actually changes. The room, you, and the shelves are a few meshes each
+// (bake3d.js), not a few hundred.
+class DressingRoom {
+  constructor() {
+    const s = (this.scene = new THREE.Scene());
     s.background = new THREE.Color(0x14070c);
     s.fog = new THREE.Fog(0x14070c, 12, 30);
+    s.environment = roomEnv(getRenderer(), () => new RoomEnvironment());
     s.add(new THREE.HemisphereLight(0xffe8f0, 0x1a0808, 0.55));
     const key = new THREE.SpotLight(0xfff0dd, 90, 20, 0.5, 0.5, 1.2);
     key.position.set(2.5, 7, 5);
@@ -1447,34 +1455,67 @@ export class AvatarStage extends Stage3D {
       new THREE.PointsMaterial({ color: 0xffe9a8, size: 0.05, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })
     );
     s.add(this.sparkles);
+    // the trophy shelves, empty for now (their lamps are there from the start, so the room's lighting,
+    // and with it every shader in it, never changes when your trophies go up)
+    this.setShelf([], true);
+    rig(s, { keep: new Set([this.shelf]) });
 
-    this.spin = 0.5;
-    this.drag = null;
-    this.setLook(look);
+    this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
     this.camera.position.set(0, 1.6, 9.4); // room above the head for a top hat
     this.camera.lookAt(0, 1.0, 0);
+    this.exposure = 1.05;
+    this.t = 0;
+    this.spin = 0.5;
+    this.drag = null;
+    this.emote = null;
+    this.pop = 0;
 
     // drag to spin it yourself
-    const el = this.renderer.domElement;
-    el.style.touchAction = 'none';
-    el.style.cursor = 'grab';
-    el.addEventListener('pointerdown', (e) => {
+    this.onDown = (e) => {
       this.drag = { x: e.clientX, spin: this.spin };
-      el.setPointerCapture?.(e.pointerId);
-      el.style.cursor = 'grabbing';
-    });
-    el.addEventListener('pointermove', (e) => {
-      if (this.drag) this.spin = this.drag.spin + (e.clientX - this.drag.x) * 0.012;
-    });
-    const up = () => {
-      this.drag = null;
-      el.style.cursor = 'grab';
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      e.currentTarget.style.cursor = 'grabbing';
     };
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
+    this.onMove = (e) => {
+      if (this.drag) this.spin = this.drag.spin + (e.clientX - this.drag.x) * 0.012;
+    };
+    this.onUp = (e) => {
+      this.drag = null;
+      e.currentTarget.style.cursor = 'grab';
+    };
+  }
+
+  /** On the phone's screen, in `box` (the app's turntable spot). */
+  mount(box) {
+    this.unmount();
+    const c = screens.claim(box);
+    if (!c) return;
+    this.canvas = c;
+    c.style.touchAction = 'none';
+    c.style.cursor = 'grab';
+    c.addEventListener('pointerdown', this.onDown);
+    c.addEventListener('pointermove', this.onMove);
+    c.addEventListener('pointerup', this.onUp);
+    c.addEventListener('pointercancel', this.onUp);
+    screens.add(this, c);
+  }
+  unmount() {
+    const c = this.canvas;
+    if (!c) return;
+    this.canvas = null;
+    c.removeEventListener('pointerdown', this.onDown);
+    c.removeEventListener('pointermove', this.onMove);
+    c.removeEventListener('pointerup', this.onUp);
+    c.removeEventListener('pointercancel', this.onUp);
+    c.style.touchAction = c.style.cursor = '';
+    this.drag = null;
+    screens.drop(this);
   }
 
   setLook(look, opts = {}) {
+    const key = JSON.stringify([look, !!opts.phoneInHand]);
+    if (key === this.lookKey) return; // (it's you already: nothing to build)
+    this.lookKey = key;
     disposeAvatar(this.avatar);
     this.avatar = buildAvatar(look, opts);
     // stand exactly on the disc: measure how far below the waist the lowest point (the soles) is
@@ -1482,33 +1523,89 @@ export class AvatarStage extends Stage3D {
     this.avatar.root.updateMatrixWorld(true);
     this.restY = this.floorY - new THREE.Box3().setFromObject(this.avatar.root).min.y;
     this.avatar.root.position.y = this.restY;
+    rig(this.avatar.root);
     this.table.add(this.avatar.root);
-    this.pop = 0.35; // a little hop when something changes
+    if (this.canvas) this.pop = 0.35; // a little hop when something changes
   }
 
-  /** Your trophies, on shelves behind the turntable. list: [{ kind, tier, earned }] */
-  setShelf(list) {
+  /** Your trophies, on shelves behind the turntable. list: [{ kind, tier, earned }] (put up a few at
+   *  a time in the browser's spare moments: forty trophies aren't nothing to build) */
+  setShelf(list, now = false) {
+    const steps = this.shelfFor(list);
+    if (now) {
+      while (!steps.next().done);
+      return;
+    }
+    const step = (dl) => {
+      do {
+        if (steps.next().done) return;
+      } while (dl.timeRemaining() > 3);
+      this.shelfJob = idle(step);
+    };
+    this.shelfJob = idle(step);
+  }
+  /** The same, step by step (nothing to do if they're up already). */
+  *shelfFor(list) {
+    const key = JSON.stringify(list.map((t) => [t.kind, t.tier, !!t.earned]));
+    if (key === this.shelfKey) return;
+    this.shelfKey = key;
+    cancelIdle(this.shelfJob);
+    const shelf = yield* shelfSteps(list);
+    yield;
+    if (this.shelfKey === key) this.putShelf(shelf); // (unless newer ones came along meanwhile)
+  }
+  putShelf(shelf) {
     if (this.shelf) {
       this.scene.remove(this.shelf);
+      this.shelf.traverse((o) => o.skeleton?.dispose());
       disposeTree(this.shelf);
     }
-    this.shelf = buildShelf(list);
-    this.shelf.position.set(0, -0.2, -2.6);
-    this.scene.add(this.shelf);
+    this.shelf = shelf;
+    // the "?" over every empty spot: one picture, on flat cards facing you (the camera never moves),
+    // so they all go in one mesh with the rest
+    const sprites = [];
+    shelf.traverse((o) => o.isSprite && sprites.push(o));
+    if (sprites.length) {
+      const card = new THREE.MeshBasicMaterial({ map: sprites[0].material.map, transparent: true, depthWrite: false });
+      const geo = new THREE.PlaneGeometry(1, 1);
+      for (const q of sprites) {
+        const m = new THREE.Mesh(geo, card);
+        m.position.copy(q.position);
+        m.scale.copy(q.scale);
+        q.parent.add(m);
+        q.removeFromParent();
+        if (q.material.map !== card.map) q.material.map?.dispose();
+        q.material.dispose();
+      }
+    }
+    shelf.position.set(0, -0.2, -2.6);
+    rig(shelf);
+    this.scene.add(shelf);
   }
 
-  /** Show an emote for a few seconds (the store's try-on). */
   playEmote(id) {
     this.emote = id;
-    this.emoteUntil = this.clock.elapsedTime + 4;
+    this.emoteUntil = this.t + 4;
     this.spin = Math.round(this.spin / (Math.PI * 2)) * Math.PI * 2; // face the front for it
   }
 
-  update(dt, t) {
+  /** One frame (the phone's screen calls this before it draws the room). */
+  tick(dt) {
+    const t = (this.t += dt);
+    const c = this.canvas;
+    if (c?.clientHeight) {
+      const aspect = c.clientWidth / c.clientHeight;
+      if (Math.abs(aspect - this.camera.aspect) > 1e-3) {
+        this.camera.aspect = aspect;
+        // narrow screens get a wider lens so the whole of you stays in view
+        this.camera.fov = aspect < 1.25 ? Math.min(78, 32 * (1.25 / aspect)) : 32;
+        this.camera.updateProjectionMatrix();
+      }
+    }
     if (!this.drag && !this.emote) this.spin += dt * 0.35;
     this.table.rotation.y = this.spin;
     if (this.emote && t > this.emoteUntil) this.emote = null;
-    animateAvatar(this.avatar, t, { emote: this.emote });
+    if (this.avatar) animateAvatar(this.avatar, t, { emote: this.emote });
     if (this.pop > 0) {
       this.pop = Math.max(0, this.pop - dt);
       this.avatar.root.position.y = this.restY + Math.sin((1 - this.pop / 0.35) * Math.PI) * 0.25;
@@ -1520,6 +1617,48 @@ export class AvatarStage extends Stage3D {
       p.setY(i, y);
     }
     p.needsUpdate = true;
+  }
+}
+const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(() => fn({ timeRemaining: () => 0 }), 200));
+const cancelIdle = (id) => (window.cancelIdleCallback ? cancelIdleCallback(id) : clearTimeout(id));
+let room = null;
+/**
+ * Build the dressing room (you, and your trophies on the shelves) a piece at a time while the
+ * browser's idle, then get its shaders compiled and everything drawn once in the background.
+ */
+export function* warmDressingRoom(look, trophies = []) {
+  if (!getRenderer()) return;
+  room ??= new DressingRoom();
+  yield;
+  room.setLook(look);
+  yield;
+  yield* room.shelfFor(trophies);
+  yield compileQuietly(room.scene, room.camera).then(() => prime(room.scene, room.camera));
+}
+
+/** Your character on the turntable, in `container` (on your phone's screen). */
+export class AvatarStage {
+  constructor(container, look) {
+    if (!getRenderer()) return; // (no casino, no turntable)
+    room ??= new DressingRoom();
+    room.setLook(look);
+    room.mount(container);
+    this.room = room;
+    this.canvas = room.canvas;
+  }
+  setLook(look, opts) {
+    this.room?.setLook(look, opts);
+  }
+  setShelf(list) {
+    this.room?.setShelf(list);
+  }
+  playEmote(id) {
+    this.room?.playEmote(id);
+  }
+  dispose() {
+    // (the room itself stays: it's yours next time too)
+    if (this.room && this.room.canvas === this.canvas) this.room.unmount();
+    this.room = null;
   }
 }
 
@@ -1537,18 +1676,42 @@ export function publicLook(look) {
   return out;
 }
 
-// ---------- a portrait of your character (for the top-right button) ----------
-let portraitRenderer = null;
-let portraitEnv = null;
+// ---------- a portrait of your character (the Style app's icon, your friends' faces) ----------
+// A picture taken by the casino's renderer (screen3d.js): no WebGL context of its own. The first
+// one compiles the avatar's shaders (that's while the casino's loading); after that they're kept.
 export function portrait(look, size = 96) {
-  portraitRenderer ??= new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-  const r = portraitRenderer;
-  r.setPixelRatio(1);
-  r.setSize(size * 2, size * 2, false);
-  r.toneMapping = THREE.ACESFilmicToneMapping;
+  const { scene, cam, a } = portraitSet(look);
+  try {
+    return snapshot(scene, cam, size * 2, size * 2);
+  } finally {
+    disposeAvatar(a);
+  }
+}
+
+/**
+ * The same picture, without holding anything up: you're built in a spare moment, your shaders
+ * compiled a few at a time in the background, and only then is the picture taken. For a new look
+ * mid-game (the tattoo you wake up with): taken there and then, it was a tenth of a second of
+ * frozen casino. Resolves with the picture (a data URL).
+ * opts.quiet: and the picture itself waits for another spare moment too (your friends' faces, a
+ * room full of them: the phone mustn't stutter in your hand while it fills in).
+ */
+export async function portraitAsync(look, size = 96, opts) {
+  if (!getRenderer()) throw new Error('no casino to take the picture in yet');
+  await idleSlot();
+  const { scene, cam, a } = portraitSet(look);
+  try {
+    return await snapshotAsync(scene, cam, size * 2, size * 2, opts);
+  } finally {
+    disposeAvatar(a);
+  }
+}
+
+// (you, lit for a photo, and the camera that takes it)
+function portraitSet(look) {
+  if (!getRenderer()) throw new Error('no casino to take the picture in yet');
   const scene = new THREE.Scene();
-  portraitEnv ??= new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environment = portraitEnv;
+  scene.environment = roomEnv(getRenderer(), () => new RoomEnvironment());
   scene.add(new THREE.HemisphereLight(0xffffff, 0x333333, 1.2));
   const key = new THREE.DirectionalLight(0xffffff, 1.8);
   key.position.set(1, 2, 3);
@@ -1560,8 +1723,5 @@ export function portrait(look, size = 96) {
   const hasHat = !!look.hat;
   cam.position.set(0.4, 2.1 + (hasHat ? 0.2 : 0), 3.6 + (hasHat ? 0.4 : 0));
   cam.lookAt(0, 1.98 + (hasHat ? 0.15 : 0), 0);
-  r.render(scene, cam);
-  const url = r.domElement.toDataURL('image/png');
-  disposeAvatar(a);
-  return url;
+  return { scene, cam, a };
 }

@@ -325,8 +325,8 @@ export function simulate(field, rng = Math.random, auto = null) {
   return race.order;
 }
 
-/** Chances of winning / placing (top 2), from n races. */
-export function chances(field, n, rng = Math.random, auto = null) {
+/** chances(), a race at a time: yields after every race (so it can be time-sliced), returns the chances. */
+function* chanceSteps(field, n, rng, auto) {
   const win = field.map(() => 0);
   const place = field.map(() => 0);
   for (let k = 0; k < n; k++) {
@@ -334,8 +334,19 @@ export function chances(field, n, rng = Math.random, auto = null) {
     win[o[0]]++;
     place[o[0]]++;
     place[o[1]]++;
+    yield;
   }
   return { win: win.map((c) => c / n), place: place.map((c) => c / n) };
+}
+const finish = (it) => {
+  let r;
+  while (!(r = it.next()).done);
+  return r.value;
+};
+
+/** Chances of winning / placing (top 2), from n races. */
+export function chances(field, n, rng = Math.random, auto = null) {
+  return finish(chanceSteps(field, n, rng, auto));
 }
 
 /** Decimal odds (what a $1 bet pays back, stake included): shaded, cut, rounded down. */
@@ -347,12 +358,25 @@ export function price(p, n, min = 1.1) {
 /** The betting board: { win, place } decimal odds per lane. Each lane is priced on whichever is
  * better for it: nobody cheered, or every goat with cheers cheered perfectly. */
 export function board(field, n = 1500, rng = Math.random) {
-  const quiet = chances(field, n, rng);
-  const loud = field.some((r) => r.cheers) ? chances(field, n, rng, 'cheer') : quiet;
+  return finish(boardSteps(field, n, rng));
+}
+/** The same board, a race at a time: a generator that yields between races and returns the board.
+ * (The bookie's 1 500–3 000 races take a while: in a worker, or a few milliseconds a frame, derby.js.) */
+export function* boardSteps(field, n = 1500, rng = Math.random) {
+  const quiet = yield* chanceSteps(field, n, rng, null);
+  const loud = field.some((r) => r.cheers) ? yield* chanceSteps(field, n, rng, 'cheer') : quiet;
   return field.map((r, i) => ({
     win: price(Math.max(quiet.win[i], loud.win[i]), n),
     place: price(Math.max(quiet.place[i], loud.place[i]), n, 1.05),
   }));
+}
+
+/** 👯 What you can pay for when the room's race starts: the whole entry fee or none of it (your goat's
+ * in everybody's race either way: unpaid, it runs for fun, no prize), then all your bets or none. */
+export function cover(balance, bets, entered) {
+  const entry = !!entered && balance >= ENTRY;
+  const keep = bets > 0 && balance >= bets + (entry ? ENTRY : 0);
+  return { entry, bets: keep, total: (entry ? ENTRY : 0) + (keep ? bets : 0) };
 }
 
 /** 👯 The online field: computer goats dealt from the room's `deal`, then friends' goats in the lanes

@@ -58,6 +58,13 @@ export function knockOver(root, fall, wobble, k) {
   root.position.y -= fall * 1.15 * k;
 }
 
+// 🛋️ sat down out in the hall, not at a game (the VIP booth's sofa, vip.js): () => 0 on your feet …
+// 1 sat. Whoever sits you down has already put your eyes on the seat: the body sits under them
+let lounging = () => 0;
+export function setLounging(fn) {
+  lounging = fn;
+}
+
 /**
  * Your body. look(): your current style (it's rebuilt when you change clothes).
  * hidden(): true while something else is you (the phone's selfie, the dream, an overlay).
@@ -80,16 +87,49 @@ export function startBody({ look, hidden = () => false }) {
   const fwd = new THREE.Vector3();
   const tmp = new THREE.Vector3();
 
+  // New clothes (or a tattoo you woke up with): the new you is put together in a spare moment and
+  // its shaders compiled in the background, and only then swapped in. The old you stands in till
+  // then. (Built there and then, on the frame, it was a hitch right as you came round.)
+  let making = '';
   function dress() {
     const l = look();
     const key = JSON.stringify(l);
-    if (key === lookKey && a) return;
-    lookKey = key;
+    if (key === lookKey && a) return void (making = ''); // (and whatever was on its way isn't wanted)
+    if (key === making) return;
+    if (!a) {
+      wear(figure(l, { head: false }), key);
+      // (your head's hidden till you press B: its shaders go in now, in the background, not on that frame)
+      try {
+        W.renderer.compileAsync(a.root, W.camera, W.scene).catch(() => {});
+      } catch {
+        // (no compileAsync: it's compiled when it's first drawn)
+      }
+      return;
+    }
+    making = key;
+    const later = window.requestIdleCallback ? (fn) => requestIdleCallback(fn, { timeout: 1000 }) : (fn) => setTimeout(fn, 30);
+    later(() => {
+      if (making !== key) return;
+      const b = figure(l, { head: false });
+      const swap = () => {
+        if (making !== key) return disposeAvatar(b); // (changed again meanwhile: that one's on its way)
+        making = '';
+        wear(b, key);
+      };
+      try {
+        W.renderer.compileAsync(b.root, W.camera, W.scene).then(swap, swap);
+      } catch {
+        swap(); // (no compileAsync: it's compiled when it's first drawn)
+      }
+    });
+  }
+  function wear(b, key) {
     if (a) {
       W.scene.remove(a.root);
       disposeAvatar(a);
     }
-    a = figure(l, { head: false });
+    a = b;
+    lookKey = key;
     W.scene.add(a.root);
   }
   dress();
@@ -107,6 +147,7 @@ export function startBody({ look, hidden = () => false }) {
     if (w) view.third = false; // a game has you: your own eyes again
     const onStool = !!(w && w.seatSpot);
     const standing = !onStool || w.seatStand; // (a spot you stand at: the pong table, the bull's block)
+    const sofa = w ? 0 : lounging();
     a.root.visible = !hidden() && (!w || onStool);
     if (!a.root.visible) return;
     // phone out: your hands are the phone's (phone3d.js), so these two stay down out of the way
@@ -120,15 +161,15 @@ export function startBody({ look, hidden = () => false }) {
     const yaw = Math.atan2(-fwd.x, -fwd.z);
     const p = cam.position;
     a.root.position.set(p.x - fwd.x * 0.3 * AV_K, p.y - AV_EYE * AV_K, p.z - fwd.z * 0.3 * AV_K);
-    // standing: feet on the carpet, whatever the camera's bob is doing
-    if (standing) a.root.position.y = FLOOR + AV_SOLE * AV_K;
+    // standing: feet on the carpet, whatever the camera's bob is doing (on a sofa: under your eyes)
+    if (standing && !sofa) a.root.position.y = FLOOR + AV_SOLE * AV_K;
     a.root.rotation.y = yaw + Math.PI;
     // walking: how fast your feet are going
     const speed = dt > 0 ? tmp.copy(W.fp.pos).sub(last).setY(0).length() / dt : 0;
     last.copy(W.fp.pos);
-    const walk = onStool && w.seat > 0.5 ? 0 : Math.min(1, speed / 22);
+    const walk = (onStool && w.seat > 0.5) || sofa > 0.5 ? 0 : Math.min(1, speed / 22);
     phase += dt * (3 + speed * 0.16) * (walk > 0.05 ? 1 : 0);
-    sit += ((onStool && !standing && w.seat > 0.5 ? 1 : 0) - sit) * Math.min(1, dt * 6);
+    sit += ((onStool && !standing && w.seat > 0.5 ? 1 : sofa) - sit) * Math.min(1, dt * 6);
     pose(a, performance.now() / 1000, { walk, phase, sit });
 
     // 🎥 third person: the camera steps back behind you (not through a wall), and there's your head
