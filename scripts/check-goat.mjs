@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   newGoat, decay, mood, refuses, feed, pet, nap, train, trainGain, canTrain, goatLevel, cleanName, FOODS, DRILLS, NEED_FLOOR, AWAY_CAP_H,
   makeField, goatRunner, newRace, stepRace, cheer, simulate, chances, board, price, settle, purse, raceXp, TRACK, EDGE, LANES, MAX_ODDS, CHEER, RACE_COST,
-  seeded, roomField, roomRace,
+  seeded, roomField, roomRace, boardSteps, cover, ENTRY,
 } from '../js/goat-math.js';
 const rng = seeded(42);
 const H = 3.6e6;
@@ -157,5 +157,27 @@ for (let k = 0; k < 12; k++) {
 console.log(`board: worst bet returns ${(worst * 100).toFixed(1)}%, average ${((edgeSum / edgeN) * 100).toFixed(1)}%`);
 assert.ok(worst < 1, 'no bet on the board beats the house');
 assert.equal(settle([2, 0, 1], [{ lane: 2, kind: 'win', amount: 10, odds: 3.5 }, { lane: 0, kind: 'place', amount: 10, odds: 1.5 }, { lane: 1, kind: 'win', amount: 10, odds: 9 }]), 35 + 15);
+
+// the board, a race at a time (the worker / the time-sliced bookie): the very same odds
+{
+  const field = makeField(goatRunner(newGoat('g', 0, rng)), rng);
+  const it = boardSteps(field, 300, seeded(5));
+  let r;
+  let steps = 0;
+  while (!(r = it.next()).done) steps++;
+  assert.deepEqual(r.value, board(field, 300, seeded(5)), 'sliced or not, the same board');
+  assert.ok(steps >= 300, 'it yields between races');
+}
+// 👯 the room's race starts: the entry fee is paid in full or not at all, never in part
+assert.deepEqual(cover(ENTRY - 1, 0, true), { entry: false, bets: false, total: 0 }, 'short of the fee: it runs for fun, unpaid');
+assert.deepEqual(cover(ENTRY, 25, true), { entry: true, bets: false, total: ENTRY }, 'the fee first, then the bets (all or none)');
+assert.deepEqual(cover(ENTRY + 25, 25, true), { entry: true, bets: true, total: ENTRY + 25 });
+assert.deepEqual(cover(30, 25, false), { entry: false, bets: true, total: 25 });
+assert.deepEqual(cover(20, 25, false), { entry: false, bets: false, total: 0 });
+for (let k = 0; k < 500; k++) {
+  const bal = Math.floor(rng() * 200);
+  const c = cover(bal, Math.floor(rng() * 150), rng() < 0.5);
+  assert.ok(c.total <= bal, 'never more than you have');
+}
 
 console.log('✓ goat maths OK');

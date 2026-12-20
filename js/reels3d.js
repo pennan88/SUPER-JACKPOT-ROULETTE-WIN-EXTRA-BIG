@@ -11,6 +11,7 @@ import { buildGoat, animateGoat } from './goat3d.js';
 import { buildTrophy } from './trophies3d.js';
 import { GRANDMA } from './heist3d.js';
 import { LOOK as PRESTON } from './rival.js';
+import { rig } from './bake3d.js';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const ease = (v) => 1 - (1 - clamp01(v)) ** 3;
@@ -22,6 +23,7 @@ const FOV = 46;
 function drop(o) {
   o.parent?.remove(o);
   o.traverse((m) => {
+    m.skeleton?.dispose();
     m.geometry?.dispose();
     [].concat(m.material || []).forEach((x) => {
       if (x.map && !x.map.userData.keep) x.map.dispose();
@@ -35,6 +37,7 @@ function person(who, look) {
   const p = who === 'dave' ? buildDave() : buildAvatar(who === 'grandma' ? { ...GRANDMA, hat: null } : who === 'preston' ? { ...DEFAULT_LOOK, ...PRESTON } : look);
   p.h = who === 'dave' ? FEET * 0.8 : FEET;
   p.root.position.y = p.h;
+  rig(p.root); // (a person in a few meshes, not forty: the phone's screen draws them every frame)
   return p;
 }
 // arms and legs, by name, for the acts (both builders share the same skeleton)
@@ -422,6 +425,7 @@ export class RotStage extends Stage3D {
       m.add(glow);
       s.add(m);
     }
+    rig(s); // (the floor and the slot machines behind: a couple of meshes)
     this.cast = new THREE.Group();
     s.add(this.cast);
     this.A = {};
@@ -432,10 +436,33 @@ export class RotStage extends Stage3D {
 
   /** Swap a size in place without the wide-lens trick of other stages (the phone is always tall). */
   resize() {
+    if (this.onScreen) return; // (on the phone's screen: the casino's renderer, sized by the screen. draw() below)
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h);
+  }
+
+  /** Every scene it draws, for the phone's screen to get their shaders ready (screen3d.js). */
+  scenes() {
+    return this.scene2 ? [[this.scene, this.camera], [this.scene2, this.cam2]] : [[this.scene, this.camera]];
+  }
+  /** On the phone's screen: the clip into the w × h corner it's given (storytime: two films, one over the other). */
+  draw(r, w, h) {
+    if (this.split) {
+      r.setViewport(0, 0, w, h / 2);
+      r.setScissor(0, 0, w, h / 2);
+      this.cam2.aspect = w / (h / 2);
+      this.cam2.updateProjectionMatrix();
+      r.render(this.scene2, this.cam2);
+      r.setViewport(0, h / 2, w, h / 2);
+      r.setScissor(0, h / 2, w, h / 2);
+      this.camera.aspect = w / (h / 2);
+    } else this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    r.render(this.scene, this.camera);
+    r.setViewport(0, 0, w, h);
+    r.setScissor(0, 0, w, h);
   }
 
   add(thing) {
@@ -525,6 +552,7 @@ export class RotStage extends Stage3D {
     (ACTS[c.act] || ACTS.dance).run(this, t, boom);
     this.kick = Math.max(0, this.kick - dt * 2.5);
     this.camera.fov = FOV - this.kick * 16;
+    if (this.onScreen) return; // (the phone's screen draws it: draw() above)
     // storytime: the cast on top, the goat underneath (the main render below draws the top half)
     if (this.split) {
       r.setScissorTest(true);
@@ -546,6 +574,20 @@ export class RotStage extends Stage3D {
 
   /** A still of the clip on screen (for it to slide away with). */
   still() {
+    if (this.onScreen) {
+      // (what's on the phone's screen right now, at half size: it's only there while it slides away,
+      // and a big picture takes a while to squash into a JPEG)
+      try {
+        const src = this.onScreen;
+        const c = (this.stillCanvas ??= document.createElement('canvas'));
+        c.width = Math.max(1, src.width >> 1);
+        c.height = Math.max(1, src.height >> 1);
+        c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.6);
+      } catch {
+        return '';
+      }
+    }
     this.renderer.render(this.scene, this.camera);
     try {
       return this.renderer.domElement.toDataURL('image/jpeg', 0.7);
@@ -558,6 +600,7 @@ export class RotStage extends Stage3D {
     if (this.scene2) {
       this.scene.add(this.scene2); // so the base class throws it away with everything else
     }
+    this.scene.traverse((o) => o.skeleton?.dispose()); // (the merged meshes' bones: bake3d.js)
     super.dispose();
   }
 }

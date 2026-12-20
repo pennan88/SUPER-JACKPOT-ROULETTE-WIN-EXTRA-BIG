@@ -10,14 +10,15 @@
 // facing the aisles, a stool at every machine), the cashier's cage on the north wall, the bar and
 // its lounge in the south-west. North is -z: from your spot at the roulette table you look north.
 //
-//   z -66 ┌──[🎡 studio]────────[ CASHIER ]─────[🛎️ hotel]──[N bank]───[🚫 staff]────────┐
-//         │                                                            ╭──────╮         │
+//   z -66 ┌──[🎡 studio]─┬──────┬[ CASHIER ]─────[🛎️ hotel]──[N bank]───[🚫 staff]────────┐
+//         │          [🕹️ arcade]│
+//         │                                                            ╭──────╮        [🏁]
 //         │ ▓▓▓▓▓ NW bank ▓▓▓▓    ┌col──── poker ────col┐               │ NE   │         │
 //         │ ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓     │   ◖21   podium   21◗│               │carou-│         │
 //   z 0  [🐂]                     └col── roulette ──col┘               │ sel  │       [🐉]
 //         │          ▓W isle▓         (you stand here)          ▓E isle▓╰──────╯         │
 //         │ ◯ ◯ lounge                                                     ▓▓ SE bank ▓▓ │
-//         │ [ the bar ]              ▓S bank▓                                             │
+//         │ [ the bar ]              ▓S bank▓                                            [🅿️]
 //   z 60  └─────────────[🃏 blackjack]────────────[🍺 pong]──────[🍽️ kitchen]────────────┘
 //        x -100                            x 0                                      x 100
 
@@ -166,18 +167,34 @@ export const PIT = {
 // 💰 the cashier's cage, set into the north wall: centre x, width, how far it comes out
 export const CAGE = { x: -6, w: 26, d: 7 };
 export const CAGE_FACE = HALL.z0 + 1; // the north wall's face
-// 🍸 the bar along the south wall (hall3d.js builds it), and its lounge: high-top tables
+// 🕹️ the arcade: a little room built into the hall against the north wall, between the studio's
+// archway and the cage (its walls: hall3d.js, round the arcade wing's box). Its archway's in its west
+// wall (`at`, facing the aisle up to the studio) and it runs east from there (`out`), the cabinets
+// against its far wall. Its back wall stands on the hall's, so there's nothing behind it
+export const ARCADE = { x0: -40.25, z0: HALL.z0 + 2, x1: -21.25, z1: -40.5, at: [-40.25, -52.25], out: 'e' };
+// 🍸 the bar along the south wall (hall3d.js builds it), and its lounge: a high-top table
 export const BAR = { x0: -94, x1: -60 };
-export const LOUNGE = [[-84, 28], [-70, 28]];
-export const PALMS = [[-93, -59], [93, -59], [93, 53], [41, 55]];
+export const LOUNGE = [[-64, 30]];
+// 🍾 …and the VIP booth (vip.js builds it), tucked into the corner by the bar: a velvet sofa curled
+// round the spot you're shown to (x, z), facing `face`, and a little dance floor in front of it
+// (radius r, its middle `ahead` out). From the sofa you look at the dancers, the bar and the corner,
+// not down the hall: the far end of the casino (and the rooms off it) stay behind you. You sit
+// `seat` back from the spot. You're walked in past `approach` [deg, r]: the last few steps in, and
+// the turn to sit down, never swing your eyes down the hall. Angles in degrees, 0 = +z (towards the
+// bar), 90 = +x (out onto the floor)
+export const VIP = { x: -83, z: 18, face: 330, r: 8, ahead: 12, seat: 3.4, approach: [25, 7], sofa: { r: 4.6, from: 70, to: 230 }, side: [274, 5.6] };
+const vipAt = (deg, r) => [VIP.x + Math.sin((deg * Math.PI) / 180) * r, VIP.z + Math.cos((deg * Math.PI) / 180) * r];
+// (the SE one stands by the kitchen: the garage archway needs that corner; and the NE one's moved
+// out of the 🏁 derby's way, to the side of its archway)
+export const PALMS = [[-93, -59], [94, -42], [76, 55], [41, 55]];
 // chandeliers: [x, z, size]
 export const CHANDELIERS = [[0, -19, 1], [-48, -42, 0.6], [48, -42, 0.6], [-30, 38, 0.6], [30, 38, 0.6]];
 // stretches of each hall wall to keep clear of pilasters and sconces (something stands against it):
 // along x for the north and south walls, along z for the west and east
 export const KEEP = {
-  n: [[CAGE.x - CAGE.w / 2 - 2, CAGE.x + CAGE.w / 2 + 2], [36.5, 61]],
+  n: [[ARCADE.x0 - 2, CAGE.x + CAGE.w / 2 + 2], [36.5, 61]], // (the arcade, then the cage)
   s: [[BAR.x0 - 3, BAR.x1 + 3], [-22, 2]],
-  w: [[-48, -24]],
+  w: [[-48, -24], [16, 40]],
   e: [[18, 42]],
 };
 
@@ -232,8 +249,20 @@ export function furnitureColliders() {
   // the cage, the lounge
   out.push(rect(CAGE.x, CAGE_FACE + CAGE.d / 2, CAGE.w / 2 + 1.2, CAGE.d / 2, 0.2));
   for (const [x, z] of LOUNGE) out.push(circle(x, z, 4.6));
+  out.push(...vipColliders());
   return out;
 }
+
+/** The VIP booth's sofa (a string of circles round its curve, seat and back) and its side table. */
+export function vipColliders() {
+  const out = [];
+  const { r, from, to } = VIP.sofa;
+  for (let a = from; a <= to + 0.01; a += 20) out.push(circle(...vipAt(a, r), 1.9));
+  out.push(circle(...vipAt(...VIP.side), 1.5));
+  return out;
+}
+/** A point in the booth: deg round from +z, r out from where you stand. [x, z] */
+export const vipPoint = vipAt;
 
 /** The bar and the palms, as hall3d.js builds them. */
 export function wallsideColliders() {

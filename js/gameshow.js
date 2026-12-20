@@ -1,10 +1,11 @@
 // 🎡 WHEEL OF MISFORTUNE: a TV game show that takes over the casino. About every 15 minutes at a
-// quiet roulette table (if you have chips, and nothing else is happening) the lights drop, a spotlight
-// finds you and the ON AIR sign comes on: you've been picked from the audience. Chip Chipperson, host
-// and sequin enthusiast, invites you to buy in (10% of your chips) or chicken out in front of everyone.
-// Round 1: drag the giant wheel down (or hold the button) and see where it stops: cash, BANKRUPT, or a
-// joke prize like A GOAT. Round 2, DEAL OR DAVE: trade the joke prize for Chip's cash offer, or pick one
-// of three briefcases held by three sweating Daves. The maths, and the house's cut, live in gameshow-math.js.
+// quiet roulette table (if you have chips, and nothing else is happening) the producers pick you from
+// the audience and walk you down to Studio 7, to the contestant's podium. From there, through your own
+// eyes: Chip Chipperson, host and sequin enthusiast, invites you to buy in (10% of your chips) or
+// chicken out in front of everyone (two keys on your podium). Round 1: grab the giant wheel and pull it
+// down (or hold the big red buzzer) and see where it stops: cash, BANKRUPT, or a joke prize like A
+// GOAT. Round 2, DEAL OR DAVE: press DEAL for Chip's cash offer, or pick one of three briefcases held up
+// by three sweating Daves. The maths, and the house's cut, live in gameshow-math.js.
 
 import { Studio } from './gameshow3d.js';
 import { celebrate, winLevel, youDied } from './fx.js';
@@ -36,7 +37,14 @@ const CASE_SAY = {
   0: ['An IOU! Signed by Dave! Redeemable on the twelfth of never!', "An IOU from Dave. Frame it. That's all you can do with it."],
 };
 const WANT = { goat: 'a goat', cookies: "a year of Grandma's cookies", car: "Dave's car", box: 'a slightly smaller box' };
-const PROMPT = ['Grab that wheel and give it a big pull downward! The harder you pull, the more it spins. That\'s science.', 'Give it a good yank, champ! Downward! Like you\'re starting a lawnmower!'];
+const PROMPT = ["Grab that wheel and give it a big pull downward! Or slap the big red buzzer. The harder, the more it spins. That's science.", "Give it a good yank, champ! Downward! Like you're starting a lawnmower! Or hold the buzzer, if you're scared of lawnmowers."];
+// what your keys and mouse do right now (the controls card, top right)
+const ROWS = {
+  buyin: [['Click', 'BUY IN or CHICKEN OUT, on your podium'], ['Enter / 1', 'buy in'], ['Esc / 2', 'chicken out']],
+  spin: [['Drag ↓', 'grab the wheel and pull it down'], ['Hold', 'the red buzzer (or Space), let go to spin']],
+  deal: [['Click', "a Dave's briefcase, or DEAL"], ['1 / 2 / 3', 'Dave 1, 2 or 3'], ['D / Enter', 'DEAL']],
+  wait: [['Mouse', 'look around · Chip is talking'], ['P', 'your phone']],
+};
 
 /**
  * @param isIdle(ignorePhone)  nothing else is going on at the roulette table
@@ -47,13 +55,15 @@ const PROMPT = ['Grab that wheel and give it a big pull downward! The harder you
  */
 export function createGameShow({ sound, toast, music, booze, levels, look, daveMet, getBalance, take, give, isIdle, onOpen, onClose, onGoat, place = null }) {
   let left = nextDelay(); // seconds at a quiet table until the producers come looking
-  let live = false; // from the ON AIR sign to the last chip landing
-  let el = null;
+  let live = false; // from being picked to the last chip landing
+  let el = null; // the show's input layer (see-through in the casino: the studio is the screen)
   let studio = null;
-  let flick = null; // a finger on the wheel: { id, samples: [[t, y]] }
+  let flick = null; // a hand on the wheel: { id, samples: [[t, y]] }
   let launch = null; // the wheel is waiting for a spin: (pegs/s) => void
-  let power = null; // the hold-to-spin button: { t0, raf }
-  let answer = null; // a choice card is up: (id) => void
+  let power = null; // the buzzer, held: { t0, raf }
+  let answer = null; // keys are up on your podium: (id) => void
+  let asked = []; // their ids, in order
+  let phase = 'wait'; // for the controls card: buyin | spin | deal | wait
   let goat = false; // you won a goat tonight (it comes home with you, if you don't have one)
 
   const $ = (s) => el.querySelector(s);
@@ -71,62 +81,56 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     for (let i = 0; i < Math.min(14, text.length / 7); i++) sound.blip(170 + Math.random() * 110, 0.05, 'square', 0.025, i * 0.09);
   };
 
-  // ---------- 🖥️ bits of the studio overlay ----------
+  // ---------- 🎤 Chip, the big words, the podium screen ----------
   async function say(text, ms = 2800) {
-    if (!el) return;
-    const b = $('.gs-bubble');
-    b.textContent = text;
-    b.classList.remove('on');
-    void b.offsetWidth;
-    b.classList.add('on');
-    studio.talking = true;
+    if (!studio) return;
+    studio.say(text);
     chatter(text);
     clearTimeout(say.t);
     say.t = setTimeout(() => studio && (studio.talking = false), Math.min(ms || 2200, 2200));
     if (ms) await wait(ms);
   }
-  function banner(text, cls = '') {
-    const b = $('.gs-banner');
-    b.className = `gs-banner on ${cls}`;
-    b.textContent = text;
-    clearTimeout(banner.t);
-    banner.t = setTimeout(() => b.classList.remove('on'), 1800);
-  }
+  const banner = (text, cls = '') => studio?.banner(text, cls);
   function cheer(on = true, secs = 2) {
     studio.applause = on;
     studio.crowd = on ? 'cheer' : 'idle';
     if (on) applause(secs);
   }
-  const pot = (text) => ($('.gs-pot').innerHTML = text);
+  const pot = (text) => studio?.screen(text);
 
-  /** Buttons along the bottom; resolves with the id of the one you press (or `timeout` after `ms`). */
-  function choose(buttons, { ms = 0, timeout = null } = {}) {
+  /** Keys on your podium; resolves with the id of the one you press (or `timeout` after `ms`). */
+  function choose(buttons, { ms = 0, timeout = null, as = 'buyin' } = {}) {
     return new Promise((resolve) => {
-      const box = $('.gs-actions');
-      box.innerHTML = buttons.map(([id, label, cls = '']) => `<button type="button" class="btn ${cls}" data-choice="${id}">${label}</button>`).join('');
+      asked = buttons.map(([id]) => id);
+      phase = as;
+      studio.buttons(buttons.map(([id, label, cls = '']) => ({ id, label, cls })));
       let timer = 0;
       answer = (id) => {
+        if (!asked.includes(id)) return;
         clearTimeout(timer);
         answer = null;
-        box.innerHTML = '';
+        asked = [];
+        phase = 'wait';
+        studio?.press(id);
         sound.blip(900, 0.05, 'triangle', 0.08);
         resolve(id);
       };
       if (ms) timer = setTimeout(() => answer?.(timeout), ms);
-      box.querySelector('button')?.focus({ preventScroll: true });
     });
   }
 
-  // ---------- 🎡 spinning the wheel: a flick down, or hold-and-release ----------
+  // ---------- 🎡 spinning the wheel: grab it and pull down, or hold the buzzer and let go ----------
   function spinRound() {
     return new Promise((resolve) => {
-      $('.gs-actions').innerHTML = `<span class="gs-hint">👇 Drag down on the wheel</span>
-        <button type="button" class="btn gold gs-power" data-power style="--p:0">HOLD TO SPIN</button>`;
+      phase = 'spin';
+      studio.spinReady(true);
       el.classList.add('spin-ready');
       launch = (v) => {
         launch = null;
-        el.classList.remove('spin-ready');
-        $('.gs-actions').innerHTML = '';
+        phase = 'wait';
+        el?.classList.remove('spin-ready');
+        if (!studio) return;
+        studio.spinReady(false);
         const v0 = Math.max(SPEED[0], Math.min(SPEED[1], v));
         const w = pickWedge();
         studio.spin(v0, w.start + 0.2 + Math.random() * (w.pegs - 0.4), (k) => sound.tick(k), () => resolve(wedgeAt(-studio.theta)));
@@ -136,11 +140,21 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
   }
   const tick = (k) => sound.tick(k);
   function onDown(e) {
-    if (!launch) return;
+    if (!studio || e.button > 0) return;
+    sound.ensure?.();
+    const hit = studio.clicks.at(e.clientX, e.clientY)?.id;
+    if (hit === 'spin' && launch) return powerDown();
+    if (answer && hit != null && asked.includes(hit)) return answer(hit);
+    if (!launch || hit !== 'wheel') return;
+    // your hand on the wheel
     flick = { id: e.pointerId, samples: [[performance.now(), e.clientY]] };
+    studio.lookFree = false;
     e.currentTarget.setPointerCapture?.(e.pointerId);
   }
   function onMove(e) {
+    if (!studio) return;
+    const hot = studio.aim(e.clientX, e.clientY);
+    $('.gs-stage').style.cursor = flick ? 'grabbing' : launch && hot === 'wheel' ? 'grab' : hot != null && hot !== 'wheel' ? 'pointer' : '';
     if (flick?.id !== e.pointerId) return;
     const s = flick.samples;
     const dy = e.clientY - s[s.length - 1][1];
@@ -152,6 +166,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     if (flick?.id !== e.pointerId) return;
     const s = flick.samples;
     flick = null;
+    if (studio) studio.lookFree = true;
     const now = performance.now();
     const first = s.find(([t]) => now - t < 140) || s[s.length - 1];
     const v = ((e.clientY - first[1]) / Math.max(16, now - first[0])) * 1000;
@@ -165,7 +180,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
       if (!power) return;
       const u = (performance.now() - power.t0) / 1100;
       power.p = 1 - Math.abs((u % 2) - 1); // up and down, until you let go
-      $('[data-power]')?.style.setProperty('--p', power.p.toFixed(3));
+      studio?.power(power.p);
       power.raf = requestAnimationFrame(meter);
     };
     meter();
@@ -175,6 +190,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     cancelAnimationFrame(power.raf);
     const p = power.p || 0;
     power = null;
+    studio?.power(null);
     launch?.(SPEED[0] + p * (SPEED[1] - SPEED[0]));
   }
 
@@ -185,17 +201,18 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     cheer(false);
     if (booze.level() >= 2) await say("Our contestant has been enjoying the free drinks. Let's hear it for the free drinks!", 2400);
     const stake = buyIn(getBalance());
+    pot(`BUY-IN ${money(stake)}`);
     say(`Tonight's contestant is… YOU! It's ${money(stake)} to play. That's ten percent of everything you own. Our lawyers say that's fine.`, 0);
-    const c = await choose([['in', `🎡 Buy in · ${money(stake)}`, 'gold'], ['chicken', '🐔 Chicken out']], { ms: 30000, timeout: 'chicken' });
+    const c = await choose([['in', `🎡 BUY IN ${money(stake)}`, 'gold'], ['chicken', '🐔 CHICKEN OUT']], { ms: 30000, timeout: 'chicken', as: 'buyin' });
     if (c === 'chicken' || !take(stake, { x: innerWidth / 2, y: innerHeight * 0.6 })) {
       studio.crowd = 'boo';
       boo();
       chicken();
       emit('show', { type: 'chicken' });
+      pot('🐔');
       await say(c === 'chicken' ? 'Ohhh! Folks, we have a CHICKEN! Bawk bawk! Roll the ad break!' : "You can't afford the buy-in? On MY show? Security!", 3200);
       return finish(stake, null);
     }
-    pot(`Buy-in <b>${money(stake)}</b>`);
     sound.chip();
 
     // 🎡 round 1
@@ -210,7 +227,8 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
 
     if (w.id === 'bankrupt') {
       studio.crowd = 'boo';
-      studio.mePose = 'facepalm';
+      studio.react('facepalm');
+      pot('💀 BANKRUPT');
       boo();
       sound.boom?.(0.3);
       await say(pick(LAND.bankrupt), 3200);
@@ -230,14 +248,14 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     const value = prizeValue(prize, stake);
     if (prize.cash) {
       cheer(true, 3);
-      studio.mePose = 'flex';
+      studio.react('flex');
+      pot(`💰 ${money(value)}`);
       await say(`That's ${money(value)} in cold, hard chips! Take it before the wheel changes its mind!`, 3000);
       return finish(stake, value);
     }
 
     // 💼 round 2: DEAL OR DAVE
-    pot(`Prize <b>${prize.emoji} ${money(value)}</b>`);
-    studio.lookY = 1.7;
+    pot(`PRIZE ${prize.emoji} ${money(value)}`);
     studio.bringDaves();
     await say(`But do you really want ${WANT[prize.id]}? Of course not! Let's play… DEAL! OR! DAVE!`, 3200);
     cheer(true, 1.5);
@@ -245,8 +263,9 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     cheer(false);
     const cases = shuffleCases();
     const deal = offer(value);
-    say(`The studio offers you ${money(deal)}, right now, in chips. So… DEAL? Or DAVE?`, 0);
-    const choice = await choose([['deal', `🤝 DEAL · ${money(deal)}`, 'gold'], ['0', '💼 Dave 1'], ['1', '💼 Dave 2'], ['2', '💼 Dave 3']]);
+    pot(`OFFER ${money(deal)}`);
+    say(`The studio offers you ${money(deal)}, right now, in chips. So… DEAL? Or pick a Dave's briefcase?`, 0);
+    const choice = await choose([['deal', `🤝 DEAL ${money(deal)}`, 'gold'], ['0', '💼 DAVE 1'], ['1', '💼 DAVE 2'], ['2', '💼 DAVE 3']], { as: 'deal' });
     let payout;
     if (choice === 'deal') {
       payout = deal;
@@ -269,16 +288,17 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
       studio.openCase(i, cases[i]);
       payout = value * cases[i];
       emit('show', { type: cases[i] === 10 ? 'ten' : cases[i] ? 'one' : 'iou' });
-      if (cases[i] === 10) (cheer(true, 3), (studio.mePose = 'flex'));
-      else if (!cases[i]) (studio.crowd = 'boo'), boo();
+      if (cases[i] === 10) (cheer(true, 3), studio.react('flex'));
+      else if (!cases[i]) (studio.crowd = 'boo'), boo(), studio.react('facepalm');
       await say(pick(CASE_SAY[cases[i]]), 3000);
       cheer(false);
       for (let k = 0; k < 3; k++) if (k !== i) (studio.openCase(k, cases[k]), await wait(600));
     }
+    pot(payout ? `YOU WIN ${money(payout)}` : 'IOU');
     return finish(stake, payout);
   }
 
-  /** The end of the show: credits, then the money (and the confetti) back at the roulette table. */
+  /** The end of the show: credits, then the money (and the confetti) on the casino floor. */
   async function finish(stake, payout, bankrupt = false) {
     const played = payout !== null;
     const net = played ? payout - stake : 0;
@@ -303,31 +323,26 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     left = nextDelay();
   }
 
-  // ---------- 🚪 lights down, ON AIR, the studio ----------
+  // ---------- 🚪 picked, walked down, ON AIR ----------
   function start() {
     live = true;
     goat = false;
     document.body.classList.add('in-show'); // from now on nobody else drops by the table
     music.duck(0.2, 300);
     fanfare();
-    const intro = document.createElement('div');
-    intro.className = 'gs-intro';
-    intro.innerHTML = `<div class="gs-onair">ON AIR</div><p><b>📺 You've been picked from the audience!</b><small>Come on down! Mind the cables.</small></p>`;
-    document.body.appendChild(intro);
-    requestAnimationFrame(() => intro.classList.add('on'));
+    toast("📺 You've been picked from the audience! Come on down to Studio 7! (Mind the cables.)");
     emit('show', { type: 'picked' });
     setTimeout(() => {
       open();
-      // in the casino you walk down to the studio first: the show starts once you're on the set
+      // in the casino you walk down to the studio first: the show starts once you're at your podium
       const there = place && studio?.wing ? place.ready() : Promise.resolve();
-      there.then(() => setTimeout(() => intro.remove(), 600));
       there.then(run).catch((err) => {
         console.error(err);
         close();
         document.body.classList.remove('in-show');
         live = false;
       });
-    }, reduced() ? 1600 : 2800);
+    }, reduced() ? 600 : 1400);
   }
 
   function fitTop() {
@@ -336,34 +351,30 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
   }
 
   function open() {
+    // no screen of its own: a see-through layer that hears your mouse, over the studio
     el = document.createElement('div');
     el.className = 'gs';
-    el.innerHTML = `
-      <div class="gs-stage"></div>
-      <div class="gs-logo"><b>🎡 WHEEL OF MISFORTUNE</b><small>Live · Unrehearsed · Uninsured</small></div>
-      <div class="gs-onair on">ON AIR</div>
-      <div class="gs-bubble" role="status" aria-live="polite"></div>
-      <div class="gs-banner"></div>
-      <div class="gs-bar"><span class="gs-pot"></span><div class="gs-actions"></div></div>`;
+    el.innerHTML = '<div class="gs-stage"></div>';
     document.body.appendChild(el);
     fitTop();
     addEventListener('resize', fitTop);
     addEventListener('keyup', keyUp);
     onOpen?.();
+    phase = 'wait';
     const make = () => new Studio($('.gs-stage'), look());
-    studio = place ? place.build(make) : make();
+    // (in the casino tonight's show's been set up since you walked in, behind the loading curtain: main.js venues)
+    studio = place ? place.build(make, { spare: (s) => s instanceof Studio && s.adopt(look()) }) : make();
     el.classList.toggle('world-event', !!studio.wing); // the studio's a real room now: no backdrop
-    studio.bubble = $('.gs-bubble');
+    studio.onAir(true);
+    studio.screen('🎡 ON AIR');
+    studio.controls = () => (el ? ROWS[phase] || null : null);
+    if (studio.wing) studio.wing.title = '🎡 Wheel of Misfortune';
     const st = $('.gs-stage');
     st.addEventListener('pointerdown', onDown);
     st.addEventListener('pointermove', onMove);
     st.addEventListener('pointerup', onUp);
-    st.addEventListener('pointercancel', () => (flick = null));
-    el.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-choice]');
-      if (b) answer?.(b.dataset.choice);
-    });
-    el.addEventListener('pointerdown', (e) => e.target.closest('[data-power]') && powerDown());
+    st.addEventListener('pointercancel', () => ((flick = null), studio && (studio.lookFree = true)));
+    st.addEventListener('pointerleave', () => studio?.aim(null));
     addEventListener('pointerup', powerUp);
     addEventListener('pointercancel', powerUp);
     requestAnimationFrame(() => el?.classList.add('on'));
@@ -375,8 +386,22 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     const s = studio;
     el = studio = null;
     launch = answer = flick = null;
+    asked = [];
+    phase = 'wait';
     if (power) cancelAnimationFrame(power.raf);
     power = null;
+    // the set stays as it is (Daves and all) till you wander off: the cameras are off, though
+    if (s) {
+      s.standHere();
+      s.onAir(false);
+      s.quiet();
+      s.buttons(null);
+      s.spinReady(false);
+      s.aim(null);
+      s.screen('');
+      s.applause = false;
+      s.crowd = 'idle';
+    }
     removeEventListener('resize', fitTop);
     removeEventListener('keyup', keyUp);
     removeEventListener('pointerup', powerUp);
@@ -391,25 +416,34 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     }, 350);
   }
 
-  /** Keys in the studio: hold Space to spin (when it's time), Esc chickens out of the buy-in. */
+  /** Keys in the studio: hold Space to spin (when it's time); Enter, Esc, D and the numbers answer what's on your podium. */
   function key(e) {
     if (!el || ['phone-on', 'settings-on'].some((c) => document.body.classList.contains(c))) return;
     if (e.code === 'Space' && launch) {
       e.preventDefault();
       if (!e.repeat) powerDown();
-    } else if (e.code === 'Escape' && answer && el.querySelector('[data-choice="chicken"]')) {
-      e.preventDefault();
-      answer('chicken');
+      return;
     }
+    if (!answer || e.repeat) return;
+    const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1];
+    const deal = asked.includes('deal');
+    const id =
+      e.code === 'Escape' ? (asked.includes('chicken') ? 'chicken' : null) :
+      e.code === 'Enter' || e.code === 'NumpadEnter' ? asked[0] :
+      e.code === 'KeyD' && deal ? 'deal' :
+      n ? (deal ? String(n - 1) : asked[n - 1]) :
+      null;
+    if (id == null || !asked.includes(id)) return;
+    e.preventDefault();
+    answer(id);
   }
   function keyUp(e) {
     if (e.code === 'Space') powerUp();
   }
 
   // ---------- ⏱️ the producers' clock: only quiet time at the roulette table counts ----------
-  // shortcut: a happening is "on" while any of its hp-* overlays is on the wheel's stage; switch to a
-  // busy() from happenings.js if it ever gets one
-  const happening = () => !!document.querySelector('.stage [class*="hp-"]');
+  // a happening's on (happenings.js marks the body while it is)
+  const happening = () => document.body.classList.contains('happening-on');
   setInterval(() => {
     if (live || document.hidden || !isIdle(true) || happening()) return;
     if (--left <= 0 && isIdle() && getBalance() >= MIN_BALANCE) start();

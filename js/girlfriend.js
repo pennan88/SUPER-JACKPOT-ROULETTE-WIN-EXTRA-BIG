@@ -1,12 +1,12 @@
-// 💋 Your date: win a couple of spins and someone walks over to the roulette table. Pick a line. If it
-// lands, you're together: they stand by the table cheering (or facepalming), text you, and a ❤️ meter
+// 💋 Your date: win a couple of spins and someone walks over from the lounge, wherever you're playing.
+// Pick a line (it's in their speech bubble: 1–4, or click it). If it lands, you're together: they
+// stay by your side cheering (or facepalming), follow you from room to room, text you, and a ❤️ meter
 // goes up and down with how you treat them. Take them on dates, buy them gifts they actually wear,
 // propose once the meter's full (Dave will be at the wedding, uninvited). Let it hit zero: dumped. By text.
 //
 // Who you date (girlfriend / boyfriend / partner) is a setting; it swaps names, looks and words.
 
-import * as THREE from 'three';
-import { buildAvatar, disposeAvatar, animateAvatar, DEFAULT_LOOK } from './avatar.js';
+import { buildAvatar, DEFAULT_LOOK } from './avatar.js';
 import { on, emit } from './events.js';
 
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -14,11 +14,9 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v) => Math.max(0, Math.min(100, v));
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 
-const START = new THREE.Vector3(-13, 0.8, 2.9);
-const SPOT = new THREE.Vector3(-4.4, 0.8, 2.9); // their place at the table, front left (the pick-up card sits on the right)
-// someone else, trying their luck while you're taken: in from the right, a little too close
-const START2 = new THREE.Vector3(13, 0.8, 2.9);
-const SPOT2 = new THREE.Vector3(-2.3, 0.8, 3.1);
+const LOUNGE = [-77, 20]; // where they hang about: the high-tops by the bar
+const SLOTS_SIDE = [66, -8]; // someone else, over from the slot banks
+const GAMES = new Set(['roulette', 'blackjack', 'slots', 'rodeo', 'pong']); // the games they watch you win
 const RETRY_MS = 5 * 60_000; // turned down: another shot in a few minutes
 const BREAKUP_MS = 2 * 60_000; // you ended it: back on the market soon
 const DUMPED_MS = 10 * 60_000;
@@ -97,6 +95,17 @@ const ANSWERS = {
   flirty: ['😏😏', 'maybe 👀', "behave. (don't)", 'buy me a drink first 🍸'],
   cold: ['wow ok', 'rude 🙄', 'noted.', "i'll remember that"],
 };
+// what they say when you go up and say hi
+const HELLO = {
+  happy: ['Hey you 😘', "You're my lucky charm 🍀", 'Win me something shiny 💎', 'Again! Again!'],
+  meh: ['Oh. Hi.', 'You remembered I exist!', 'Mm-hm. Still here.'],
+  sad: ['Don\'t "hi" me.', 'Oh, NOW you want to talk?', '🙄'],
+};
+// stood beside you while you play
+const CHEER = ['WOOO! 🎉', "That's my lucky charm! 🍀", 'Again! Again!', 'Buy me something shiny 💎'];
+const AWW = ['Aww. Next one. 🤞', "It's fine. It's FINE.", 'Ouch. 😬'];
+// you said nothing at all
+const SILENT = ['Not much of a talker, huh? 🙄', 'Okaaay. Bye then.', "I'll take that as a no."];
 const TEXTS = {
   happy: ['hey lucky 😘', 'win me something shiny 💎', 'the waiter asked about u. i said ur taken 😌', 'dinner after ur big win? 🍝'],
   meh: ['where are u?', 'u said u were coming to the table', 'are we doing this or not', 'hellooo?'],
@@ -122,17 +131,21 @@ export const GIFTS = [
 const giftLove = (price) => Math.round(4 + 4 * Math.log10(Math.max(1, price))); // rose 11, chain 16, crown 19
 
 /**
+ * @param people    the people on the floor (people3d.js): your date walks up to you there
+ * @param isIdle()  nothing's got you right now: somebody may come over
  * @param look()    your character
  * @param level()   your level (the heiress has standards)
  * @param spend(v)  dates come out of your chips; false if you can't afford it
  * @param wallet    gifts and the ring come out of your wallet
  * @param flair     the 3D overlay: date(...) and wedding(...)
  */
-export function createGirlfriend({ wheel, store, sound, toast, booze, look, level, getBalance, spend, wallet, flair }) {
+export function createGirlfriend({ people, isIdle = () => true, store, sound, toast, booze, look, level, getBalance, spend, wallet, flair }) {
   const state = store.get('fr.gf', { met: false, dating: false, love: 50, thread: [], lastRead: 0, nextTry: 0 });
   state.partner ??= 'scarlett';
   state.gifts ??= {};
   state.lastDate ??= 0;
+  // older saves: a "no" used to count as meeting them, and left an empty thread in Messages
+  if (state.met && !state.dating && !state.thread?.length) state.met = false;
   const save = () => store.set('fr.gf', state);
   const hooks = {};
   const listeners = [];
@@ -146,123 +159,127 @@ export function createGirlfriend({ wheel, store, sound, toast, booze, look, leve
   const theirLook = (id = state.partner) => ({ ...DEFAULT_LOOK, ...partner(id).looks[who()], ...(id === state.partner ? state.gifts : {}) });
   const rich = () => partner().taste === 'rich';
 
-  let her = null; // your date, in 3D
-  let other = null; // someone flirting with you while you're taken
   let wins = 0;
   let spins = 0;
-  let talking = null; // the pick-up card
+  let talking = null; // someone's chatting you up and wants an answer: 'date' (someone new) | 'flirt' (while you're taken)
   let readTimer = 0;
   let textTimer = 0;
   let engaged = false; // proposed, the ceremony's playing
+  let showing = JSON.stringify(theirLook()); // the look the date's model is wearing right now
 
-  // ---------- in 3D, by the table ----------
-  const people = new Set();
-  function spawn(lk, from, to, face, then) {
-    const a = buildAvatar(lk);
-    a.root.scale.setScalar(0.74);
-    a.root.position.copy(from);
-    wheel.scene.add(a.root);
-    const who = { a, from, to, face, phase: 'in', t: 0, emote: null, emoteUntil: 0, then };
-    people.add(who);
-    return who;
-  }
-  const walkOff = (who) => who && who.phase !== 'out' && ((who.phase = 'out'), (who.t = 0));
-  function arrive(then, id = state.partner) {
-    if (her) return then?.();
-    her = spawn(theirLook(id), START, SPOT, 0.5, then);
-  }
-  const leave = () => walkOff(her);
-  /** New clothes (a gift): swap the model where it stands. */
-  function redress() {
-    if (!her || her.phase !== 'stay') return;
-    const pos = her.a.root.position.clone();
-    wheel.scene.remove(her.a.root);
-    disposeAvatar(her.a);
-    her.a = buildAvatar(theirLook());
-    her.a.root.scale.setScalar(0.74);
-    her.a.root.position.copy(pos);
-    wheel.scene.add(her.a.root);
-  }
-  function react(emote, who = her) {
-    if (!who || who.phase !== 'stay') return;
-    who.emote = emote;
-    who.emoteUntil = wheel.clock.elapsedTime + 2.4;
-  }
-
-  wheel.onFrame((dt, t) => {
-    for (const who of people) {
-      who.t += dt;
-      const { a } = who;
-      const p = a.root.position;
-      let walking = who.phase !== 'stay';
-      if (who.phase === 'in') {
-        const k = Math.min(1, who.t / 3.2);
-        p.lerpVectors(who.from, who.to, k);
-        if (k >= 1) {
-          who.phase = 'stay';
-          who.then?.();
-          who.then = null;
-          walking = false;
-        }
-      } else if (who.phase === 'out') {
-        const k = Math.min(1, who.t / 3.2);
-        p.lerpVectors(who.to, who.from, k);
-        if (k >= 1) {
-          wheel.scene.remove(a.root);
-          disposeAvatar(a);
-          people.delete(who);
-          if (who === her) her = null;
-          if (who === other) other = null;
-          continue;
-        }
+  // ---------- in 3D: they come and find you, wherever you are ----------
+  // your date (or whoever walks over to chat you up) comes from the lounge by the bar
+  const her = people.add({
+    id: 'date',
+    name: name(),
+    emoji: partner().emoji,
+    color: '#ff4fa8',
+    model: () => buildAvatar(theirLook()),
+    from: () => LOUNGE,
+    speed: 15,
+    follow: () => state.dating || talking === 'date',
+    tip: () => (state.dating ? `your ${title()} · ❤️ ${Math.round(state.love)} · click to say hi` : ''),
+    onClick() {
+      if (!state.dating || !her.arrived() || her.asking()) return;
+      her.emote(pick(['wave', 'peace']));
+      her.say(pick(state.love >= 55 ? HELLO.happy : state.love >= 25 ? HELLO.meh : HELLO.sad), 2.6);
+    },
+    onHit(kind) {
+      if (talking === 'date') {
+        talking = null;
+        state.nextTry = Date.now() + DUMPED_MS;
+        save();
+        her.say(kind === 'shot' ? '…WHAT?! 😱' : 'WHAT IS WRONG WITH YOU?! 😡', 2.5);
+        return void setTimeout(leave, 1200);
       }
-      if (who.emote && t > who.emoteUntil) who.emote = null;
-      animateAvatar(a, t, { emote: walking ? null : who.emote });
-      const stride = walking ? Math.sin(t * 7) * 0.45 : 0;
-      a.legs[0].rotation.x = stride;
-      a.legs[1].rotation.x = -stride;
-      const heading = Math.sign(who.to.x - who.from.x) * (who.phase === 'out' ? -1 : 1) * (Math.PI / 2);
-      a.root.rotation.y = walking ? heading : who.face; // turned towards you when they stop
-    }
+      if (!state.dating) return;
+      her.say(kind === 'shot' ? "You SHOT me?! We're done. 💔" : 'Did you just… HIT me?! 😡', 3);
+      setLove(state.love - (kind === 'shot' ? 100 : 40));
+    },
+    onGone: () => talking === 'date' && (talking = null),
+  });
+  // someone else, trying their luck while you're taken: over from the slot banks, a little too close
+  const other = people.add({
+    id: 'flirt',
+    name: name(eligible(state.partner)[0]?.id),
+    emoji: '😏',
+    color: '#b04dff',
+    model: () => buildAvatar(theirLook(eligible(state.partner)[0]?.id)),
+    from: () => SLOTS_SIDE,
+    speed: 16,
+    follow: () => talking === 'flirt',
+    onHit(kind) {
+      if (talking === 'flirt') talking = null;
+      other.say(kind === 'shot' ? '…I was just being friendly! 😵' : 'Wow. OK. Your loss. 😤', 2.5);
+      setTimeout(() => other.leave(), 900);
+    },
+    onGone: () => talking === 'flirt' && (talking = null),
   });
 
-  // ---------- meeting ----------
-  const eligible = (not) => PARTNERS.filter((p) => p.id !== not && (!p.minLevel || level() >= p.minLevel));
+  /** Dress the date as whoever's walking over (with the gifts on, if they're yours). */
+  function wearing(id = state.partner) {
+    const lk = theirLook(id);
+    const key = JSON.stringify(lk);
+    her.rename(name(id), partner(id).emoji);
+    if (key === showing) return;
+    showing = key;
+    her.redress(() => buildAvatar(lk));
+  }
+  const leave = () => her.leave();
+  /** New clothes (a gift, or the setting): on them where they stand. */
+  const redress = () => state.dating && wearing();
+  function react(emote) {
+    if (state.dating && her.arrived()) her.emote(emote);
+  }
 
+  // ---------- meeting ----------
+  function eligible(not) {
+    return PARTNERS.filter((p) => p.id !== not && (!p.minLevel || level() >= p.minLevel));
+  }
+
+  /** They want a word: the opener in their bubble, your lines to pick from (1–4, or click one). */
   function card(p, taken) {
     sound.blip(660, 0.1, 'sine', 0.06);
     sound.blip(990, 0.14, 'sine', 0.06, 0.1);
-    const lines = taken ? [...LINES, [`Sorry, I'm taken. ❤️`, 'loyal']] : LINES;
-    talking = document.createElement('div');
-    talking.className = `gf-talk${taken ? ' taken' : ''}`;
-    talking.dataset.partner = p.id;
-    talking.innerHTML = `
-      <div class="gf-who">${p.emoji} ${p.names[who()]}</div>
-      <p>${taken ? `"Your ${title()} won't mind if we chat, right? 😏"` : p.hi}</p>
-      ${taken ? `<small class="gf-warn">${partner().emoji} ${name()} is standing right there.</small>` : ''}
-      <div class="gf-lines">${lines.map(([l, k]) => `<button type="button" class="btn" data-line="${k}">${l}</button>`).join('')}</div>`;
-    document.querySelector('.stage')?.appendChild(talking);
-    talking.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-line]');
-      if (b) (taken ? tempted : answer)(b.dataset.line, p);
+    const lines = taken ? [...LINES, ["Sorry, I'm taken. ❤️", 'loyal']] : LINES;
+    const them = taken ? other : her;
+    const opener = taken ? `Your ${title()} won't mind if we chat, right? 😏` : p.hi.replace(/^"|"$/g, '');
+    them.ask(opener, lines.map(([l, k]) => ({ label: l, act: () => (taken ? tempted : answer)(k, p) })), {
+      secs: 30,
+      onTimeout: () => {
+        talking = null;
+        if (!taken) {
+          state.nextTry = Date.now() + RETRY_MS;
+          save();
+        }
+        them.say(pick(SILENT), 2.6);
+        setTimeout(() => them.leave(), 1400);
+      },
     });
   }
 
   function approach() {
-    if (state.dating || talking || her || Date.now() < state.nextTry) return;
+    if (state.dating || talking || her.present() || Date.now() < state.nextTry || people.asking() || !isIdle()) return;
     // the one who slipped you their number goes first
     const pool = eligible();
+    if (!pool.length) return;
     const p = pool.find((x) => x.id === state.backup) || pick(pool);
     state.backup = null;
-    arrive(() => card(p, false), p.id);
+    save();
+    talking = 'date';
+    wearing(p.id);
+    her.come(() => (talking === 'date' ? card(p, false) : leave()));
   }
 
-  /** Someone new tries their luck while you're taken (and your date is watching). */
+  /** Someone new tries their luck while you're taken (and your date is right there watching). */
   function tempt() {
-    if (!state.dating || talking || other || her?.phase !== 'stay') return;
+    if (!state.dating || talking || other.present() || !her.arrived() || people.asking() || !isIdle()) return;
     const p = pick(eligible(state.partner));
     if (!p) return;
-    other = spawn(theirLook(p.id), START2, SPOT2, -0.4, () => card(p, true));
+    talking = 'flirt';
+    other.rename(p.names[who()], p.emoji);
+    other.redress(() => buildAvatar(theirLook(p.id)));
+    other.come(() => (talking === 'flirt' ? card(p, true) : other.leave()));
   }
 
   const lands = (kind, p) => {
@@ -280,15 +297,14 @@ export function createGirlfriend({ wheel, store, sound, toast, booze, look, leve
 
   /** Flirting while taken: loyal, caught (SLAP), or a number for later. */
   function tempted(kind, p) {
-    talking.remove();
     talking = null;
     const them = p.names[who()];
     if (kind === 'loyal') {
-      toast(`${p.emoji} ${them}: "Lucky them."`);
+      other.say('Lucky them. 😏', 2.6);
       if (setLove(state.love + 8)) setTimeout(() => fromHer('saw that. good answer ❤️'), 1500);
       react('wave');
     } else if (!lands(kind, p)) {
-      toast(`${p.emoji} ${them}: "In front of your ${title()}? Wow."`);
+      other.say(`In front of your ${title()}? Wow.`, 2.8);
       if (setLove(state.love - 10)) setTimeout(() => fromHer('i saw you try. 🙄'), 1500);
       react('facepalm');
     } else if (Math.random() < 0.7) {
@@ -301,27 +317,29 @@ export function createGirlfriend({ wheel, store, sound, toast, booze, look, leve
       sound.blip(900, 0.05, 'square', 0.1, 0.02);
       toast(`💥 *SLAP* ${name()} saw everything.`);
       react('facepalm');
+      her.say('Excuse me?! 😡', 2.4);
       emit('girlfriend', { type: 'slapped', name: name() });
       if (setLove(state.love - 35)) setTimeout(() => fromHer('WHO WAS THAT?? 😡'), 1200);
     } else {
       state.backup = p.id;
       save();
-      toast(`${p.emoji} ${them}: "Call me when you're single. 😉" (A number appears in your pocket.)`);
+      other.say("Call me when you're single. 😉", 3);
+      toast(`${p.emoji} ${them} slipped you their number. (It's in your pocket.)`);
     }
-    setTimeout(() => walkOff(other), 700);
+    setTimeout(() => other.leave(), 900);
   }
 
   /** Does the line land? Your outfit, your streak and your blood alcohol all get a vote. */
   function answer(kind, p) {
-    const yes = lands(kind, p);
-    talking.remove();
     talking = null;
-    state.met = true;
-    if (yes) {
-      // a new number, a new thread
+    if (lands(kind, p)) {
+      // a new number, a new thread (and only now is there anybody in your phone: a "no" isn't a number)
+      state.met = true;
       if (state.partner !== p.id) state.thread = [];
       Object.assign(state, { dating: true, partner: p.id, love: 60, married: false, gifts: {}, lastRead: Date.now() });
       save();
+      wearing();
+      her.say(pick(['Call me, lucky. 😘', "Here's my number. Don't make it weird.", 'Fine. You can buy me a drink. 🍸']), 3);
       toast(`${p.emoji} ${name()} put ${words().their} number in your phone. You have a ${words().title}!`);
       react('wave');
       emit('girlfriend', { type: 'yes', name: name() });
@@ -330,8 +348,8 @@ export function createGirlfriend({ wheel, store, sound, toast, booze, look, leve
     } else {
       state.nextTry = Date.now() + RETRY_MS;
       save();
-      toast(`${p.emoji} ${p.names[who()]}: "${pick(['Nice try. 🙄', 'Wow. No.', 'Maybe when you win something big.', "I'm seeing someone. Their name is Not You."])}"`);
-      setTimeout(leave, 600);
+      her.say(pick(['Nice try. 🙄', 'Wow. No.', 'Maybe when you win something big.', "I'm seeing someone. Their name is Not You."]), 3);
+      setTimeout(leave, 1600);
     }
   }
 
@@ -488,11 +506,12 @@ export function createGirlfriend({ wheel, store, sound, toast, booze, look, leve
 
   // ---------- they follow your luck ----------
   on('spin', (e) => {
-    if (e.game !== 'roulette') return;
+    if (!GAMES.has(e.game)) return;
     spins++;
     wins = e.net > 0 ? wins + 1 : e.net < 0 ? 0 : wins;
     if (state.dating) {
       react(e.multiple >= 5 ? 'dab' : e.net > 0 ? 'wave' : e.net < 0 ? 'facepalm' : null);
+      if (her.arrived() && !people.asking() && e.net && Math.random() < 0.45) her.say(pick(e.net > 0 ? CHEER : AWW), 2.2);
       if (e.multiple >= 5) setLove(state.love + LOVE.bigWin * (partner().taste === 'winner' ? 2 : 1));
       if (e.net < 0 && getBalance() < 1) {
         if (setLove(state.love + LOVE.broke)) setTimeout(() => fromHer('babe. are you ok? 😬'), 2500);
@@ -504,11 +523,21 @@ export function createGirlfriend({ wheel, store, sound, toast, booze, look, leve
     if (e.type === 'counted' && state.dating && setLove(state.love + LOVE.counted)) setTimeout(() => fromHer('you got thrown out of BLACKJACK?? 🙄'), 3000);
   });
 
-  // already together? they're at the table when you get there
-  if (state.dating) {
-    arrive();
-    scheduleTexts();
-  }
+  // together? they come and find you (once you're free), and again after anything that took you off
+  if (state.dating) scheduleTexts();
+  setInterval(() => {
+    if (!state.dating || engaged || talking || her.present() || document.hidden || !isIdle()) return;
+    wearing();
+    her.come(() => react('wave'));
+  }, 6000);
+
+  // console: someone walks over to chat you up now (or, taken, someone tries their luck anyway)
+  (window.casino ??= {}).date = () => {
+    if (state.dating) return tempt(), other.present() ? '😏 Somebody is walking over. Your date is watching.' : '😏 Not now (your date has to be with you, and nobody else talking).';
+    state.nextTry = 0;
+    approach();
+    return her.present() ? `${partner().emoji} Somebody is walking over.` : '💋 Not now: something else has you.';
+  };
 
   return {
     name: () => name(),
@@ -537,6 +566,8 @@ export function createGirlfriend({ wheel, store, sound, toast, booze, look, leve
     atHome: () => (state.dating && state.married ? { look: theirLook(), name: name(), title: title() } : null),
     /** the "who you date" setting changed: new clothes, same person */
     restyle: () => redress(),
+    /** stood by your side right now */
+    beside: () => state.dating && her.arrived(),
     /** 'message' | 'typing' | 'read' | 'love' */
     on: (fn) => listeners.push(fn),
     /** the phone plugs in: tone(), onText(), isReading() */

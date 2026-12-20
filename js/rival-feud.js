@@ -10,7 +10,7 @@
 export const HUMBLED = 4;
 export const fresh = () => ({ act: 1, offers: 0, record: { w: 0, l: 0 }, ring: false, hat: null, pending: null, texts: [], lastRead: 0 });
 
-/** Which act a number of offers (accepted, declined or Dave'd) gets you to. */
+/** Which act a number of offers (accepted, declined, Dave'd or let lapse) gets you to. */
 export const actFor = (offers) => (offers >= 10 ? 3 : offers >= 5 ? 2 : 1);
 
 /** A side bet: about a tenth of your chips, in tens ($2,000 → $200), $10 to $5,000. */
@@ -25,9 +25,12 @@ export const hisColour = (red = 0, black = 0) => (black > red ? 'red' : 'black')
 /** 'you' | 'him' | 'zero' (0 is his too: house rules, old sport) */
 export const outcome = (his, colour) => (colour === 'green' ? 'zero' : colour === his ? 'him' : 'you');
 
-/** The feud moves on: after an offer ('offer') or a settled bet ({ result, duel }). */
+/**
+ * The feud moves on: after an offer you answered ('offer'), one you let run out by saying nothing
+ * or spinning instead ('lapse': he took that as a no, and he remembers), or a settled bet ({ result, duel }).
+ */
 export function feud(s, ev) {
-  if (ev === 'offer') return { ...s, offers: s.offers + 1, act: s.act >= 3 ? s.act : actFor(s.offers + 1) };
+  if (ev === 'offer' || ev === 'lapse') return { ...s, offers: s.offers + 1, act: s.act >= 3 ? s.act : actFor(s.offers + 1) };
   const won = ev.result === 'you';
   const next = { ...s, record: { w: s.record.w + (won ? 1 : 0), l: s.record.l + (won ? 0 : 1) } };
   if (ev.duel && won) Object.assign(next, { act: HUMBLED, ring: true });

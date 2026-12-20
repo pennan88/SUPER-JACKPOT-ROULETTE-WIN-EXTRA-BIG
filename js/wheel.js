@@ -6,7 +6,7 @@ import { inWorld, renderWorld, setBaseFov } from './world.js';
 import {
   N, STEP, TAU, R_IN, R_POCKET, R_OUT, R_REST, DISC_Y, BALL_R, APRON, surfaceY,
   FRET_H, FRET_T, DIAMONDS, DIAMOND_R, DIAMOND_LONG, DIAMOND_SHORT, DIAMOND_H, DIAMOND_LIFT,
-  FPS, wheelAt, planSpin,
+  FPS, LAUNCH_T, wheelPhase, planner,
 } from './ballphysics.js';
 
 // European single-zero wheel order, clockwise when viewed from above.
@@ -20,6 +20,7 @@ export const colorOf = (n) => (n === 0 ? 'green' : RED.has(n) ? 'red' : 'black')
 // Angle convention: local angle θ maps to (r cosθ, y, -r sinθ); rotating the wheel
 // group by φ around Y moves that point to world angle θ + φ.
 const polar = (r, a, y = 0) => new THREE.Vector3(r * Math.cos(a), y, -r * Math.sin(a));
+const wrapPi = (a) => a - TAU * Math.round(a / TAU);
 
 export class RouletteWheel {
   constructor(container, { onTick, onRoll, onClack } = {}) {
@@ -61,6 +62,8 @@ export class RouletteWheel {
     this.omega = this.idleOmega;
     this.ballRel = 0;        // ball angle relative to the wheel while resting in a pocket
     this.anim = null;
+    this.spinNo = 0;         // the latest spin asked for (an older one still being planned gets dropped)
+    this.startPlanner();
 
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
@@ -354,26 +357,92 @@ export class RouletteWheel {
     this.omega += 0.8 + level * 0.8;
   }
 
+  // 🎱 The ball's runs are worked out in a worker (ballworker.js), so the hunt for one never holds
+  // up a frame. If the worker can't start, the same hunt runs here in thin slices between frames.
+  startPlanner() {
+    this.plans = new Map(); // id -> { opts, done }
+    this.planNo = 0;
+    try {
+      const w = new Worker(new URL('./ballworker.js', import.meta.url), { type: 'module' });
+      w.onmessage = ({ data }) => {
+        const p = this.plans.get(data.id);
+        if (!p) return;
+        this.plans.delete(data.id);
+        p.done(data.plan);
+      };
+      w.onerror = (e) => {
+        e.preventDefault();
+        this.noWorker();
+      };
+      this.worker = w;
+    } catch {
+      this.worker = null;
+    }
+  }
+
+  noWorker() {
+    this.worker?.terminate();
+    this.worker = null;
+    for (const id of this.plans.keys()) this.planHere(id);
+  }
+
+  /** A run for planner(opts), when it's ready. A newer request drops this one (it resolves null). */
+  planRun(opts) {
+    for (const p of this.plans.values()) p.done(null);
+    this.plans.clear();
+    const id = ++this.planNo;
+    return new Promise((done) => {
+      this.plans.set(id, { opts, done });
+      if (this.worker) this.worker.postMessage({ id, opts });
+      else this.planHere(id);
+    });
+  }
+
+  planHere(id) {
+    const p = this.plans.get(id);
+    const step = planner(p.opts);
+    const slice = () => {
+      if (this.plans.get(id) !== p) return; // (a newer spin took over)
+      const plan = step(6); // a few runs at a time: never a long frame
+      if (plan === undefined) return setTimeout(slice);
+      this.plans.delete(id);
+      p.done(plan);
+    };
+    slice();
+  }
+
   /**
-   * Spin and land on `target`. The ball's whole run is simulated up front (see
-   * ballphysics.js) and then played back. Resolves with the pocket it settled in:
-   * `target`, unless no run that ends there turned up within budgetMs.
+   * Spin and land on `target`. The ball's whole run is simulated up front (in a worker, see
+   * ballphysics.js) and then played back. Resolves with the pocket it settled in, which is always
+   * `target`: if no run ends there within budgetMs, the closest one gets nudged onto it.
    * lateMs: the ball went that long ago (a shared spin you heard about late): the run picks up
    * there, but always leaves a moment of it to see. quiet: () => true while it shouldn't be heard
    * (the room's ball, and you're in another room).
    */
   spin(target, budgetMs, lateMs = 0, quiet = null) {
+    const my = ++this.spinNo;
+    // a ball still rolling from an older spin keeps rolling until this one's ready, but it won't land
+    if (this.anim) this.anim.resolve = () => {};
     const opts = {
       pocket: WHEEL_ORDER.indexOf(target),
       phi0: this.phi,
       idle: this.idleOmega,
       rel0: ((this.ballRel % TAU) + TAU) % TAU,
     };
-    const plan = planSpin({ ...opts, budgetMs }) || planSpin({ ...opts, budgetMs: 2000 });
-    if (!plan) return Promise.resolve(target);
-    const skip = Math.max(0, Math.min(lateMs / 1000 || 0, plan.T - 1.5)) * 1000;
+    if (budgetMs) opts.budgetMs = budgetMs;
+    if (this.squeeze) opts.budgetMs = this.squeeze = 0; // (casino.ball.squeeze(): no time to hunt at all)
+    const asked = performance.now();
     return new Promise((resolve) => {
-      this.anim = { plan, start: performance.now() - skip, ev: 0, resolve, quiet };
+      this.planRun(opts).then((plan) => {
+        if (my !== this.spinNo) return; // (a newer spin took the wheel: this one never lands)
+        if (!plan) return resolve(target);
+        plan.info = { target, nudged: plan.nudge ? Math.round(plan.nudge.d / STEP) : 0, planMs: Math.round(performance.now() - asked), worker: !!this.worker };
+        const skip = Math.max(0, Math.min(lateMs / 1000 || 0, plan.T - 1.5)) * 1000;
+        // the wheel idled on while the run was worked out: the launch soaks up that little bit, so
+        // nothing jumps (a late ball jumps to where it's got to anyway)
+        const lag = skip ? 0 : wrapPi(this.phi - plan.phi0);
+        this.anim = { plan, start: performance.now() - skip, ev: 0, resolve, quiet, lag };
+      });
     });
   }
 
@@ -392,7 +461,11 @@ export class RouletteWheel {
       // wall-clock based so a backgrounded tab still finishes on time
       const t = Math.min((performance.now() - a.start) / 1000, plan.T);
       // the wheel follows the same spin-down the simulation used, so the ball lines up
-      ({ phi: this.phi, omega: this.omega } = wheelAt(plan.phi0, plan.omega0, plan.idle, t));
+      ({ phi: this.phi, omega: this.omega } = wheelPhase(plan, t));
+      if (a.lag && t < LAUNCH_T) {
+        const s = t / LAUNCH_T;
+        this.phi += a.lag * (1 - s * s * (3 - 2 * s));
+      }
 
       const fr = plan.frames;
       const f = t * FPS;
@@ -419,6 +492,8 @@ export class RouletteWheel {
         this.ballRel = rel = plan.endRel;
         this.anim = null;
         this.onRoll(0, 0);
+        // (what the last ball did, for casino.ball.last: landed is the pocket it's drawn sitting in)
+        this.lastSpin = { ...plan.info, landed: WHEEL_ORDER[((Math.round(rel / STEP) % N) + N) % N] };
         a.resolve(WHEEL_ORDER[plan.pocket]);
       }
     } else {

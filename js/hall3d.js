@@ -34,7 +34,7 @@ const FELT_TOP = 8.2; // the pit tables' felt above the carpet (0.9 m)
 
 // how each room off the hall is dressed (decor3d.js THEMES). The events' rooms get their walls and
 // nothing on them: their own sets stand inside
-const THEME_OF = { blackjack: 'casino', pong: 'bar', rodeo: 'saloon', slots: 'court', studio: 'plain', hotel: 'plain', heist: 'service', kitchen: 'tile' };
+const THEME_OF = { blackjack: 'casino', pong: 'bar', rodeo: 'saloon', slots: 'court', studio: 'plain', hotel: 'plain', heist: 'service', kitchen: 'tile', derby: 'service', parking: 'service' };
 // the hidden neon under each cornice: the room's own colour (the saloon and the yard have lanterns)
 const COVE = { casino: true, plain: true, bar: true };
 
@@ -303,15 +303,57 @@ const DEALERS = [
 const BOSS = { skin: '#c68642', hair: 'short', hairColor: '#d9d9d9', facial: 'beard', face: 'cool', top: 'tux', neck: 'necktie', build: 'big', pants: '#111111', shoes: '#0a0a0a' };
 const CASHIER = { skin: '#ffdbac', hair: 'long', hairColor: '#6b4423', face: 'grin', top: 'tux', neck: 'bowtie', glasses: 'aviators', pants: '#111111', shoes: '#0a0a0a' };
 
+// the hall's people (the croupier, the pit's dealers, the boss, the cashier, the punters at the pit
+// tables) are scenery, baked where they stand into a handful of meshes for the lot. A plain colour
+// rides in the vertices, so everybody's skin, hair and clothes are one draw a finish, not a draw a
+// colour (and from over here a punter's patterned shirt is just its colour)
+const qz = (v, step) => Math.round(v / step) * step;
+let swatch = null;
+function averageOf(tex) {
+  const img = tex?.image;
+  const out = new THREE.Color(0xffffff);
+  if (!img?.width) return out;
+  swatch ??= document.createElement('canvas');
+  swatch.width = swatch.height = 8;
+  const x = swatch.getContext('2d', { willReadFrequently: true });
+  x.clearRect(0, 0, 8, 8);
+  x.drawImage(img, 0, 0, 8, 8);
+  const d = x.getImageData(0, 0, 8, 8).data;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let i = 0; i < d.length; i += 4) (r += d[i]), (g += d[i + 1]), (b += d[i + 2]);
+  const n = (d.length / 4) * 255;
+  return out.setRGB(r / n, g / n, b / n, THREE.SRGBColorSpace);
+}
+// one part of a person, in the hall's coordinates, ready to merge: coloured per vertex (tint), or
+// keeping its picture's uvs
+function bakePart(o, tint) {
+  const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+  for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && (tint || k !== 'uv')) g.deleteAttribute(k);
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const n = g.attributes.position.count;
+  if (tint) {
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < col.length; i += 3) tint.toArray(col, i);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  } else if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  g.morphAttributes = {};
+  g.clearGroups();
+  return g.applyMatrix4(o.matrixWorld);
+}
+
+let ARM_MAT = null; // the pit punters' playing arms (bakeStaff)
 function bakeStaff(scene, people) {
   const buckets = new Map();
-  const live = []; // the punters' right arms: still their own meshes, so they can play (hall update)
+  const live = []; // the punters' right arms: bones of one skinned mesh, so they can play (hall update)
+  const arms = { geos: [], bones: [], holders: [] };
   for (const p of people) {
     const a = buildAvatar(p.look);
     // hands forward over the felt (or on the counter); the boss's at his sides
-    const arms = p.arms ?? -0.75;
-    a.armL.g.rotation.set(arms, 0, -0.12);
-    a.armR.g.rotation.set(arms, 0, 0.12);
+    const pose = p.arms ?? -0.75;
+    a.armL.g.rotation.set(pose, 0, -0.12);
+    a.armR.g.rotation.set(pose, 0, 0.12);
     a.head.rotation.x = p.nod ?? 0.14;
     a.root.scale.setScalar(STAFF);
     a.root.position.set(p.x, p.seated ? FLOOR + 6.7 : FLOOR + 1.53 * STAFF, p.z);
@@ -319,39 +361,79 @@ function bakeStaff(scene, people) {
     if (p.seated) a.legs.forEach((l) => (l.rotation.x = -1.35)); // (sat on a pit chair)
     a.root.updateMatrixWorld(true);
     if (p.seated) {
-      // the playing arm comes off before the rest's baked: in a holder where its shoulder was
+      // the playing arm comes off before the rest's baked: a bone where it was, and its sleeve and
+      // hand go in with every other punter's arm (one draw for all of them, however many play)
       const arm = a.armR.g;
-      const holder = new THREE.Group();
+      const i = arms.bones.length;
+      const holder = new THREE.Object3D();
       arm.parent.matrixWorld.decompose(holder.position, holder.quaternion, holder.scale);
-      scene.add(holder);
-      holder.add(arm);
-      live.push({ arm, base: arms, ph: Math.random() * 20, rate: 0.5 + Math.random() * 0.6 });
+      const bone = new THREE.Bone();
+      bone.position.copy(arm.position);
+      bone.quaternion.copy(arm.quaternion);
+      bone.scale.copy(arm.scale);
+      holder.add(bone);
+      arm.traverseVisible((o) => {
+        if (!o.isMesh || Array.isArray(o.material) || (o.material.map && o.material.transparent)) return;
+        const m = o.material;
+        const g = bakePart(o, m.map ? averageOf(m.map).multiply(m.color) : m.color);
+        const n = g.attributes.position.count;
+        const si = new Uint16Array(n * 4);
+        const sw = new Float32Array(n * 4);
+        for (let v = 0; v < n; v++) (si[v * 4] = i), (sw[v * 4] = 1);
+        g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+        g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+        arms.geos.push(g);
+      });
+      arm.removeFromParent();
+      arm.traverse((o) => o.geometry?.dispose());
+      arms.bones.push(bone);
+      arms.holders.push(holder);
+      live.push({ arm: bone, base: pose, ph: Math.random() * 20, rate: 0.5 + Math.random() * 0.6 });
     }
     a.root.traverseVisible((o) => {
       if (!o.isMesh || Array.isArray(o.material)) return;
       const m = o.material;
-      const key = [m.type, m.color?.getHexString(), m.emissive?.getHexString(), m.map?.uuid, m.roughness, m.metalness, m.side, m.transparent, m.opacity].join('|');
+      // (a punter's stubble is nothing at all from over here)
+      if (p.seated && m.map && m.transparent) return;
+      const tint = !m.map ? m.color : p.seated ? averageOf(m.map).multiply(m.color) : null;
+      const key = tint
+        ? ['vc', m.type, qz(m.roughness ?? 1, 0.25), qz(m.metalness ?? 0, 0.5), m.emissive?.getHexString(), m.emissiveIntensity, m.side, m.transparent, m.opacity].join('|')
+        : [m.type, m.color?.getHexString(), m.emissive?.getHexString(), m.map.uuid, m.roughness, m.metalness, m.side, m.transparent, m.opacity].join('|');
       let b = buckets.get(key);
-      if (!b) buckets.set(key, (b = { mat: m, geos: [] }));
-      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-      for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
-      if (!g.attributes.normal) g.computeVertexNormals();
-      if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
-      g.morphAttributes = {};
-      g.clearGroups();
-      b.geos.push(g.applyMatrix4(o.matrixWorld));
+      if (!b) buckets.set(key, (b = { mat: m, tint: !!tint, geos: [] }));
+      b.geos.push(bakePart(o, tint));
     });
     a.root.traverse((o) => o.geometry?.dispose());
   }
-  for (const { mat, geos } of buckets.values()) {
+  for (const { mat, tint, geos } of buckets.values()) {
     const geo = mergeGeometries(geos, false);
     geos.forEach((g) => g.dispose());
     if (!geo) continue;
     geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, mat);
+    let m = mat;
+    if (tint) {
+      // (its colour's in the vertices now; a finish rounded off: nobody can tell 0.65 from 0.75 rough)
+      m = mat.clone();
+      m.map = null;
+      m.color?.set(0xffffff);
+      m.vertexColors = true;
+      if (m.roughness !== undefined) m.roughness = qz(m.roughness, 0.25);
+      if (m.metalness !== undefined) m.metalness = qz(m.metalness, 0.5);
+    }
+    const mesh = new THREE.Mesh(geo, m);
     mesh.matrixAutoUpdate = false;
     scene.add(mesh);
   }
+  if (arms.geos.length) {
+    const geo = mergeGeometries(arms.geos, false);
+    arms.geos.forEach((g) => g.dispose());
+    for (const h of arms.holders) scene.add(h), h.updateMatrixWorld(true);
+    const mesh = new THREE.SkinnedMesh(geo, (ARM_MAT ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })));
+    mesh.frustumCulled = false; // (spread round the pit, and moving)
+    scene.add(mesh);
+    mesh.updateMatrixWorld(true);
+    mesh.bind(new THREE.Skeleton(arms.bones), mesh.matrixWorld);
+  } else live.length = 0;
   return live;
 }
 
@@ -502,7 +584,8 @@ export function buildHall(scene, wings) {
   const H = HALL.top - FLOOR;
 
   // ---------- the hall ----------
-  const side = (out) => wings.filter((w) => w.out === out).map((w) => [w.out === 'n' || w.out === 's' ? w.at[0] : w.at[1], w.door ?? DOOR_W]);
+  // (a room built in the hall, like the 🕹️ arcade, stands on the carpet: no gap in the hall's wall for it)
+  const side = (out) => wings.filter((w) => w.out === out && !w.inHall).map((w) => [w.out === 'n' || w.out === 's' ? w.at[0] : w.at[1], w.door ?? DOOR_W]);
   const hallWall = (ax, az, bx, bz, n, out) =>
     colliders.push(...wallRun(kit, { ax, az, bx, bz, floor: FLOOR, h: H, n, theme: 'casino', gaps: side(out), door: DOOR_H, cove: 0xff9a3c, keep: KEEP[out] }));
   hallWall(HALL.x0, HALL.z0, HALL.x1, HALL.z0, [0, 1], 'n');
@@ -742,17 +825,32 @@ export function buildHall(scene, wings) {
     const run = (ax, az, bx, bz, n, opts = {}) => colliders.push(...wallRun(kit, { ax, az, bx, bz, floor: FLOOR, h, n, theme, cove, door: DOOR_H, ...opts }));
     const gap = [[dz ? w.at[0] : w.at[1], w.door ?? DOOR_W]];
     if (dz) {
-      run(b.min.x, ent, b.max.x, ent, [0, dz], { gaps: gap, skin: true });
+      run(b.min.x, ent, b.max.x, ent, [0, dz], { gaps: gap, skin: !w.inHall });
       run(b.min.x, far, b.max.x, far, [0, -dz], { keep: keepFar });
       run(b.min.x, b.min.z, b.min.x, b.max.z, [1, 0]);
       run(b.max.x, b.min.z, b.max.x, b.max.z, [-1, 0]);
     } else {
-      run(ent, b.min.z, ent, b.max.z, [dx, 0], { gaps: gap, skin: true });
+      run(ent, b.min.z, ent, b.max.z, [dx, 0], { gaps: gap, skin: !w.inHall });
       run(far, b.min.z, far, b.max.z, [-dx, 0], { keep: keepFar });
       run(b.min.x, b.min.z, b.max.x, b.min.z, [0, 1]);
       run(b.min.x, b.max.z, b.max.x, b.max.z, [0, -1]);
     }
     floorAndCeiling(kit, { x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z, floor: FLOOR, h, theme, ceiling: w.ceiling !== false });
+    // a room built in the hall: its walls are dressed on the hall's side too (bar any standing on the
+    // hall's own wall), run on past the corners so they meet
+    if (w.inHall) {
+      const e = T / 2 + 0.3;
+      const onHall = (x, z) => Math.abs(x - HALL.x0) < 3 || Math.abs(x - HALL.x1) < 3 || Math.abs(z - HALL.z0) < 3 || Math.abs(z - HALL.z1) < 3;
+      const out = (ax, az, bx, bz, n, opts = {}) => {
+        if (ax === bx ? onHall(ax, 1e9) : onHall(1e9, az)) return;
+        const [a0, a1] = ax === bx ? [[ax, az - e], [bx, bz + e]] : [[ax - e, az], [bx + e, bz]];
+        wallRun(kit, { ax: a0[0], az: a0[1], bx: a1[0], bz: a1[1], floor: FLOOR, h, n, theme: 'plain', door: DOOR_H, skin: true, ...opts });
+      };
+      out(b.min.x, b.min.z, b.max.x, b.min.z, [0, -1], b.min.z === ent ? { gaps: gap } : {});
+      out(b.min.x, b.max.z, b.max.x, b.max.z, [0, 1], b.max.z === ent ? { gaps: gap } : {});
+      out(b.min.x, b.min.z, b.min.x, b.max.z, [-1, 0], b.min.x === ent ? { gaps: gap } : {});
+      out(b.max.x, b.min.z, b.max.x, b.max.z, [1, 0], b.max.x === ent ? { gaps: gap } : {});
+    }
 
     // the far wall's furniture, in a frame standing on its face looking back at the archway
     if (props) {

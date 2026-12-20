@@ -32,13 +32,12 @@ function luhn(num) {
 /**
  * @param phone       () => the phone (to put it away once the money's in)
  * @param getBalance  () => chips in the casino. onTable: () => chips on the table
- * @param pending     () => wallet money still flying in
  * @param cashOut     (amount, toEl) => swap chips for wallet money; returns how much it swapped
  * @param deposit     (amount) => add fake money (the chips fly in once the phone is away)
  * @param reset       () => back to the starting balance (true if it did)
  * @param startBalance what reset goes back to
  */
-export function createBank({ sound, toast, wallet, levels, phone, getBalance, onTable, pending, cashOut, deposit, reset, startBalance }) {
+export function createBank({ sound, toast, wallet, levels, phone, getBalance, onTable, cashOut, deposit, reset, startBalance }) {
   let view = null;
   let header = null; // the phone's own header (with its back button), for the main page
   let page = 'home'; // home · card · swish · approve · wait · done
@@ -155,7 +154,7 @@ export function createBank({ sound, toast, wallet, levels, phone, getBalance, on
       const left = wallet.left();
       q('.bk-casino').textContent = money(getBalance());
       q('.bk-table').textContent = money(onTable());
-      q('.bk-wallet').textContent = money(wallet.cash() - pending());
+      q('.bk-wallet').textContent = money(wallet.cash());
       q('.bk-left').textContent = `${money(left)} of ${money(limit)} left today`;
       q('.bk-bar').style.width = `${((limit - left) / limit) * 100}%`;
       const range = q('.bk-range');

@@ -67,6 +67,10 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   const letGo = () => ((keys = { l: false, r: false }), (drag = null), (mouseLean = 0));
 
   function banner(text, cls = '') {
+    // in the casino it's up on the bull's own dashboard, right in front of you (not words over the
+    // screen: and their big glow was a new blur for the browser to make, mid-ride)
+    ring?.flash(text, cls);
+    if (ring?.wing) return;
     const b = $('.rd-banner');
     b.className = `rd-banner on ${cls}`;
     b.textContent = text;
@@ -75,6 +79,14 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   }
 
   // ---------- 🖥️ the bar and the gauge ----------
+  // Just the balance on the booth, kept up with whatever you win or lose out in the casino (main.js
+  // render()): the ring's built behind the loading curtain, long before you walk in
+  function showBalance() {
+    if (!el) return;
+    const b = $('.rd-bal');
+    const text = money(getBalance());
+    if (b && b.textContent !== text) b.textContent = text;
+  }
   function render() {
     if (!el) return;
     $('.rd-bal').textContent = money(getBalance());
@@ -459,6 +471,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     /** on the bull (or lying in the hay): you can't leave yet */
     busy: () => !!el && phase !== 'bet',
     refresh: render,
+    showBalance,
     /** 🎲 what friends see: you on the bull (rodeo3d.js watch), how hard it's going, you flying off it */
     shared: () => {
       if (!ring) return null;

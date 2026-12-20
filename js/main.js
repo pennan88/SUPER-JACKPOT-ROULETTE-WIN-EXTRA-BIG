@@ -4,7 +4,7 @@ import { celebrate, youDied, winLevel, fxActive, dismissFx, setWinFlair } from '
 import { LobbyMusic } from './music.js';
 import { startWaiter } from './drinks.js';
 import { createBar } from './booze.js';
-import { watchAd } from './ads.js';
+import { watchAd, prepareAds, adOn } from './ads.js';
 import { createSlots } from './slots.js';
 import { createVip } from './vip.js';
 import { createTab } from './tab.js';
@@ -16,7 +16,7 @@ import { createPhone } from './phone.js';
 import { createFlair } from './flair3d.js';
 import { createLevels, itemLevel } from './levels.js';
 import { createWallet, dailyLimit, RATE } from './wallet.js';
-import { CATALOG } from './avatar.js';
+import { CATALOG, warmDressingRoom } from './avatar.js';
 import { createGoals, PERKS, BOOTH_DISCOUNT } from './goals.js';
 import { emit, on } from './events.js';
 import { createPerkDecor } from './perks3d.js';
@@ -24,6 +24,7 @@ import { createRoadmap } from './roadmap.js';
 import { createMap } from './map.js';
 import { createBank } from './bank.js';
 import { createArcade } from './arcade.js';
+import { ARCADE_BOX, ARCADE_WALK_IN } from './arcade3d.js';
 import { createBlackjack } from './blackjack.js';
 import { createRodeo } from './rodeo.js';
 import { createPong } from './pong.js';
@@ -33,6 +34,9 @@ import { createGirlfriend, WHO } from './girlfriend.js';
 import { createNight } from './night.js';
 import { createMartingale } from './strategy.js';
 import { createHappenings } from './happenings.js';
+import { createHappenings3d } from './happenings3d.js';
+import { initProps, pickProp, createBoard, warm, warmHall, later } from './props3d.js';
+import { ParkingScene, buildParkingSet, warmParkingSet } from './parking3d.js';
 import { createStonks } from './stonks.js';
 import { createRival } from './rival.js';
 import { createHouse } from './house.js';
@@ -43,17 +47,22 @@ import { createTable3d } from './table3d.js';
 import { createOnline } from './online.js';
 import { createGoat } from './goat.js';
 import { createReels } from './reels.js';
-import { createDerby } from './derby.js';
+import { createDerby, DERBY } from './derby.js';
 import { initWorld, addWing, here, wingById, allWings, doorway, buildIn, toWorld, roomColliders, inWorld, FLOOR, EYE_H } from './world.js';
+import { detach, moveIn, prebuild, prebuildReport } from './world.js';
 import { Studio } from './gameshow3d.js';
+import { HeistScene } from './heist3d.js';
+import { HangoverScene } from './hangover3d.js';
+import { DishScene } from './kitchen3d.js';
 import { buildHall, HALL } from './hall3d.js';
-import { makeRouter } from './floorplan.js';
+import { makeRouter, ARCADE } from './floorplan.js';
 import { startWaiter3d } from './waiter3d.js';
 import { seatPick, sitDown, nearestSeat, standUp, sittingIn, heldBy, gameOn, stuck } from './world.js';
 import { startBrawl, SECRET } from './brawl.js';
 import { startBody, view } from './you3d.js';
 import { initControls } from './controls.js';
-import { startOthers, whereAmI } from './others3d.js';
+import { isRegular, startOthers, whereAmI } from './others3d.js';
+import { startPeople } from './people3d.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -86,7 +95,6 @@ const levels = createLevels({ store, onGain: (xp) => gainedXp(xp), onLevelUp: (l
 // 📰 what happened tonight, for tomorrow morning's paper
 const night = createNight({ store });
 const wallet = createWallet({ store, level: () => levels.level() });
-let pendingCash = 0; // cashed out, but still flying into the wallet
 let bets = new Map();      // betKey -> amount
 let actions = [];          // undo stack: { key, amount }
 let lastBets = null;
@@ -97,14 +105,17 @@ let blackjack = null;      // the blackjack room, likewise
 let rodeo = null;          // 🐂 the mechanical bull, likewise
 let pong = null;           // 🍺 beer pong in the back room, likewise
 let heist = null;          // 🦹 Dave's big score, likewise
+let arcade = null;         // 🕹️ the arcade's two cabinets, likewise
 let online = null;         // 👯 the room you share with friends, likewise
 let brawl = null;          // 💥 V punches; a golden gun somewhere (brawl.js)
+let people = null;         // 🚶 Dave, your date, Preston and Marco, who walk up to you (people3d.js)
+let vip = null;            // 🍾 the drinks menu and the VIP booth (vip.js), likewise
 let watching = false;      // the shared wheel is spinning and you have nothing riding on it
 let ballOut = false;       // 👯 the room's ball is rolling (wherever you are): no more bets till it drops
 let ballOutT = 0;
 let spinLabel = 'SPIN';    // what the SPIN button built into the table says
 let show = null;           // 🎡 Wheel of Misfortune, the game show that takes over the casino
-let derby = null;          // 🏁 the goat derby out back, a 3D room like the bull
+let derby = null;          // 🏁 the goat derby in the parking lot out back, a room like the rest
 
 // only one 3D room renders at a time: the phone, settings etc. pause whichever room you're in
 // (it's all one casino, drawn together: world.js)
@@ -113,17 +124,16 @@ function pause3dRooms() {
   blackjack?.pause();
   rodeo?.pause();
   pong?.pause();
-  derby?.pause();
+  if (!derby?.busy()) derby?.pause(); // (a race runs on while you text: luck doesn't wait)
   heist?.pause();
 }
 function resume3dRooms() {
   blackjack?.resume();
   rodeo?.resume();
   pong?.resume();
+  derby?.resume();
   if (heist?.isOpen()) heist.resume();
-  // (the goat derby is still a screen of its own on top of the casino: the casino waits behind it)
-  if (derby?.isOpen()) derby.resume();
-  else wheel.resume();
+  wheel.resume();
 }
 
 const $ = (id) => document.getElementById(id);
@@ -834,6 +844,11 @@ table = createTable3d({ wheel, has: (k) => k in BETS, buttons: TABLE_BUTTONS });
 // Each room is the same 3D room it always was, built into the casino where its archway is
 // (world.js), the moment you get near it, and put away when you're far off. You walk in.
 initWorld({ renderer: wheel.renderer, camera: wheel.camera, scene: wheel.scene, fp: wheel.fp });
+// 📟 the LED board at the wheel end of the table (the stonks ticker, TRADING HALTED, ON FIRE, the PA),
+// and the things that turn up in the hall for a moment, clickable where they are (props3d.js)
+initProps(wheel);
+const led = createBoard(wheel.scene, { floor: FLOOR });
+wheel.onFrame((dt, t) => led.update(dt, t));
 document.body.classList.add('world');
 // a room's own body class says "a room is open"; out here what matters is whether you're IN it
 const quietly = (cls, fn) => {
@@ -860,6 +875,25 @@ const WINGS = [
     open: () => slots?.wake(), close: () => slots?.sleep(), isOpen: () => !!slots?.awake(), busy: () => !!slots?.busy(),
     enter: () => slots?.show({ quick: true }), leave: () => slots?.hide({ quick: true, force: true }),
   },
+  {
+    // 🏁 the parking lot out back, through the east wall's north end: the track, the grandstand, the
+    // bookie (goat3d.js DERBY: the room's layout, in metres). The archway's at the lot's end, so the lot
+    // runs off north behind the casino, clear of Dragon Rush and the 🅿️ garage in the south-east corner
+    id: 'derby', name: 'GOAT DERBY', title: '🏁 Goat Derby', emoji: '🐐', color: '#b8f07a', at: [100, -56], out: 'e', doorAt: DERBY.doorAt, eye: 1.65, floor: 0, box: [-1, -15, 23, 0], height: 46, ceiling: false,
+    lit: false, // (no light of its own in the archway: every light in the hall costs every surface in it; the lot has its own bulbs)
+    open: () => quietly('in-derby', () => derby?.open()), close: () => derby?.close(true), isOpen: () => !!derby?.isOpen(), busy: () => !!derby?.busy(),
+    leave: () => derby?.leave(), // (online, walking off takes your goat out of the queue)
+    walkIn: DERBY.walkIn, // (along the back wall, then up to the counter face on: the track and the big screen straight ahead)
+  },
+  {
+    // 🕹️ a little neon room built into the hall, against the north wall between the studio and the
+    // cage (floorplan.js ARCADE; inHall: its walls stand on the carpet, no gap in the hall's), two
+    // cabinets in it (arcade.js, arcade3d.js). Its units are the hall's (eye: EYE_H). No light at its
+    // archway: the cabinets glow by themselves
+    id: 'arcade', name: 'ARCADE', emoji: '🕹️', title: '🕹️ Arcade', color: '#8cff3a', at: ARCADE.at, out: ARCADE.out, inHall: true, eye: EYE_H, floor: 0, box: ARCADE_BOX, height: 34, lit: false,
+    open: () => arcade?.open(), close: () => arcade?.close(), isOpen: () => !!arcade?.isOpen(), busy: () => !!arcade?.busy(),
+    walkIn: ARCADE_WALK_IN, // (well in past the archway: both cabinets in front of you)
+  },
 ];
 for (const w of WINGS) {
   addWing({
@@ -884,17 +918,26 @@ const VENUES = {
     name: 'WHEEL OF MISFORTUNE', emoji: '🎡', color: '#b04dff', at: [-50, -66], out: 'n', eye: 2.9, floor: 0, box: [-9, -4.2, 9, 10],
     closed: '📺 Closed set. The producers come and find you, not the other way round.',
     idle: () => new Studio(document.createElement('div'), settings.look()),
-    colliders: [{ circle: [0, -0.6, 2.6] }, { circle: [-3, 1, 0.5] }],
+    colliders: [{ circle: [0, -0.6, 2.6] }, { circle: [-2.4, 1, 0.5] }, { rect: [0.35, 4.32, 1.25, 4.88] }], // the wheel, Chip, your podium
   },
   hotel: {
     name: 'HOTEL', emoji: '🛎️', color: '#ffc233', at: [26, -66], out: 'n', eye: 3.4, floor: 0, box: [-5.9, -8.4, 5.9, 7.4], height: 30, ceiling: false,
     closed: "🛎️ Guests only. You'll get a room eventually, whether you want one or not.",
-    wake: [4.9, 2.6], // where you get up, beside the bed
+    wake: [3.4, -1.6], // where you get up: off the foot of the bed, the room in front of you (not a wall)
     colliders: [{ rect: [-4.1, 0.7, 4.1, 6.1] }, { rect: [1.7, 0.6, 3.3, 2] }],
   },
   heist: {
     name: 'STAFF ONLY', emoji: '🚫', color: '#ff3040', at: [74, -66], out: 'n', eye: 1.7, floor: 0, box: [-2, -20, 2, 6], height: 28,
     closed: '🚫 Staff only. Dave says he "knows a guy". Wait for his text.',
+    colliders: [{ circle: [-0.8, -2.1, 0.55] }], // Dave's crew board, on its easel
+  },
+  // 🅿️ where you come round after drinking past the end of the meter (parking3d.js). Not drawn on
+  // its own when you're in it (solo: false): the hall's concrete is its walls
+  parking: {
+    name: 'PARKING', emoji: '🅿️', color: '#3f8cff', at: [100, 48], out: 'e', eye: 1.64, floor: 0, box: [-0.9, -10, 7.5, 6], height: 27, solo: false,
+    closed: "🅿️ Valet only. (Have one drink too many and you'll get the tour anyway.)",
+    wake: [1.25, -3.0], // beside the cab (parking3d.js WAKE)
+    colliders: [{ rect: [2.7, 3.7, 7.2, 5.7] }, { rect: [2.7, -1.5, 7.2, 0.5] }, { rect: [2.7, -4.1, 7.2, -2.1] }, { rect: [2.7, -9.4, 7.5, -7.2] }, { circle: [2.4, -1.8, 0.4] }, { circle: [2.4, -7, 0.4] }],
   },
   kitchen: {
     name: 'KITCHEN', emoji: '🍽️', color: '#40e0a0', at: [60, 60], out: 's', eye: 6.8, floor: -4, box: [-7.5, -4.5, 7.5, 9], height: 30,
@@ -907,12 +950,21 @@ for (const [id, cfg] of Object.entries(VENUES)) place[id] = venue(id, cfg);
 
 function venue(id, cfg) {
   let scene = null;
+  let set = null; // the room as it is between events (the studio's set): built once, then only put away
+  // the event's own scenes, built ahead of time behind the loading curtain (world.js prebuild) and
+  // waiting in the wings: the event takes one instead of building its own as you're walked there
+  const spares = [];
   let live = false;
+  let warming = null; // the scene you'll wake up in, while it's made ready to be seen
   const solid = () => (w.colliders = roomColliders(w, cfg.colliders || []));
   const drop = () => {
     const s = scene;
     scene = null;
-    s?.dispose();
+    // (the set's kept for next time: building it again as you walked back froze the casino; the
+    // rest go, keeping their shaders for the next one)
+    if (s && s === set) detach(s);
+    else if (s?.retire) s.retire();
+    else s?.dispose();
   };
   const w = addWing({
     id,
@@ -923,9 +975,13 @@ function venue(id, cfg) {
     noPrebuild: true,
     lit: false, // dark until something's on (hall3d.js)
     tell: 5, // a word at the rope, not every time you walk past
+    // a scene made ahead of time that an event can take (it has adopt()): kept
+    stock: (s) => !!s.adopt && !!spares.push(s),
     open: () => {
       if (scene || !cfg.idle) return;
-      scene = cfg.idle();
+      if (set) moveIn(w, set);
+      else set = cfg.idle();
+      scene = set;
       solid();
     },
     close: () => !live && drop(),
@@ -934,35 +990,59 @@ function venue(id, cfg) {
     gate: () => (live || w.inside ? '' : cfg.closed),
     onBlocked: (why) => toast(why),
     enter: () => setAllIn(false),
-    forceSeat: () => live,
-    focus: () => live,
+    forceSeat: () => live && !warming && scene?.primed !== false, // (your eyes go in once there's something to see)
+    focus: () => live && !warming && cfg.solo !== false,
   });
   return {
-    /** The event's scene, built here (whatever was standing here goes); off you go to it. */
-    build(make, { wake = false } = {}) {
+    /** The event's scene, built here (whatever was standing here goes); off you go to it.
+     *  spare(s): true if a scene built ahead of time will do (it's adopted it): that one's used.
+     *  warm: it's readied first (Stage3D.warmUp: its shaders, its pictures, a look round it, a bit at
+     *  a time, and not drawn meanwhile), and only then are you taken there, so your first look at it
+     *  doesn't freeze the casino. (Eyes shut meanwhile: hangover.js. The waiter's on his way: tab.js) */
+    build(make, { wake = false, warm = wake, spare = null } = {}) {
       drop();
       live = true;
-      scene = buildIn(id, make);
+      warming = null;
+      const i = spare ? spares.findIndex((s) => spare(s)) : -1;
+      if (i >= 0) {
+        const s = spares.splice(i, 1)[0];
+        moveIn(w, s, !!s.changed); // (anything new in it gets its shaders seen to before it's drawn)
+        scene = s;
+      } else scene = buildIn(id, make);
       solid();
       const you = wheel.fp;
-      if (wake && cfg.wake) {
-        // you didn't walk here. nobody knows how you got here. least of all you.
-        you.pos.copy(toWorld(w, new THREE.Vector3(cfg.wake[0], cfg.floor, cfg.wake[1]))).setY(0);
-        you.yaw = Math.atan2(-w.dir[0], -w.dir[1]); // facing into the room
-        you.pitch = 0;
-        you.route = null;
-      } else if (here() !== w) walkTo(id, true);
+      const go = () => {
+        if (wake && cfg.wake) {
+          // you didn't walk here. nobody knows how you got here. least of all you.
+          you.pos.copy(toWorld(w, new THREE.Vector3(cfg.wake[0], cfg.floor, cfg.wake[1]))).setY(0);
+          you.yaw = Math.atan2(-w.dir[0], -w.dir[1]); // facing into the room
+          you.pitch = 0;
+          you.route = null;
+        } else if (here() !== w) walkTo(id, true);
+      };
+      if (!warm || !scene.warmUp) {
+        go();
+        return scene;
+      }
+      const s = (warming = scene);
+      const ready = () => {
+        if (warming !== s) return; // (it was over before you got there)
+        warming = null;
+        go();
+      };
+      s.warmUp().then(ready, ready);
       return scene;
     },
     /** Resolves once you're in the scene's view (straight away, if it isn't built in the casino). */
     ready: () =>
       new Promise((done) => {
-        const t = setInterval(() => (!live || !scene?.wing || w.seat >= 0.999) && (clearInterval(t), done()), 100);
+        const t = setInterval(() => (!live || !scene?.wing || (!warming && w.seat >= 0.999)) && (clearInterval(t), done()), 100);
       }),
     /** It's over: the room stays as it is until you've walked off. False: not ours, dispose it yourself. */
     release(s) {
       if (!s || s !== scene) return false;
       live = false;
+      if (warming === s) warming = null; // (you never got there)
       // the scene's lines back to the event (its HUD, its sounds) go quiet; it just stands there now
       for (const k of Object.keys(s)) if (/^on[A-Z]/.test(k) && typeof s[k] === 'function') s[k] = null;
       if (!w.inside) drop(); // you never got there: nothing to come back to
@@ -978,31 +1058,71 @@ const hall = buildHall(wheel.scene, allWings());
 wheel.fp.colliders.push(...hall.colliders);
 wheel.onFrame((dt, t) => hall.update(t));
 
+let sitThere = null; // { w, at, until }: F on the way in, waiting to sit you down at the end of the walk (takeSeat)
+let walkLater = null; // { id, until }: a walk you asked for while an event still had you (walkTo)
+const WALK_WAIT_MS = 20000; // ...and how long it waits for the event to let go of you
+const eventHasYou = () => wheel.fp.frozen || allWings().some((w) => w.forceSeat?.());
+
 /** Walk somewhere by yourself (the Map, clicking the slot machines, being led off by the producers):
  *  out of the room you're in, round the floor, in through that room's archway. 'roulette' walks you
  *  back to your spot. lock: your keys can't stop it (you're being walked, not walking). */
 function walkTo(id, lock = false) {
+  const to = id === 'roulette' ? null : wingById(id);
+  if (to && to === here()) return; // already there
+  const you = wheel.fp;
+  // sat at a game (or stood at the bookie's): you get up first. Mid-round it says so, and you stay
+  const held = !lock && heldBy();
+  if (held && standUp() === null) return toast(`${held.seatBusy || '⏳ A round is on.'} Finish it first (or F twice to leave anyway).`);
+  // (you're on your feet now: your legs work this frame, not the next, or the walk is forgotten)
+  if (held) you.frozen = false;
+  // something that happened to you still has your eyes (the hotel, the show, as it wraps up): a
+  // walk asked for now would be dropped on the spot, so it waits, and off you go once it lets go
+  walkLater = null;
+  if (!lock && !held && eventHasYou()) {
+    walkLater = { id, until: performance.now() + WALK_WAIT_MS };
+    return;
+  }
+  sitThere = null;
+  const route = routeFor(id);
+  if (!route) return;
+  you.route = route;
+  you.routeLock = lock;
+}
+wheel.onFrame(() => {
+  if (!walkLater || eventHasYou() || wheel.fp.blocked()) return;
+  const { id, until } = walkLater;
+  walkLater = null;
+  if (performance.now() < until) walkTo(id);
+});
+/** The way there (hall units), or null if you're there already: the Map draws it before you walk it. */
+function routeFor(id) {
   const you = wheel.fp;
   const to = id === 'roulette' ? null : wingById(id);
   const from = here();
-  if (to && to === from) return; // already there
+  if (to && to === from) return null;
   const route = [];
   // out of the room you're in: to just inside its archway, then a few steps into the hall
   if (from) route.push(doorway(from, 6), doorway(from, -10));
   const p = from ? doorway(from, -10) : you.pos.clone();
   const q = to ? doorway(to, -10) : you.home.pos.clone();
   route.push(...floorRoute(p, q));
-  if (to) route.push(doorway(to, 0), arrival(to));
-  you.route = route;
-  you.routeLock = lock;
+  if (to) route.push(doorway(to, 0), ...(to.walkIn ? to.walkIn.map((p) => inRoom(to, p)) : [arrival(to)]));
+  return route;
+}
+
+// a spot in a room ([x, z], its own units) on the hall's floor
+function inRoom(w, [x, z]) {
+  return toWorld(w, new THREE.Vector3(x, w.floor, z)).setY(0);
 }
 
 /** Where a walk into a room ends: right up to its stool or spot, if it has one (a step short of it,
- *  on the door's side, so F sits you straight down), or a few steps in past the archway. */
-function arrival(w) {
+ *  on the door's side, so F sits you straight down), or a few steps in past the archway. A room can
+ *  say the way in itself (walkIn: [[x, z], …], its own units): you come up to it face on. */
+function arrival(w, at = w.seatSpot) {
+  if (w.walkIn) return inRoom(w, w.walkIn[w.walkIn.length - 1]);
   const door = doorway(w, 22);
-  if (!w.seatSpot || !w.room) return door;
-  const spot = toWorld(w, w.seatSpot).setY(door.y);
+  if (!at || !w.room) return door;
+  const spot = toWorld(w, at).setY(door.y);
   const back = door.clone().sub(spot);
   const d = back.length();
   return d < EYE_H * 1.3 ? door : spot.add(back.multiplyScalar((EYE_H * 1.3) / d));
@@ -1022,6 +1142,10 @@ window.casino.you = wheel.fp; // you, on the floor (handy from the console)
 window.casino.go = (id) => walkTo(id); // and off to a room, on foot
 window.casino.here = () => here()?.id ?? 'roulette';
 window.casino.wings = () => allWings(); // (for poking at from the console)
+// 🎱 casino.ball.last: what the last ball did ({ target, landed, nudged, planMs, worker }).
+// casino.ball.squeeze(): the next ball gets no time to hunt for its run, so it's nudged onto the number
+window.casino.ball = { get last() { return wheel.lastSpin; }, squeeze: () => (wheel.squeeze = true) };
+window.casino.prebuilt = () => prebuildReport(); // what was built behind the loading curtain, and how long it took
 
 // the buttons on the table copy the hidden DOM ones (other modules change those too)
 let btnPoll = 0;
@@ -1042,7 +1166,7 @@ wheel.onFrame((dt) => {
 
 // something else has the screen: no walking, and the mouse is let go
 // (the rooms off the hall don't: you walk about in them the same as out here)
-const FP_BLOCKERS = ['phone-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-heist', 'in-show', 'dreaming', 'bw-dying'];
+const FP_BLOCKERS = ['phone-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-heist', 'in-show', 'dreaming', 'bw-dying', 'passed-out'];
 wheel.fp.blocked = () =>
   document.documentElement.classList.contains('ld-on') ||
   !!document.querySelector('dialog[open]') ||
@@ -1053,11 +1177,22 @@ wheel.fp.blocked = () =>
 function pickWorld(ray) {
   const bw = brawl?.pick(ray); // the crooked painting, the gun on its stand
   if (bw) return bw;
-  if (here()) return seatPick(ray); // in a room: its consoles take the clicks (and there's the stool)
+  const vm = vip?.pick(ray); // 🍾 the menu in your hands (over everything), the cards on the tables, the booth
+  const pp = people?.pick(ray); // someone stood talking to you (and their answers, in their bubble)
+  // (their bubble's drawn over everything, bar the menu you're holding up)
+  if (pp?.bubble && !(vm && vm.distance < pp.distance)) return pp;
+  // (a click on the menu in front of Dave is the menu's, not his nose; someone stood in front of
+  // the card on a table is theirs)
+  if (vm && !(pp && pp.distance < vm.distance)) return vm;
+  if (here()) return pp || seatPick(ray); // in a room: its consoles take the clicks (and there's the stool)
+  const pr = pickProp(ray); // something that's turned up in the hall: the ad's TV, a pigeon, chips on the carpet…
+  if (pr && !(pp && pp.distance < pr.distance)) return pr; // (unless someone's stood in front of it)
   const wt = waiter.pick?.(ray); // the waiter, if he's walking past (he's in front of the rest)
   if (wt) return wt;
   const t = table.pick(ray);
-  if (t && t.distance < 30) return t;
+  // (someone stood across the felt from you: the felt's in front of them)
+  if (t && t.distance < 30 && !(pp && pp.distance < t.distance)) return t;
+  if (pp) return pp;
   const far = ray.far;
   ray.far = 16;
   const s = ray.intersectObjects(wheel.scenery.slotMachines, true)[0];
@@ -1079,7 +1214,10 @@ function aimLabel(hit) {
   }
   if (hit.slots) return '🐉 <b>Dragon Rush</b> · through the east archway · click to walk there';
   if (hit.waiter) return '🍸 <b>The waiter</b> · click to snatch a drink off his tray';
+  if (hit.people) return people.label(hit);
+  if (hit.vip) return hit.label;
   if (hit.brawl) return hit.label;
+  if (hit.prop) return hit.prop.label;
   if (hit.sit && hit.takenBy) return `${hit.sit.seatStand ? '🧍' : '🪑'} <b>Taken</b> · ${escHtml(hit.takenBy)} is playing${hit.spot?.key != null ? ' · 👊 V to change that' : ''}`;
   if (hit.sit) return `${hit.sit.seatLabel || (hit.sit.seatStand ? '🧍 <b>Step up</b>' : '🪑 <b>Sit down</b>')} · click, or F`;
   return '';
@@ -1097,6 +1235,9 @@ wheel.fp.onPick = (ray, button) => {
   const hit = pickWorld(ray);
   if (!hit) return;
   if (hit.brawl) return button === 0 && brawl.use(hit);
+  if (hit.people) return people.click(hit, button);
+  if (hit.vip) return button === 0 && vip.use(hit);
+  if (hit.prop) return button === 0 && hit.prop.use();
   if (hit.bet) return button === 2 ? removeBet(hit.bet) : button === 0 && betClick(hit.bet);
   if (button !== 0) return;
   if (hit.chip) return selectChip(hit.chip);
@@ -1135,11 +1276,43 @@ if (inWorld() && matchMedia('(pointer: coarse)').matches) {
 }
 // a friend's name, in the crosshair's label (that's markup)
 const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-function takeSeat(w, spot = nearestSeat(w)) {
+// the stools (or spots) of a room: { at, taken, key } (blackjack has five: room.seats; the rest, the one)
+const seatsOf = (w) => w.room?.seats?.() ?? [{ at: w.seatSpot, taken: w.takenBy, key: null }];
+// aimed: the stool you clicked on (that very one, or a word on who's on it). F (aimed is null) takes
+// the nearest free one: right there, or over you go and sit when you get there; only a full table's a no
+function takeSeat(w, aimed = null) {
+  const spot = aimed ?? nearestSeat(w);
+  const icon = w.seatStand ? '🧍' : '🪑';
   // 👯 one seat, one person: a friend in your room is on it (others3d.js says who), or a regular is
-  if (spot?.taken) return toast(`${w.seatStand ? '🧍' : '🪑'} Taken: ${spot.taken} is playing. ${spot.key != null ? 'Find a free stool, or persuade them (V).' : 'Wait for them to get up.'}`);
-  if (!sitDown(w, spot)) return toast(w.seatStand ? '🧍 Walk up to it first' : '🪑 Walk up to the stool first');
-  toast(w.seatStand ? '🧍 F · step back' : '🪑 F · stand up');
+  if (aimed?.taken) return toast(`${icon} Taken: ${aimed.taken} is playing. ${aimed.key != null ? 'Find a free stool, or persuade them (V).' : 'Wait for them to get up.'}`);
+  if (spot && !spot.taken && sitDown(w, spot)) return toast(w.seatStand ? '🧍 F · step back' : '🪑 F · stand up');
+  // in the room but not there yet (still walking in), or the one by you is somebody's: over you go
+  // to the nearest free one, and down you sit when you get there
+  if (w.room && here() === w && (!spot || spot.taken)) {
+    const you = wheel.fp.pos;
+    const all = seatsOf(w);
+    const free = all
+      .filter((s) => !s.taken && s.at)
+      .map((s) => [toWorld(w, s.at).distanceTo(you), s])
+      .sort((a, b) => a[0] - b[0])[0]?.[1];
+    if (!free) return toast(`${icon} Taken: ${all.length > 1 ? 'every stool' : `${spot?.taken || w.takenBy || 'somebody'} is playing`}. Wait for somebody to get up.`);
+    sitThere = { w, key: free.key, at: arrival(w, free.at), until: performance.now() + 10000 };
+    wheel.fp.route = [sitThere.at];
+    wheel.fp.routeLock = false;
+    return;
+  }
+  toast(w.seatStand ? '🧍 Walk up to it first' : '🪑 Walk up to the stool first');
+}
+wheel.onFrame(() => sitThere && sitOnArrival());
+function sitOnArrival() {
+  const s = sitThere;
+  if (!s || wheel.fp.route) return;
+  sitThere = null;
+  // (only if the walk got you there: if you took over and went elsewhere, you meant it)
+  const p = wheel.fp.pos;
+  // (the very stool you were walking to: still free?)
+  const spot = seatsOf(s.w).find((x) => x.key === s.key);
+  if (performance.now() < s.until && Math.hypot(p.x - s.at.x, p.z - s.at.z) < EYE_H * 0.8 && sitDown(s.w, spot)) toast(s.w.seatStand ? '🧍 F · step back' : '🪑 F · stand up');
 }
 // 🚶 Getting up (F, or Esc). You can always walk away from a game, like a real table: between rounds
 // straight away; mid-round, press it again to mean it (the game says what it costs you: world.js
@@ -1156,12 +1329,13 @@ function getUp() {
   } else leaveAsked = 0;
   return true;
 }
-// …and the way out's on the controls card (bottom right) the whole time a game has you, with
+// …and the way out's on the controls card (top right) the whole time a game has you, with
 // whatever else your keys and mouse do right now (controls.js)
 initControls(wheel.fp);
 // Esc with the mouse grabbed: the browser lets go of the mouse and keeps the key to itself, so
 // fpcontrols.js tells us. Sat at a game, that's getting up (mid-round, the first one asks)
 wheel.fp.onEscape = () => {
+  if (vip?.escape()) return; // (the 🍾 menu in your hands goes down first)
   if (!document.querySelector('dialog[open]')) getUp();
 };
 // scroll to change chip
@@ -1194,7 +1368,6 @@ document.addEventListener('keydown', (e) => {
     return dismissFx();
   }
   if (heist?.isOpen()) return heist.key(e);
-  if (derby?.isOpen()) return derby.key(e);
   if (show?.isOpen()) return show.key(e);
   // the keys go to the room you're standing in (Escape doesn't shut it round you: walk out. Sat at its
   // game, Escape gets you up, the same as F)
@@ -1202,12 +1375,14 @@ document.addEventListener('keydown', (e) => {
   if (room && e.code === 'Escape') {
     // (not the Esc that let go of the mouse: fpcontrols.js already got you up for that one, onEscape)
     const mouseEsc = wheel.fp.locked || performance.now() - (wheel.fp.unlockedAt || -1e9) < 200;
-    if (!e.repeat && !mouseEsc && !document.querySelector('dialog[open]') && getUp()) e.preventDefault();
+    if (!e.repeat && !mouseEsc && !document.querySelector('dialog[open]') && !vip?.isOpen() && getUp()) e.preventDefault();
     return;
   }
   if (room === 'blackjack') return blackjack.key(e);
   if (room === 'rodeo') return rodeo.key(e);
   if (room === 'pong') return pong.key(e);
+  if (room === 'arcade') return arcade?.key(e);
+  if (room === 'derby') return derby.key(e);
   if (room === 'slots') {
     // at Dragon Rush: Space pulls the lever
     if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
@@ -1303,9 +1478,11 @@ async function roll(n, budgetMs, late = 0) {
   hideResult();
   render();
 
-  const landed = await wheel.spin(n, budgetMs, late);
+  // (the run's worked out in a worker: no frame waits for it. And the ball always ends on n,
+  // even when no run that lands there turns up in time: wheel.spin nudges the closest one)
+  await wheel.spin(n, budgetMs, late);
   ballOut = false;
-  const result = budgetMs ? n : landed; // at the shared table the server's number is the number
+  const result = n;
   if (!watching) return settle(result);
   clearHighlights();
   cells['n' + result].classList.add('winner');
@@ -1397,6 +1574,7 @@ function settle(n) {
   render();
 }
 
+const RESULT_MS = 6000; // how long the result card stays up
 function showResult(n, net, returned, even = 'Push — you broke even') {
   const el = $('result');
   const c = colorOf(n);
@@ -1407,8 +1585,13 @@ function showResult(n, net, returned, even = 'Push — you broke even') {
   el.className = 'result show ' + (net > 0 ? 'win' : net < 0 ? 'lose' : '');
   el.innerHTML = `<div class="ball-num ${c}">${n}</div>
     <div class="result-text"><small>${c.toUpperCase()}${n ? ' · ' + (n % 2 ? 'ODD' : 'EVEN') : ''}</small>${text}</div>`;
+  // the croupier calls it, and that's that: it doesn't hang about in the corner of your eye for the
+  // rest of the night (the number's on the history board, and lit on the felt, till the next spin)
+  clearTimeout(showResult.t);
+  showResult.t = setTimeout(hideResult, RESULT_MS);
 }
 function hideResult() {
+  clearTimeout(showResult.t);
   $('result').className = 'result';
 }
 
@@ -1451,6 +1634,12 @@ function render() {
   // only shown when you're completely broke: $0 and nothing on the felt
   $('adBtn').hidden = !(balance === 0 && !bets.size && !spinning);
   slots?.refresh();
+  // (the rooms off the hall are built behind the loading curtain, consoles and all: their balances
+  // keep up with what you win and lose out here, not just with what you did in there)
+  blackjack?.showBalance();
+  pong?.showBalance();
+  rodeo?.showBalance();
+  derby?.showBalance();
   renderRack();
 
   // Stakes still on the felt count as yours until the wheel is spun
@@ -1498,12 +1687,20 @@ function setMusic(on) {
   on ? music.start() : music.stop();
 }
 // Browsers only allow audio after a user gesture, so start on the first one. The loading screen
-// swallows its own key presses, so it sends `sjr:enter` from inside the gesture instead.
-const kickoff = () => {
-  if (musicOn) music.start();
+// swallows its own key presses, so it sends `sjr:enter` from inside the gesture instead. Walking in,
+// the sound's switched on there and then (still inside your key press or click: some browsers want
+// that), and the band strikes up once the curtain's gone: setting the band up on the very moment you
+// walked in was a hitch you could see.
+const kickoff = (e) => {
+  // (a click on the curtain itself: it says when you've walked in)
+  if (e?.type !== 'sjr:enter' && document.documentElement.classList.contains('ld-on')) return;
   removeEventListener('pointerdown', kickoff);
   removeEventListener('keydown', kickoff);
   removeEventListener('sjr:enter', kickoff);
+  if (!musicOn) return;
+  if (e?.type !== 'sjr:enter') return void music.start();
+  sound.ensure();
+  setTimeout(() => musicOn && music.start(), 1300);
 };
 addEventListener('pointerdown', kickoff);
 addEventListener('keydown', kickoff);
@@ -1550,6 +1747,7 @@ const booze = createBar({
     render();
   },
   passOut: () => dream.start(), // 🌀 created below, with the morning after it wakes you into
+  wakeUp: inWorld() ? (o) => comeRound(o) : null, // 🅿️ past the end of the meter: the parking garage (below)
 });
 // in the casino he's a real waiter on the floor, out of the kitchen and back (waiter3d.js)
 const waiter = (inWorld() ? startWaiter3d : startWaiter)({
@@ -1559,7 +1757,7 @@ const waiter = (inWorld() ? startWaiter3d : startWaiter)({
   door: [doorway(place.kitchen.wing, 4).x, doorway(place.kitchen.wing, 4).z],
   floor: FLOOR,
   hall: HALL,
-  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-wing', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)),
+  canWalk: () => !fxActive() && !document.body.classList.contains('bonus-active') && !['ad-on', 'vip-party-on', 'kitchen-on', 'hangover-on', 'phone-on', 'in-wing', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)),
   onClink: () => sound.clink(),
   pickDrink: booze.pickDrink,
   getTarget: booze.target,
@@ -1585,18 +1783,20 @@ const tab = createTab({
   },
   pause3d: () => pause3dRooms(),
   resume3d: () => resume3dRooms(),
-  place: inWorld() ? place.kitchen : null, // the sink's a real one, round the back
+  place: inWorld() ? place.kitchen : null, // the till and the sink are real ones, round the back
   isBusy: () =>
     spinning || fxActive() || !!document.querySelector('dialog[open]') ||
     ['vip-party-on', 'bonus-active', 'hangover-on', 'phone-on', 'in-wing', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)),
 });
 
 // chips off your rack, flying to someone on screen (Dave, Grandma, a UFO), and back again
+// (in a room off the hall your rack's back at the table: they come out of, and go into, your pocket)
+const pocket = (denom) => (here() ? () => wheel.overShoulder() : rackPoint(denom));
 function takeChips(amount, to) {
   if (spinning || balance < amount) return false;
   balance -= amount;
   pieces(amount, 4).forEach((p, i) =>
-    fly(rackPoint(p.denom), to, p.denom, { delay: i * 90, fade: true, onStart: () => addBank(-p.value) })
+    fly(pocket(p.denom), to, p.denom, { delay: i * 90, fade: true, onStart: () => addBank(-p.value) })
   );
   sound.chip();
   render();
@@ -1604,7 +1804,7 @@ function takeChips(amount, to) {
 }
 function giveChips(amount, from) {
   balance += amount;
-  fly(from, rackPoint(1), 1, { onLand: () => { addBank(amount); sound.cash(); } });
+  fly(from, pocket(1), 1, { onLand: () => { addBank(amount); sound.cash(); } });
   render();
 }
 
@@ -1612,25 +1812,45 @@ function giveChips(amount, from) {
 function tableIdle(ignorePhone = false) {
   return (
     !spinning && !fxActive() && !here() && !document.querySelector('dialog[open]') &&
-    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-wing', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)) &&
+    !['vip-party-on', 'bonus-active', 'ad-on', 'kitchen-on', 'hangover-on', 'in-wing', 'in-heist', 'in-show', 'in-derby'].some((c) => document.body.classList.contains(c)) &&
     (ignorePhone || !document.body.classList.contains('phone-on'))
   );
 }
 
+// nothing's got you right now, wherever you're stood (out in the hall, or in a room between
+// rounds): Dave, your date, Preston or Marco may walk up for a word
+function freeToTalk(ignorePhone = false) {
+  const w = here();
+  return (
+    !spinning && !fxActive() && !document.querySelector('dialog[open]') &&
+    !['vip-party-on', 'bonus-active', 'kitchen-on', 'hangover-on', 'in-heist', 'in-show', 'in-derby', 'dreaming'].some((c) => document.body.classList.contains(c)) &&
+    !(w && (gameOn(w) || w.forceSeat?.())) &&
+    (ignorePhone || !document.body.classList.contains('phone-on'))
+  );
+}
+// 🚶 the people who come and find you, as real people on the floor (they step away while
+// something's whisked you off: the show, the heist, the dream, the morning after, the sink)
+people = startPeople({
+  route: floorRoute,
+  blocked: () =>
+    ['in-heist', 'in-show', 'dreaming', 'hangover-on', 'kitchen-on'].some((c) => document.body.classList.contains(c)) ||
+    allWings().some((w) => w.room && w.focus?.()),
+});
+(window.casino ??= {}).people = people; // casino.people.list(), casino.people.answer(1)
+
 // ---------- 🍺 Dave (he remembers you) ----------
 const dave = createDave({
-  wheel,
-  stage: document.querySelector('.stage'),
+  people,
   store,
   sound,
   toast,
   booze,
   getBalance: () => balance,
-  // he takes chips straight off your rack. he's good for it.
+  // he takes the chips you lend him. he's good for it.
   borrow: takeChips,
   repay: giveChips,
   // (an angry Dave doesn't care that your phone is out: he closes it and comes over anyway)
-  isIdle: tableIdle,
+  isIdle: freeToTalk,
   onSpill: () => {
     document.body.classList.add('sticky-table');
     clearTimeout(stickyTimer);
@@ -1663,6 +1883,42 @@ const hangover = createHangover({
   },
 });
 
+// ---------- 🅿️ past the end of the meter: you come round in the parking garage ----------
+// (booze.js: one drink past Wasted, with the casino too busy for the dream.) Your eyes close; when
+// they open you're on the concrete of level P2 next to a cab, $20 lighter. The garage's set is
+// built and its shaders compiled while nobody's passed out yet, so coming round never freezes.
+let parkingSet = null;
+if (inWorld()) {
+  later(() => {
+    if (parkingSet) return;
+    parkingSet = buildParkingSet();
+    warmParkingSet(parkingSet, place.parking.wing.planes, place.parking.wing.rc);
+  });
+}
+function comeRound({ settle, done }) {
+  const eyes = wheel.renderer.domElement.style;
+  eyes.transition = 'filter 1.4s ease-in';
+  eyes.filter = 'brightness(0) blur(6px)';
+  setTimeout(() => {
+    if (heldBy()) standUp(true); // (whatever you were playing, you weren't any more)
+    parkingSet ??= buildParkingSet();
+    const scene = place.parking.build(() => new ParkingScene(document.createElement('div'), parkingSet), { wake: true });
+    settle();
+    // eyes open once the garage is readied and you're in it (and never stuck in the dark: 12 s at most)
+    const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    Promise.race([place.parking.ready(), nap(12000)]).then(() => {
+      warmHall(); // (the way back in, past rooms you may not have seen yet: ready before you're up)
+      eyes.transition = 'filter 2.6s ease-out';
+      eyes.filter = '';
+      setTimeout(() => (eyes.transition = ''), 2700);
+      toast("💤 You wake up in the parking garage. Level P2. Cab fare: -$20. The waiter says hi. He still didn't bring water.");
+      setTimeout(() => place.parking.release(scene), 4300);
+      setTimeout(done, 4500);
+    });
+  }, 1600);
+}
+(window.casino ??= {}).parking = () => (comeRound({ settle: () => {}, done: () => {} }), 'lights out… (no fare: this one is on the house)');
+
 // ---------- 📱 your style, the store and the settings: apps on your phone ----------
 const prefs = {
   banners: store.get('fr.pref.banners', true),
@@ -1688,7 +1944,9 @@ const goals = createGoals({
   },
   onPerks: () => applyPerks(),
 });
-const decor = createPerkDecor(wheel);
+const baseFelt = () => (goals.perk('highroller') ? 'highroller' : 'classic');
+// (the felt's The House's call when you own it: house.felt() picks the owner's, else the perks')
+const decor = createPerkDecor(wheel, { felt: () => (house ? house.felt() : wheel.scenery.setFelt?.(baseFelt())) });
 // the high-roller table and whale mode: a minimum bet, more XP, and the look
 const perkMin = () => (goals.perk('whale') ? 1000 : goals.perk('highroller') ? 100 : 0);
 const perkMult = () => (goals.perk('whale') ? 2 : goals.perk('highroller') ? 1.5 : 1);
@@ -1696,7 +1954,6 @@ function applyPerks() {
   const hr = goals.perk('highroller');
   const whale = goals.perk('whale');
   decor.set({ highroller: hr, whale });
-  house?.felt();
   document.body.classList.toggle('high-roller', hr);
   document.body.classList.toggle('whale-mode', whale);
 }
@@ -1782,7 +2039,7 @@ createMartingale({
 });
 
 function renderProgress() {
-  $('walletAmt').textContent = money(wallet.cash() - pendingCash);
+  $('walletAmt').textContent = money(wallet.cash());
   const p = levels.progress();
   const chip = $('lvlChip');
   chip.querySelector('b').textContent = p.level;
@@ -1799,16 +2056,15 @@ const bank = createBank({
   phone: () => phone,
   getBalance: () => balance,
   onTable: totalBets,
-  pending: () => pendingCash,
   deposit,
   reset: resetBalance,
   startBalance: START_BALANCE,
   // chips → wallet money, up to today's limit: the bills fly into the wallet card
   cashOut(want, toEl) {
-    const n = wallet.withdraw(Math.min(want, Math.floor(balance / RATE)));
+    // (the wallet won't let you spend it till the bills land: wallet.landed below)
+    const n = wallet.withdraw(Math.min(want, Math.floor(balance / RATE)), true);
     if (!n) return 0;
     balance -= n * RATE;
-    pendingCash += n;
     render();
     sound.cash();
     emit('cashout', { amount: n });
@@ -1818,7 +2074,7 @@ const bank = createBank({
       toEl: to,
       amount: n * RATE,
       onDone: () => {
-        pendingCash -= n;
+        wallet.landed(n);
         renderProgress();
         refreshApps();
         sound.chip();
@@ -1880,8 +2136,8 @@ function levelledUp(l) {
   }, 1200);
 }
 
-// ---------- 📱 your phone (and Marco, who delivers food to roulette tables) ----------
-const courier = createCourier({ wheel, dave });
+// ---------- 📱 your phone (and Marco, who delivers food to wherever you are) ----------
+const courier = createCourier({ people, dave, tip: takeChips, toast });
 
 // ---------- 🧓🔥🛸 Grandma, being on fire, and the occasional UFO ----------
 const life = createTableLife({
@@ -1894,11 +2150,17 @@ const life = createTableLife({
   give: giveChips,
   onUfo: (amount) => emit('ufo', { amount }),
   onGrandma: (amount) => emit('grandma', { amount }),
+  board: led,
+  warm,
 });
+// 🔥 three wins in a row, as far as the announcer knows (for poking at from the console)
+window.casino.fire = () => (life.onSpin(1), life.onSpin(1), life.onSpin(1), "🔥 YOU'RE ON FIRE in 1.6 s");
 
 // ---------- 📢 happenings: fire drills, DJ Mild Sauce, blackouts, happy hour, a pigeon ----------
 const happen = createHappenings({
-  stage: document.querySelector('.stage'),
+  hall: createHappenings3d({ wheel, board: led, spotPos: (key) => table.spotPos(key), you: wheel.fp, route: floorRoute, roomAt: (x, z) => router.distAt(x, z), exits: () => allWings().filter((w) => !w.secret).map((w) => ({ out: doorway(w, -4), in: doorway(w, 8) })) }),
+  you: wheel.fp,
+  spinning: () => !!wheel.anim,
   sound,
   toast,
   booze,
@@ -1919,7 +2181,8 @@ function morningInfo() {
 }
 // ---------- 💋 your date (win a couple of spins and someone comes over) ----------
 const gf = createGirlfriend({
-  wheel,
+  people,
+  isIdle: freeToTalk,
   store,
   sound,
   toast,
@@ -1940,8 +2203,7 @@ const gf = createGirlfriend({
 
 // ---------- 🎩 Preston Goldworth III (old money, new hair, bets against you on purpose) ----------
 const rival = createRival({
-  wheel,
-  stage: document.querySelector('.stage'),
+  people,
   store,
   sound,
   toast,
@@ -1953,7 +2215,7 @@ const rival = createRival({
   myBets: () => (bets.size ? bets : lastBets) || new Map(),
   take: takeChips,
   give: giveChips,
-  isIdle: tableIdle,
+  isIdle: freeToTalk,
   phone: () => phone,
   banned: () => house?.banned('preston'),
 });
@@ -1971,10 +2233,11 @@ house = createHouse({
   phone: () => phone,
   waiter,
   setFelt: (s) => wheel.scenery.setFelt?.(s),
-  baseFelt: () => (goals.perk('highroller') ? 'highroller' : 'classic'),
+  baseFelt,
   dave,
 });
 // ---------- 🌀 the blackout dream (one drink past Wasted) ----------
+// (drawn by the casino's own renderer instead of the casino, world.js takeScreen: nothing to pause)
 const dream = createDream({
   store,
   sound,
@@ -1984,14 +2247,14 @@ const dream = createDream({
   hangover,
   give: giveChips,
   isIdle: tableIdle,
-  pause3d: () => pause3dRooms(),
   look: () => settings.look(),
 });
 (window.casino ??= {}).dream = () => dream.start();
 // (and the rest of a bad night, from the console: wake up in the hotel; a tab you can't pay)
 window.casino.waiter = waiter; // .walk() sends him round now
 // 🧍 you: look down, there's your body (in whatever you're wearing)
-const me3d = inWorld() ? startBody({ look: () => settings.look(), hidden: () => document.body.classList.contains('dreaming') }) : null;
+// (out cold on the carpet, 💤 booze.js, your eyes are down where your legs would be: no body to see)
+const me3d = inWorld() ? startBody({ look: () => settings.look(), hidden: () => ['dreaming', 'passed-out'].some((c) => document.body.classList.contains(c)) }) : null;
 window.casino.me3d = me3d;
 window.casino.booze = booze;
 window.casino.morning = () => hangover.wakeUpNow({ drinks: 9 }, 'left');
@@ -2013,12 +2276,14 @@ phone = createPhone({
     balance -= v;
     render();
   },
-  // luck doesn't wait for you to finish texting; games of skill (the bull, beer pong, the heist) do
-  pause3d: () => !spinning && !derby.isOpen() && pause3dRooms(),
-  resume3d: () => resume3dRooms(),
+  // the phone's in your hand in the casino, which carries on round you: luck doesn't wait for you to
+  // finish texting, but games of skill (the bull, beer pong, the heist) do
+  pause3d: () => (rodeo?.pause(), pong?.pause(), heist?.isOpen() && heist.pause()),
+  resume3d: () => (rodeo?.resume(), pong?.resume(), heist?.isOpen() && heist.resume()),
+  warmUp: [() => warmDressingRoom(settings.look(), goals.trophies())], // (your Style app's turntable and your trophies, built while you're not looking)
   // always, unless you're unconscious, elbow deep in dishes, or watching an ad
   canOpen: () => !document.querySelector('dialog[open]') && !['bonus-active', 'kitchen-on', 'hangover-on'].some((c) => document.body.classList.contains(c)),
-  roomVisible: () => !derby?.isOpen(), // it's all one casino: whatever room you're in is on screen (bar the derby, for now)
+  roomVisible: () => true, // it's all one casino: whatever room you're in is on screen
   bannersOn: () => prefs.banners,
   room: () => online?.chat(),
 });
@@ -2026,8 +2291,11 @@ phone = createPhone({
 // ---------- 📱 drunk dialing, beer goggles and the regrets (your phone, unsupervised) ----------
 const drunkdial = createDrunkDial({ stage: document.querySelector('.stage'), store, sound, toast, booze, dave, gf, settings, phone: () => phone });
 
-// ---------- 🍾 drinks menu + VIP bottle service ----------
-createVip({
+// ---------- 🍾 drinks menu + VIP bottle service: a menu in your hands, the VIP booth by the bar ----------
+vip = createVip({
+  wheel,
+  route: floorRoute,
+  waiter, // (he brings what you order)
   tab,
   onDave: () => dave.meet('party'),
   onGames: () => openPong(),
@@ -2050,6 +2318,7 @@ createVip({
   // the booth's 20% off bottles, or happy hour's half off everything, whichever is better
   discount: (bottle) => Math.max(bottle && goals.perk('booth') ? BOOTH_DISCOUNT : 0, happen.discount()),
 });
+window.casino.vip = vip; // .open(), .order('lager' | 'pete' | 'moet' | 'dom' | 'spudz'), .pop(), .end()
 
 // ---------- 🎰 SLOTS (DING DING DING) ----------
 slots = buildIn('slots', () => createSlots({
@@ -2062,9 +2331,10 @@ slots = buildIn('slots', () => createSlots({
     balance += delta;
     render();
   },
-  onBet: (outcome, stake, multiple) => {
+  // (free: a free spin, staked nothing: everything it won is profit)
+  onBet: (outcome, stake, multiple, free = false) => {
     levels.bet(outcome, stake, multiple);
-    if (outcome !== 'placed') emit('spin', { game: 'slots', net: stake * multiple - stake, staked: stake, multiple });
+    if (outcome !== 'placed') emit('spin', { game: 'slots', net: stake * multiple - (free ? 0 : stake), staked: free ? 0 : stake, multiple, free });
   },
   onOpen: () => setAllIn(false),
   onClose: () => {},
@@ -2090,6 +2360,16 @@ blackjack = createBlackjack({
   booze,
   highLimit: () => goals.perk('highlimit'),
   online: () => online, // 👯 in a room, the room's server deals (online.js onBj → sync)
+  // 🤖 your room's regulars, out on the floor (Big Tony at the wheel isn't at this table as well)
+  regulars: () => (online ? online.others().filter(isRegular).map((o) => o.name) : []),
+  // 🚨 counted out: the pit boss walks you back to roulette himself (the rope's up behind you: travelBlocked)
+  escorted: () => {
+    if (here()?.id !== 'blackjack') return;
+    const w = wingById('blackjack');
+    if (w) w.told = performance.now() + 12000; // (you've just been told: the rope keeps quiet as you're walked past it)
+    standUp();
+    setTimeout(() => walkTo('roulette', true), 300); // (once you're off the stool and your legs are yours)
+  },
   onRound: ({ net, staked, multiple, mult }) => {
     stake.blackjack = 0;
     levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, multiple, mult);
@@ -2194,24 +2474,27 @@ derby = createDerby({
     balance += delta;
     render();
   },
+  // (only if it's ever a screen of its own, outside the casino: the casino waits behind it)
   onOpen: () => {
     setAllIn(false);
-    setTimeout(() => derby.isOpen() && wheel.pause(), 400);
+    wheel.pause();
   },
-  onClose: () => !blackjack.isOpen() && !rodeo.isOpen() && !slots.isOpen() && wheel.resume(),
+  onClose: () => wheel.resume(),
   onRace: ({ net, staked, multiple }) => {
     levels.bet(net > 0 ? 'win' : net < 0 ? 'loss' : 'push', staked, multiple);
     emit('spin', { game: 'derby', net, staked, multiple });
     if (balance < 1) emit('broke');
   },
 });
+// out through the east wall to the parking lot (the 🐐 Goat app sends you, your goat with you)
 function openDerby(opts) {
-  if (derby.isOpen()) return phone.close();
-  if (spinning || fxActive()) return toast('Hold on, the ball is still rolling! 🎡');
-  if (bets.size) return toast('Take your chips off the roulette table first. 🏁');
+  phone.close();
+  if (here()?.id === 'derby') return derby.want(opts);
   if (blackjack.busy() || rodeo.busy() || pong.busy() || slots.busy() || show.isOpen() || heist?.isOpen()) return toast('Finish what you started first. The goats will wait. (They will not. They are goats.)');
-  travelTo('roulette'); // out of whatever room you're in, and out the back door
-  derby.open(opts);
+  const why = travelBlocked('derby');
+  if (why) return toast(why);
+  derby.want(opts);
+  walkTo('derby');
 }
 (window.casino ??= {}).derby = () => openDerby({ enterGoat: true });
 window.casino.goat = () => {
@@ -2231,15 +2514,15 @@ function travelBlocked(id) {
     show.isOpen() ? "📺 You're on live TV! Stay where the cameras can see you." :
     heist?.isOpen() ? '🦹 You are in the middle of a robbery.' :
     slots.busy() ? '🐉 Let the reels finish first!' :
-    ['blackjack', 'rodeo', 'pong'].includes(id) && spinning ? 'Hold on, the ball is still rolling! 🎡' :
-    ['blackjack', 'rodeo', 'pong'].includes(id) && bets.size ? 'Take your chips off the roulette table first. 🃏' :
+    id === 'blackjack' && blackjack.banned() ? `🚨 The pit boss is watching the door. No blackjack for ${blackjack.banned()}s.` :
+    ['blackjack', 'rodeo', 'pong', 'derby', 'arcade'].includes(id) && spinning ? 'Hold on, the ball is still rolling! 🎡' :
+    ['blackjack', 'rodeo', 'pong', 'derby', 'arcade'].includes(id) && bets.size ? 'Take your chips off the roulette table first. 🃏' :
     ''
   );
 }
 // Pick a place on the map and the phone drops away while you walk there (any key takes over).
 function travelTo(id) {
   phone.close();
-  if (derby.isOpen()) derby.close();
   walkTo(id);
 }
 
@@ -2259,7 +2542,7 @@ heist = createHeist({
     render();
   },
   isIdle: tableIdle,
-  canStart: () => !spinning && !fxActive() && !document.querySelector('dialog[open]') && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !derby.busy() && !show.isOpen(),
+  canStart: () => !spinning && !fxActive() && !document.querySelector('dialog[open]') && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !arcade?.busy() && !derby.busy() && !show.isOpen(),
   grantHat: () => settings.grant('balaclava'),
   closePhone: () => phone.close(),
   // midnight, the door marked STAFF ONLY: you walk over there, wherever your phone was
@@ -2275,8 +2558,10 @@ heist = createHeist({
 // ---------- 📉 $YOU on the fake stock exchange (and the Leaderboard of Shame) ----------
 const stonks = createStonks({
   bar: document.querySelector('.topbar'),
+  board: led,
   store,
   sound,
+  toast,
   booze,
   dave,
   gf,
@@ -2285,7 +2570,7 @@ const stonks = createStonks({
   phone: () => phone,
   getBalance: () => balance,
   // the circuit breaker waits: never mid-spin, mid-hand, over YOU DIED or with ALL IN armed
-  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !derby.busy() && !heist.isOpen() && !show.isOpen(),
+  canHalt: () => !spinning && !allIn && !fxActive() && !slots.busy() && !blackjack.busy() && !rodeo.busy() && !pong.busy() && !arcade?.busy() && !derby.busy() && !heist.isOpen() && !show.isOpen(),
 });
 
 // ---------- 👯 friends: a room with a live leaderboard and a shared wheel ----------
@@ -2324,9 +2609,10 @@ online = createOnline({
   onDerby: (d, id) => derby.sync(d, id),
   onBj: (t, id) => blackjack.sync(t, id), // 🃏 one table, one shoe, everybody's cards
 });
-// 👯 and everybody else in your room, walking round the casino too
+// 👯 and everybody else in your room, walking round the casino too (the 🤖 regulars as well, off
+// for a stroll now and then: down the aisles, like you)
 // (and keeps you off a stool, a cabinet or a bull a friend's already on: wing.takenBy)
-const others3d = inWorld() ? startOthers({ others: online.others, colorOf: online.colorOf, myId: online.myId }) : null;
+const others3d = inWorld() ? startOthers({ others: online.others, colorOf: online.colorOf, myId: online.myId, route: floorRoute }) : null;
 
 // ---------- 💥 BAR FIGHT: V punches whoever's in front of you; a golden gun waits behind a painting ----------
 /** You're on the carpet: off whatever you were playing, with what you'd bet on it given back. */
@@ -2340,7 +2626,8 @@ function knockedOut() {
     render();
   }
   const game = WINGS.find((w) => w.id === id);
-  if (game && id !== 'slots' && game.busy()) game.close(); // mid-hand, mid-ride: it's off
+  if (game && id !== 'slots' && id !== 'derby' && game.busy()) game.close(); // mid-hand, mid-ride: it's off
+  else if (id === 'derby' && game.busy()) standUp(true); // (off the rail: the goats run on, your tickets still count)
   else if (sittingIn()) standUp();
   if (!spinning && bets.size) $('clearBtn').click(); // your chips off the felt, back in your pocket
 }
@@ -2353,16 +2640,38 @@ if (inWorld()) {
     hall: hall.secrets.secret,
     onDie: knockedOut,
     knock: (id, kind) => others3d?.knock(id, kind),
-    // everybody you could hit: friends in your room, the waiter, the regulars at blackjack
+    // everybody you could hit: friends in your room, the waiter, the regulars at blackjack, and
+    // whoever's walked up to you (Dave, your date, Preston, Marco)
     people: () => [
       ...(others3d?.targets() ?? []).map((p) => ({ ...p, hit: (kind) => (others3d.knock(p.id, kind), online.hit(p.id, kind)) })),
       ...[waiter.target?.()].filter(Boolean),
+      ...(people?.targets() ?? []),
+      ...(vip?.people() ?? []),
       ...(blackjack?.people?.() ?? []),
     ],
   });
   on('hit', (h) => (others3d?.swung(h.from), brawl.heard(h)));
   window.casino.brawl = brawl;
 }
+
+// ---------- 🕹️ THE ARCADE: two cabinets in a little room by the cage (its wing's in WINGS, up the top) ----------
+// chips in and out like the slots room. No round starts while the ball's out (SPEC bug 11)
+arcade = createArcade({
+  sound,
+  toast,
+  levels,
+  booze,
+  dave,
+  gf,
+  getBalance: () => balance,
+  adjust: (delta) => {
+    balance += delta;
+    render();
+  },
+  rolling: () => (spinning || ballOut ? 'Hold on, the ball is still rolling! 🎡' : ''),
+  go: () => travelTo('arcade'),
+  blocked: travelBlocked,
+});
 
 // every app on the phone (the grid, in order; dock apps sit along the bottom)
 [
@@ -2376,25 +2685,16 @@ if (inWorld()) {
     sound,
     toast,
     here: () => here()?.id ?? 'roulette',
+    you: () => wheel.fp.pos, // where you are on the floor (the map's you is there too)
+    route: routeFor, // the way you'd walk, drawn on the map first
     go: travelTo,
-    blocked: travelBlocked,
+    // the games say why not (a hand on, a ball rolling); the rooms where things happen have a rope
+    blocked: (id) => travelBlocked(id) || (wingById(id)?.gate?.() ?? ''),
     look: () => settings.look(),
     daveMet: () => dave.met(),
   }),
-  // 🕹️ two skill games, from any room: chips in and out like the slots room
-  createArcade({
-    sound,
-    toast,
-    levels,
-    booze,
-    dave,
-    gf,
-    getBalance: () => balance,
-    adjust: (delta) => {
-      balance += delta;
-      render();
-    },
-  }),
+  // 🕹️ the arcade's cabinets are on the floor now: the app walks you over to them
+  arcade.app,
   bank.app,
   rival.app,
   house.app,
@@ -2404,13 +2704,34 @@ if (inWorld()) {
 ].forEach((app) => phone.add(app));
 
 // ---------- 📺 watch an ad for $100 (broke players only) ----------
+// on a TV on a trolley, wheeled up to your table (ads.js): you're walked back there first
 const canWatchAd = () => balance === 0 && !bets.size && !spinning;
+if (inWorld()) prepareAds(wheel);
+let adWalk = null;
 $('adBtn').addEventListener('click', () => {
   if (!canWatchAd()) return toast('Ads are only for the truly broke. Come back at $0.');
+  if (adOn() || adWalk) return;
+  if (heldBy()) return toast('📺 Get up from the game first (F). The ad is by the roulette table.');
   setAllIn(false);
+  const you = wheel.fp;
+  if (here() || you.pos.distanceTo(you.home.pos) > 3) {
+    toast('📺 A man from Sponsorship waves you back to your table. Your ad is ready.');
+    walkTo('roulette', true);
+    adWalk = setInterval(() => {
+      if (you.route) return;
+      clearInterval(adWalk);
+      adWalk = null;
+      if (canWatchAd() && !here()) playAd();
+    }, 200);
+  } else playAd();
+});
+function playAd() {
   watchAd({
     sound,
     music,
+    wheel,
+    you: wheel.fp,
+    toast,
     onReward: (from, amount) => {
       balance += amount;
       pieces(amount, 8).forEach((p, i) =>
@@ -2420,8 +2741,73 @@ $('adBtn').addEventListener('click', () => {
       toast(`+${money(amount)} from our totally real sponsors 📺`);
     },
   });
-});
+}
+(window.casino ??= {}).ad = () => (balance === 0 && !bets.size ? ($('adBtn').click(), 'rolling in') : 'Ads are only for the truly broke: casino.broke() first');
+window.casino.broke = () => {
+  if (spinning) return 'wait for the ball';
+  for (const k of [...bets.keys()]) removeBet(k);
+  balance = 0;
+  render();
+  emit('broke');
+  return 'broke. 📺 casino.ad()';
+};
 
 render();
-// 🎰 Tell the loading screen (js/loader.js) the table is built, once the first frame is on screen.
-requestAnimationFrame(() => dispatchEvent(new Event('sjr:ready')));
+// 🎰 Tell the loading screen (js/loader.js) the casino's ready, once the first frame is on screen and
+// every room off the hall is built behind the curtain, its shaders compiled (walking into a room the
+// first time used to freeze you for a second or two). The curtain waits for it, up to a point: a new
+// player's browser has no shaders saved yet, so by CURTAIN it lifts anyway (once the hall you're
+// stood in has had its look round: CURTAIN_HARD at the latest), nothing more's started, and each room
+// that wasn't done is done as you come up to it (a room's not drawn till it's ready). The events
+// get their scenes made ahead of time too (the venues keep the ones they can use; the hotel's is a
+// rehearsal, so the real one finds its shaders ready).
+const stage = () => document.createElement('div');
+const SAMPLE_BILL = [
+  { kind: 'title', text: 'CLUB JACKPOT' },
+  { kind: 'center', text: 'TABLE 7 · SEAT YOU' },
+  { kind: 'sep' },
+  { kind: 'row', text: '🍾 Champagne tower', value: '$99,999' },
+  { kind: 'sep' },
+  { kind: 'total', text: 'TOTAL', value: '$99,999' },
+  { kind: 'small', text: 'THANK YOU, COME AGAIN' },
+  { kind: 'barcode' },
+];
+const EVENTS = [
+  ['kitchen', () => new DishScene(stage(), { receipt: { rows: SAMPLE_BILL } })], // (the till and the sink: the whole kitchen)
+  // (both build the rest of themselves a slice at a time, heist3d.js Primer: here it's all built now,
+  // so it's all warmed. The lasers aren't up till Dave's plan is, but a hidden pair waits in the corridor)
+  ['heist', () => {
+    const h = new HeistScene(stage(), settings.look(), { grandma: true, marco: true, date: true });
+    h.finishJobs();
+    return h;
+  }],
+  ['studio', () => {
+    const s = new Studio(stage(), settings.look()); // the show's own (the set's for between shows)
+    s.finishJobs();
+    return s;
+  }],
+  // (the fanciest room, with the paper and the spouse in it: every kind of thing the morning has)
+  ['hotel', () =>
+    new HangoverScene(stage(), {
+      texts: [],
+      headlines: ['LOCAL GENIUS BETS IT ALL ON RED', 'It was black', 'Dave: "no comment"'],
+      hotel: 'tiger',
+      spouse: { look: settings.look() },
+    })],
+];
+const CURTAIN = 8000; // ms after the page started loading: the curtain lifts by then whatever's left
+const CURTAIN_HARD = 8800; // …bar the hall's own look round, which gets till this
+requestAnimationFrame(() => {
+  dispatchEvent(new Event('sjr:building')); // (the curtain knows we're alive and waits)
+  prebuild({
+    rehearse: EVENTS,
+    also: {
+      'floor map': () => router.prepare(), // (the walks round the floor: was left for an idle moment)
+    },
+    until: Math.max(CURTAIN, performance.now() + 300), // (a slow start still gets a moment)
+    hard: Math.max(CURTAIN_HARD, performance.now() + 1000),
+    progress: (f) => dispatchEvent(new CustomEvent('sjr:progress', { detail: f })),
+  })
+    .catch((e) => console.warn('prebuild', e))
+    .then(() => dispatchEvent(new Event('sjr:ready')));
+});

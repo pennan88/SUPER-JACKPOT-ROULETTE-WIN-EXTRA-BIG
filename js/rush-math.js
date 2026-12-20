@@ -54,9 +54,11 @@ export const PAYS = Object.fromEntries(
 export const payFor = (sym, size) => PAYS[sym][Math.min(size, 15) - MIN_CLUSTER] || 0;
 
 // scatters anywhere on the final grid → free spins
-// BUY BONUS menu. Simulated over 20k bonuses each:
+// BUY BONUS menu (node scripts/simulate-slots.mjs prints what each one's really worth). Simulated over
+// 20k bonuses each:
 //   FREE SPINS: 10 spins, averages ~96× bet  → costs 100×
-//   SUPER FREE SPINS: 10 spins with every spot already ×2, averages ~577× bet → costs 600×
+//   SUPER FREE SPINS: 10 spins with every spot already ×2, averages ~577× bet → costs 580× (≈99.5%
+//   back: a touch kinder than the plain buy, for the brave)
 export const BUYS = [
   { id: 'normal', name: 'FREE SPINS', cost: 100, spins: 10, start: 0, blurb: '10 free spins. Multiplier spots stick all bonus.' },
   { id: 'super', name: 'SUPER FREE SPINS', cost: 580, spins: 10, start: 2, blurb: '10 free spins and EVERY spot starts at ×2. Absolute chaos.' },

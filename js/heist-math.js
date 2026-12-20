@@ -24,7 +24,7 @@ export const ignored = (s, now) => s.step !== 'idle' && now - s.t > IGNORE_MS;
 /** What the crew brings to the night. */
 export function perks(crew = {}) {
   return {
-    laserSpeed: crew.marco ? 0.8 : 1, // Marco put the lasers on eco mode (for a kebab)
+    laserSpeed: crew.marco ? 0.8 : 1, // Marco put the lasers on eco mode (for a kebab): slower beams, further apart
     heatPerHit: crew.date ? 18 : 25, // the lookout distracts the guard
     lives: 2 + (crew.grandma ? 1 : 0), // Grandma has done this before. Nobody asks.
   };
@@ -39,15 +39,19 @@ export const BEAM_SPEED = 9; // world units per second (× laserSpeed)
 export const GAP = 0.9; // the gap in a laser wall
 export const BEAMS = ['low', 'high', 'wall'];
 
-/** Beams in order of arrival: low (jump it), high (duck it), wall (find the gap as it slides). */
-export function laserPlan(rng = Math.random) {
+/**
+ * Beams in order of arrival: low (jump it), high (duck it), wall (find the gap as it slides).
+ * speed: the lasers' speed (perks().laserSpeed). On Marco's eco mode they really are slower: more
+ * time between beams, and the gaps in the walls slide slower (not just drawn that way).
+ */
+export function laserPlan(rng = Math.random, speed = 1) {
   const out = [];
   let at = 2.5;
   while (at < CORRIDOR_T - 1.2) {
     let kind = BEAMS[(rng() * 3) | 0];
     if (out.length >= 2 && out.at(-1).kind === kind && out.at(-2).kind === kind) kind = BEAMS[(BEAMS.indexOf(kind) + 1) % 3];
-    out.push({ at, kind, w: 0.8 + rng() * 0.6, phase: rng() * Math.PI * 2, done: false });
-    at += 1.7 + rng() * 0.6;
+    out.push({ at, kind, w: (0.8 + rng() * 0.6) * speed, phase: rng() * Math.PI * 2, done: false });
+    at += (1.7 + rng() * 0.6) / speed;
   }
   return out;
 }
@@ -62,7 +66,7 @@ export function laserHit(b, c, t) {
   return Math.abs(c.x - gapX(b, t)) > GAP / 2 - 0.12;
 }
 
-export const newCorridor = (rng = Math.random) => ({ t: 0, x: 0, act: null, actT: 0, beams: laserPlan(rng), hits: 0 });
+export const newCorridor = (rng = Math.random, speed = 1) => ({ t: 0, x: 0, act: null, actT: 0, beams: laserPlan(rng, speed), hits: 0 });
 /**
  * One tick. u: sidestep (-1…1), or x: where your drag put you; act: 'jump' | 'duck' to start one.
  * Returns the beams that reached you this tick: [{ beam, hit }].

@@ -9,6 +9,7 @@ import { DEFAULT_LOOK, BASE } from './avatar.js';
 import { celebrate, winLevel } from './fx.js';
 import { emit } from './events.js';
 import { immerse } from './room3d.js';
+import { inWorld } from './world.js';
 import { OUCH, say as line } from './brawl-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -19,8 +20,8 @@ const DECKS = 6;
 const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const SUITS = ['S', 'H', 'D', 'C'];
 const TABLES = {
-  classic: { chips: [5, 25, 100, 500, 1000], min: 5, side: [0, 5, 25, 100], tip: 5, botBet: 1, name: 'BLACKJACK', sub: 'Pays 3 to 2 · Dealer stands on all 17s' },
-  highlimit: { chips: [100, 500, 1000], min: 500, side: [0, 100, 250, 500], tip: 50, botBet: 10, name: 'HIGH LIMIT', sub: 'Minimum $500 · Madame Vivienne dealing' },
+  classic: { chips: [5, 25, 100, 500, 1000], min: 5, side: [0, 5, 25, 100], tip: 5, botBet: 1, name: 'BLACKJACK', sub: '$5 minimum · no maximum · pays 3 to 2', dealer: 'The Dealer' },
+  highlimit: { chips: [100, 500, 1000], min: 500, side: [0, 100, 250, 500], tip: 50, botBet: 10, name: 'HIGH LIMIT', sub: '$500 minimum · no maximum · Madame Vivienne dealing', dealer: 'Madame Vivienne' },
 };
 const BAN_MS = 90_000; // escorted out: no blackjack for a bit
 const WAITER_DOOR = { x: -8, z: 3.6 };
@@ -153,15 +154,20 @@ const BOT_TALK = {
 
 const WAITER_LOOK = { top: 'tux', neck: 'bowtie', hair: 'short', hairColor: '#1c120c', facial: 'mustache', face: 'grin', held: 'martini' };
 const PIT_BOSS_LOOK = { top: 'leather', neck: 'necktie', hair: 'bald', facial: 'stubble', glasses: 'shutters', face: 'cool', build: 'big', pants: '#1f1f24', shoes: '#0a0a0a' };
+const waiterLook = () => ({ ...DEFAULT_LOOK, skin: pick(BASE.skin), ...WAITER_LOOK });
+const bossLook = () => ({ ...DEFAULT_LOOK, skin: pick(BASE.skin), ...PIT_BOSS_LOOK });
 
 /**
  * @param onOpen / onClose   only one 3D room renders at a time
  * @param onRound({ net, staked, multiple, mult })  a round is over (XP, challenges, the loyalty card)
  * @param booze       the waiter's drinks land in your bloodstream ({ pickDrink(), add(), level() })
  * @param highLimit() is the high-limit perk switched on?
+ * @param escorted()  🚨 the pit boss is walking you out of the room (in the casino: the rope goes up
+ *                    across the archway while banned() says so)
+ * @param regulars()  🤖 the names of your 👯 room's regulars (others3d.js): they're not at this table too
  * @param online()    the 👯 room (online.js), if you're in one: then the room's server deals (sync)
  */
-export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onClose, onRound, booze, highLimit, online = () => null }) {
+export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onClose, onRound, booze, highLimit, escorted, regulars = () => [], online = () => null }) {
   let el = null;
   let table = null;
   let view3d = null; // 🎥 first person, and the controls as a console on the table (room3d.js)
@@ -186,7 +192,6 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   let insurance = 0;
   let sideStaked = 0;
   let sideBack = 0;
-  let bubbleUntil = 0;
   let churnTimer = 0;
   let waiterTimer = 0;
   let round = 0;
@@ -226,6 +231,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   let netFriends = []; // friends' cards, for the totals over them
   let netActs = '';
   let shown = { round: 0, cards: new Map(), stacks: new Map(), swept: 0 }; // what's on the felt
+  const netRegs = new Map(); // 🤖 the floor's card-playing regulars on a stool nobody's dealt to: id → { deg, seen }
   const send = (act, extra) => online()?.bj?.(act, extra) ?? Promise.resolve(false);
   const toCard = (c) => ({ rank: c.slice(0, -1), suit: c.slice(-1) });
   const mySeat = () => net?.seats.find((s) => s.who === netId && netId);
@@ -245,7 +251,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     if (!net) return;
     netEnds = performance.now() + (t.left || 0);
     const me = mySeat();
-    if (me?.bet && (t.phase === 'idle' || t.phase === 'bets')) netIn = -1; // your chips are down: the next deal is yours
+    if (me?.bet && (t.phase === 'idle' || t.phase === 'bets')) (netIn = -1), (netPaid = 0); // your chips are down: the next deal is yours (the last hand's cost is history)
     if (me?.hands.length) {
       if (netIn === -1) (netIn = t.round), (netPaid = 0);
       if (netIn === t.round) {
@@ -258,6 +264,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
         }
       }
     }
+    relink(); // (just walked into a room with the table open, or out of one)
     if (!netMode || !table) return;
     netSeats();
     netDirty = true;
@@ -296,10 +303,11 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     const t = net;
     if (!t || !table) return;
     netFriends = [];
+    let walkIns = netSeen ? 1 : seats.length; // (the ones who turn up later: one at a time, never a crowd on one frame)
     for (const seat of seats) {
       const s = t.seats.find((x) => x.seat === seat.deg);
       if (seat.bot && !seat.bot.leaving && seat.bot.name !== s?.npc) leave(seat);
-      if (s?.npc && !seat.bot) join(seat, netSeen, REGULARS.find((r) => r.name === s.npc));
+      if (s?.npc && !seat.bot && walkIns-- > 0) join(seat, netSeen, REGULARS.find((r) => r.name === s.npc));
       const cards = (s?.hands ?? []).flatMap((h) => h.cards.map(toCard));
       const result = t.phase === 'done' && s?.hands.length ? resultText(s.hands) : '';
       const turn = t.turn?.seat === seat.deg;
@@ -387,10 +395,10 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
         // (the hole card: face down, and nobody's told what it is till the dealer turns it over)
         const entry = await table.deal(toCard(c.code || 'AS'), c.to, !!c.code, c.rot);
         shown.cards.set(c.key, { code: c.code, to: c.to, entry });
-        renderLabels();
+        renderTotals();
       } else if (c.code && !had.code) {
-        const { rank, suit } = toCard(c.code);
-        had.entry.mesh.material[2].map = table.faceTex(rank, suit);
+        // (every card's its own shape cut from the one card sheet: the hole card becomes the real one)
+        had.entry.mesh.geometry = table.cardGeo(toCard(c.code));
         had.code = c.code;
         cardSnap();
         await table.flip(had.entry);
@@ -426,6 +434,88 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   }
   const mineAt = (seat) => seat.deg === myDeg && sat();
 
+  // 👯 which room's table this is (0: your own). The table's opened behind the loading curtain, long
+  // before you're in a room, and you can walk into a room (or out of one) with it open: then it turns
+  // into the room's table, or back into yours. Between hands only: a hand that's half dealt plays out
+  // first, and a dropped connection gets a moment to come back before the room's table goes.
+  let linked = 0;
+  let linkLost = 0;
+  let linkTimer = 0;
+  const linkWanted = () => (table?.wing && net && netId && online()?.myId?.() === netId ? netId : 0);
+  function relink() {
+    if (!el || !table) return;
+    const want = linkWanted();
+    if (want === linked) return void (linkLost = 0);
+    if (linked && !want) {
+      const now = performance.now();
+      if (!linkLost) linkLost = now;
+      if (now - linkLost < 2500) return;
+    }
+    if (!linked && phase !== 'bet') return; // (your own hand first: the next one's the room's)
+    linkLost = 0;
+    if (linked) unlink();
+    if (want) toNet(want);
+    else toSolo();
+  }
+  // the felt, bare: no cards, no chips, nobody's totals
+  function clearFelt() {
+    for (const k of [...guests.keys()]) guestGone(k);
+    table.clearCards();
+    for (const k of [...table.stacks.keys()]) table.removeStack(k);
+    hands = [];
+    dealer = { cards: [], entries: [], hole: null };
+    netFriends = [];
+    walkedAway = false;
+    netActs = '';
+    $('.bj-extras').innerHTML = ''; // (the rail's buttons are the new table's)
+  }
+  // everybody at the table gets up and goes (the new table's people walk in after)
+  const everybodyUp = () => seats.forEach((s) => s.bot && leave(s));
+  // the room's table's gone: a hand of yours it never got to pay out, you get the chips back for
+  function unlink() {
+    // (only a hand that was really dealt and charged: a bet still waiting for the deal never cost you a thing)
+    if (netIn > 0 && netPaid && netSettled !== netIn && netForfeit !== netIn) {
+      adjust(netPaid);
+      netForfeit = netIn;
+      toast('🃏 The room\'s table packed up mid-hand: your chips came back.');
+    }
+    if (mySeat()) send('leave');
+    clearInterval(netTimer);
+    life++; // (whatever it was dealing stops right there)
+    netMode = false;
+    netBusy = false;
+    netDirty = false;
+    netIn = 0;
+    netPaid = 0;
+    netRegs.clear();
+    linked = 0;
+  }
+  function toNet(id) {
+    clearFelt();
+    everybodyUp();
+    side = { pairs: 0, trips: 0 }; // (no side bets at a room's table)
+    nHands = 1;
+    bet = 0;
+    phase = 'bet';
+    linked = id;
+    netMode = true;
+    netSeen = true; // (its people walk in, one by one)
+    shown = { round: 0, cards: new Map(), stacks: new Map(), swept: 0 };
+    netRegs.clear();
+    netTimer = setInterval(netWatch, 500);
+    sync(net, netId);
+  }
+  function toSolo() {
+    clearFelt();
+    everybodyUp();
+    phase = 'bet';
+    bet = Math.min(lastBet, Math.floor(getBalance()));
+    if (bet) table.setStack('pending', bet, SPOTS.bet(0, 1));
+    render();
+    // a regular or two of your own wanders over once the room's lot have gone
+    setTimeout(() => el && !netMode && churn(0, 0.5), 2600);
+  }
+
   const $ = (s) => el.querySelector(s);
   const seated = () => seats.map((s) => s.bot).filter((b) => b && b.ready && !b.leaving);
   const inHand = () => seated().filter((b) => b.hand);
@@ -434,19 +524,15 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   const drunk = () => booze?.level?.() || 0;
   const hot = () => heat >= 3;
 
+  // 💬 what people say is a speech bubble in the room (blackjack3d.js), where you'll see it sat down
   function say(kind, extra = '') {
-    if (!el) return;
-    const b = $('.bj-bubble.dealer');
-    b.textContent = extra || pick(mood > 0 && NICE[kind] ? NICE[kind] : QUIPS[kind]);
-    b.classList.add('on');
-    bubbleUntil = performance.now() + 2800;
+    if (!el || !table) return;
+    table.talk('dealer', extra || pick(mood > 0 && NICE[kind] ? NICE[kind] : QUIPS[kind]), 2800);
   }
 
   function botSay(bot, text, ms = 2400) {
-    if (!el || !bot?.bubble) return;
-    bot.bubble.textContent = text;
-    bot.bubble.classList.add('on');
-    bot.bubbleUntil = performance.now() + ms;
+    if (!el || !table || !bot?.t3) return;
+    table.talk(bot.t3, text, ms);
   }
   // someone at the table pipes up (a drunk table is a chatty table)
   const chatty = (p) => Math.random() < Math.min(0.95, p * (1 + drunk() * 0.4));
@@ -455,13 +541,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     return list.find((b) => b.style === pref) || pick(list);
   };
 
-  function banner(text, cls = '') {
-    const b = $('.bj-banner');
-    b.className = `bj-banner on ${cls}`;
-    b.textContent = text;
-    clearTimeout(banner.t);
-    banner.t = setTimeout(() => b.classList.remove('on'), 1900);
-  }
+  // the big news (BUST, BLACKJACK!) pops up over the middle of the table
+  const banner = (text, cls = '') => table?.banner(text, cls);
 
   const cardSnap = () => {
     sound.blip(2600, 0.02, 'square', 0.04);
@@ -479,25 +560,30 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   // ---------- the other players come and go ----------
   // (at a room's table everybody sees the regular with the same face)
   const randomLook = (base) => ({ ...DEFAULT_LOOK, skin: netMode ? BASE.skin[[...base.name].reduce((a, c) => a + c.codePointAt(0), 0) % BASE.skin.length] : pick(BASE.skin), ...base.look });
-
-  function labelFor(name, cls = '') {
-    const bubble = document.createElement('div');
-    bubble.className = 'bj-bubble bot';
-    const tag = document.createElement('div');
-    tag.className = `bj-name ${cls}`;
-    tag.textContent = name;
-    $('.bj-labels').append(bubble, tag);
-    return { bubble, tag };
+  // 🤖 somebody who's out on the floor already (your 👯 room's regulars: Big Tony at the wheel) isn't
+  // at this table as well. regulars(): their names ("Big Tony 🤖"); "Grandma" is Grandma Edna
+  function elsewhere(name) {
+    let names = [];
+    try {
+      names = regulars() || [];
+    } catch {
+      names = [];
+    }
+    return names.some((n) => {
+      const r = String(n).replace(/🤖/gu, '').trim();
+      return !!r && (name === r || name.startsWith(r + ' '));
+    });
   }
 
   function join(seat, walkIn = true, chosen = null) {
     if (!table || seat.bot || isGuests(seat) || mineAt(seat)) return;
+    // (at your own table there's always a stool left for you: four others at most, like it's always been)
+    if (!chosen && seats.filter((s) => s.bot && !s.bot.leaving).length + guests.size >= SEAT_ANGLES.length - 1) return;
     const used = new Set(seats.map((s) => s.bot?.name));
-    const who = chosen || pick(REGULARS.filter((r) => !used.has(r.name)));
+    const who = chosen || pick(REGULARS.filter((r) => !used.has(r.name) && !elsewhere(r.name)));
     if (!who) return;
     const bot = { ...who, deg: seat.deg, ready: !walkIn, rounds: 0, hand: null, result: '' };
-    bot.t3 = table.addBot(randomLook(who), seat.deg, walkIn);
-    Object.assign(bot, labelFor(who.name));
+    bot.t3 = table.addBot(randomLook(who), seat.deg, walkIn, who.name);
     seat.bot = bot;
     if (walkIn) {
       const check = () => {
@@ -506,7 +592,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
         bot.ready = true;
         botSay(bot, who.lines.hi, 3000);
         if (Math.random() < 0.5) setTimeout(() => say('join'), 1400);
-        renderLabels();
+        renderTotals();
       };
       check();
     }
@@ -520,8 +606,6 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     setTimeout(() => {
       if (!table) return;
       table.removeBot(bot.t3).then(() => {
-        bot.bubble?.remove();
-        bot.tag?.remove();
         if (seat.bot === bot) seat.bot = null;
       });
     }, 900);
@@ -536,12 +620,28 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   // their cards and their bet on the felt in front of it.
   const guests = new Map(); // friend → { seat, seen, name, shown }
   const isGuests = (seat) => [...guests.values()].some((g) => g.seat === seat);
-  function guestSeat(key, game = null, name = 'A friend') {
+  function guestSeat(key, game = null, name = 'A friend', regular = false) {
     if (!table) return null; // (closing)
     if (netMode) {
       // at a room's table the dealer knows who's on which stool
       const s = net?.seats.find((x) => x.who === key);
-      return s ? { ...table.seatFor(s.seat), free: true } : null;
+      if (s || !regular || !net) return s ? { ...table.seatFor(s.seat), free: true } : null;
+      // 🤖 a regular off the floor who plays cards (Marco): a stool the dealer's got nobody on, the
+      // same one in every browser; somebody sits down on it and he shifts along
+      const now = performance.now();
+      for (const [k, r] of netRegs) if (now - r.seen > 2000) netRegs.delete(k);
+      const used = new Set(net.seats.map((x) => x.seat));
+      if (sat()) used.add(myDeg);
+      let r = netRegs.get(key);
+      if (r && used.has(r.deg)) netRegs.delete(key), (r = null);
+      if (!r) {
+        const deg = [-82, 82, -60, 60, 0].find((d) => !used.has(d) && ![...netRegs.values()].some((x) => x.deg === d));
+        if (deg === undefined) return null; // (a full table: he's off having a look round)
+        netRegs.set(key, (r = { deg }));
+      }
+      r.seen = now;
+      r.name = name;
+      return { ...table.seatFor(r.deg), free: true };
     }
     const now = performance.now();
     for (const [k, g] of guests) if (now - g.seen > 2000) guestGone(k); // gone without a word
@@ -551,7 +651,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     if (want && g && g.seat !== want) guestGone(key), (g = null);
     if (!g && want) guests.set(key, (g = { seat: want, seen: now }));
     if (!g) {
-      const open = seats.filter((s) => !isGuests(s));
+      const open = seats.filter((s) => !isGuests(s) && !mineAt(s)); // (not the stool you're on)
       const seat = open.find((s) => !s.bot) || open.find((s) => s.bot.leaving) || open.find((s) => phase === 'bet' || !s.bot.hand) || open[0];
       if (!seat) return null; // more friends than stools
       guests.set(key, (g = { seat, seen: now }));
@@ -584,7 +684,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     netMode
       ? seats.map((s) => {
           const x = net?.seats.find((y) => y.seat === s.deg);
-          return { at: stoolAt(s.deg), key: s.deg, taken: x && (x.who !== netId || !netId) ? x.npc || (x.who ? friendName(x.who) : 'Somebody') : null };
+          const reg = [...netRegs.values()].find((r) => r.deg === s.deg);
+          return { at: stoolAt(s.deg), key: s.deg, taken: x && (x.who !== netId || !netId) ? x.npc || (x.who ? friendName(x.who) : 'Somebody') : reg?.name || null };
         })
       : seats.map((s) => ({
       at: stoolAt(s.deg),
@@ -619,7 +720,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     if (!table || phase !== 'bet' || netMode) return; // (a room's regulars are the room's)
     for (const seat of seats) {
       const b = seat.bot;
-      if (b && b.ready && !b.leaving && b.rounds >= 2 && Math.random() < pLeave) leave(seat);
+      if (b && b.ready && !b.leaving && elsewhere(b.name)) leave(seat); // (they're wanted out on the floor)
+      else if (b && b.ready && !b.leaving && b.rounds >= 2 && Math.random() < pLeave) leave(seat);
       else if (!b && Math.random() < pJoin) join(seat);
     }
   }
@@ -627,30 +729,33 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   // ---------- the waiter: a free drink now and then ----------
   function waiterVisit() {
     if (!table || !booze || visitors.some((v) => v.kind === 'waiter') || phase === 'escort') return;
-    const t3 = table.addPerson({ ...DEFAULT_LOOK, skin: pick(BASE.skin), ...WAITER_LOOK }, WAITER_DOOR, WAITER_SPOT, 0);
-    const v = { kind: 'waiter', name: 'Waiter', t3, ...labelFor('Waiter', 'staff') };
+    const t3 = table.addPerson(waiterLook(), WAITER_DOOR, WAITER_SPOT, 0, { name: 'Waiter' });
+    const v = { kind: 'waiter', name: 'Waiter', t3 };
     visitors.push(v);
     t3.arrived.then(() => {
       if (!table || v.gone) return;
       botSay(v, pick(['Free drink? On the house! 🍸', 'Something to drink, champ?', 'Compliments of the casino! 🍸']), 7500);
-      v.offer = document.createElement('div');
-      v.offer.className = 'bj-offer';
-      v.offer.innerHTML = '<button type="button" class="btn gold" data-drink="yes">🍸 Yes please</button><button type="button" class="btn" data-drink="no">No thanks</button>';
-      $('.bj-labels').append(v.offer);
+      // yes or no: two buttons on the rail's touch screen, in front of you
+      v.offer = true;
+      renderOffer();
       v.leaveTimer = setTimeout(() => waiterLeave(v, 'Suit yourself!'), 8000);
     });
   }
   function waiterLeave(v, line) {
     if (!table || v.gone) return;
     v.gone = true;
+    v.offer = false;
     clearTimeout(v.leaveTimer);
-    v.offer?.remove();
+    renderOffer();
     if (line) botSay(v, line, 1800);
     table.sendAway(v.t3, WAITER_DOOR).then(() => {
-      v.bubble.remove();
-      v.tag.remove();
       visitors = visitors.filter((x) => x !== v);
     });
+  }
+  const offering = () => visitors.find((x) => x.kind === 'waiter' && x.offer && !x.gone);
+  function renderOffer() {
+    const o = el && $('.bj-offer');
+    if (o) o.hidden = !offering();
   }
 
   // ---------- the pit boss: you've been counting cards ----------
@@ -658,8 +763,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     if (!table) return;
     phase = 'escort';
     render();
-    const t3 = table.addPerson({ ...DEFAULT_LOOK, skin: pick(BASE.skin), ...PIT_BOSS_LOOK }, BOSS_DOOR, BOSS_SPOT, 0);
-    const v = { kind: 'boss', name: 'Pit Boss', t3, ...labelFor('Pit Boss', 'staff boss') };
+    const t3 = table.addPerson(bossLook(), BOSS_DOOR, BOSS_SPOT, 0, { name: 'Pit Boss', cls: 'boss' });
+    const v = { kind: 'boss', name: 'Pit Boss', t3 };
     visitors.push(v);
     say('', 'Uh oh.');
     await t3.arrived;
@@ -674,13 +779,30 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     table.gesture('wave', 3);
     say('', 'Bye bye now. 👋');
     await wait(3000);
+    if (!table) return;
     emit('blackjack', { type: 'counted' });
     bannedUntil = Date.now() + BAN_MS;
-    close(true);
     toast('🚨 The pit boss walked you back to roulette. No blackjack for 90 seconds. (Were you counting cards?)');
+    // on its own, the table just goes. In the casino it stays where it is: he walks you out, and
+    // the rope's up across the archway till the 90 seconds are up (main.js gate: no nagging toasts
+    // from the other end of the casino, just the reason, at the rope)
+    if (!table.wing) return close(true);
+    phase = 'bet';
+    render();
+    table.sendAway(t3, BOSS_DOOR).then(() => (visitors = visitors.filter((x) => x !== v)));
+    escorted?.();
   }
 
   // ---------- rendering the HTML chrome ----------
+  // Just the balance on the rail, kept up with whatever you win or lose out in the casino (main.js
+  // render()): the table's set up behind the loading curtain, and the rail held the old figure till
+  // you sat down
+  function showBalance() {
+    if (!el) return;
+    const b = $('.bj-bal');
+    const text = money(getBalance());
+    if (b && b.textContent !== text) b.textContent = text;
+  }
   function render() {
     if (!el) return;
     if (netMode) return renderNet();
@@ -722,7 +844,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
       acts.innerHTML = `<span class="bj-q">${turn}</span>`;
     }
     renderHeat();
-    renderLabels();
+    renderOffer();
+    renderTotals();
     playItOut();
   }
 
@@ -764,7 +887,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     const c = el.querySelector('.bj-clock');
     if (c) c.textContent = ` ${Math.max(0, Math.ceil((netEnds - performance.now()) / 1000))}s`;
     renderHeat();
-    renderLabels();
+    renderOffer();
+    renderTotals();
   }
 
   // ---------- you got up mid-hand (world.js standUp): you stand, no insurance, the round plays out ----------
@@ -800,66 +924,25 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     return v.soft && v.total < 21 && !hideHole ? `${v.total - 10} / ${v.total}` : String(v.total);
   }
 
-  function renderLabels() {
-    if (!el) return;
-    const labels = $('.bj-labels');
+  // the hands' totals, on little signs on the felt by the cards (blackjack3d.js)
+  function renderTotals() {
+    if (!el || !table) return;
     const items = [];
-    if (dealer.cards.length) items.push({ key: 'dealer', text: totalText(dealer.cards, !!dealer.hole), at: SPOTS.dealer(Math.max(0, dealer.cards.length - 1) / 2), dz: -0.55 });
+    const near = (v, dz) => v.add({ x: 0, y: 0.1, z: dz });
+    if (dealer.cards.length) items.push({ key: 'dealer', text: totalText(dealer.cards, !!dealer.hole), at: near(SPOTS.dealer(Math.max(0, dealer.cards.length - 1) / 2), -0.55) });
     hands.forEach((h, i) => {
       if (!h.cards.length) return;
       const text = h.surrendered ? 'SURRENDER' : totalText(h.cards, false, h.fromSplit) + (h.doubled ? ' ×2' : '');
-      items.push({ key: 'h' + i, text, at: SPOTS.hand(i, hands.length, (h.cards.length - 1) / 2), dz: 0.52, on: phase === 'play' && i === active && hands.length > 1 });
+      items.push({ key: 'h' + i, text, at: near(SPOTS.hand(i, hands.length, (h.cards.length - 1) / 2), 0.52), on: phase === 'play' && i === active && hands.length > 1 });
     });
-    for (const f of netFriends) items.push({ key: 'f' + f.deg, text: f.result || totalText(f.cards, false), at: SPOTS.seatCard(f.deg, (f.cards.length - 1) / 2), dz: 0.45, on: f.turn, small: true });
+    for (const f of netFriends) items.push({ key: 'f' + f.deg, text: f.result || totalText(f.cards, false), at: near(SPOTS.seatCard(f.deg, (f.cards.length - 1) / 2), 0.45), on: f.turn, small: true });
     for (const b of seated()) {
       if (!b.hand?.cards.length) continue;
       const text = b.result || totalText(b.hand.cards, false) + (b.hand.doubled ? ' ×2' : '');
-      items.push({ key: 'b' + b.deg, text, at: SPOTS.seatCard(b.deg, (b.hand.cards.length - 1) / 2), dz: 0.45, on: b.turn, small: true });
+      items.push({ key: 'b' + b.deg, text, at: near(SPOTS.seatCard(b.deg, (b.hand.cards.length - 1) / 2), 0.45), on: b.turn, small: true });
     }
-    labels.querySelectorAll('.bj-total').forEach((n) => n.remove());
-    labels.insertAdjacentHTML(
-      'afterbegin',
-      items
-        .map((it) => {
-          const cls = it.text === 'BUST' || it.text.startsWith('−') || it.text === 'SURRENDER' ? ' bust' : it.text === 'BLACKJACK' || it.text.startsWith('+') ? ' bj' : '';
-          return `<span class="bj-total${it.on ? ' on' : ''}${it.small ? ' small' : ''}${cls}" data-k="${it.key}">${it.text}</span>`;
-        })
-        .join('')
-    );
-    labels._items = items;
-    placeLabels();
-  }
-
-  function placeLabels() {
-    if (!el || !table) return;
-    const labels = $('.bj-labels');
-    (labels._items || []).forEach((it) => {
-      const node = labels.querySelector(`[data-k="${it.key}"]`);
-      if (!node) return;
-      const p = table.screen(it.at.clone().setZ(it.at.z + it.dz));
-      node.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
-    });
-    const now = performance.now();
-    const b = $('.bj-bubble.dealer');
-    if (b.classList.contains('on')) {
-      if (now > bubbleUntil) b.classList.remove('on');
-      const p = table.screen(table.dealerHead());
-      b.style.transform = `translate(${p.x}px, ${Math.max(b.offsetHeight + 8, p.y)}px) translate(-50%, -100%)`; // not over the top bar
-    }
-    const w = el.clientWidth;
-    const people = [...seats.map((s) => s.bot).filter((x) => x?.t3), ...visitors];
-    for (const who of people) {
-      const head = table.screen(table.botHead(who.t3));
-      // people at the edge of the screen: keep their name and words inside it
-      const x = Math.min(w - 70, Math.max(70, head.x));
-      const bx = Math.min(w - 110, Math.max(110, head.x));
-      who.tag.style.transform = `translate(${x}px, ${head.y}px) translate(-50%, -100%)`;
-      if (who.bubble.classList.contains('on')) {
-        if (now > who.bubbleUntil) who.bubble.classList.remove('on');
-        who.bubble.style.transform = `translate(${bx}px, ${head.y - 26}px) translate(-50%, -100%)`;
-      }
-      if (who.offer) who.offer.style.transform = `translate(${bx}px, ${head.y + 8}px) translate(-50%, 0)`;
-    }
+    for (const it of items) it.cls = it.text === 'BUST' || it.text.startsWith('−') || it.text === 'SURRENDER' ? 'bust' : it.text === 'BLACKJACK' || it.text.startsWith('+') ? 'bj' : '';
+    table.setTotals(items);
   }
 
   // ---------- dealing ----------
@@ -888,7 +971,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
       dealer.entries.push(entry);
       if (!faceUp) dealer.hole = card;
     } else if (typeof target === 'number') hands[target].entries.push(entry);
-    renderLabels();
+    renderTotals();
     return card;
   }
 
@@ -903,6 +986,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
   // ---------- a round ----------
   async function startRound() {
     if (phase !== 'bet' || !bet) return;
+    if (Date.now() < bannedUntil) return toast('🚨 The pit boss is watching. No more hands for you tonight. Well, for a bit.');
     const total = bet * nHands + side.pairs + side.trips;
     if (bet < T.min) return toast(`This table's minimum is ${money(T.min)} a hand.`);
     if (total > getBalance()) return toast(`That's ${money(total)} and you have ${money(getBalance())}. The dealer can count, unfortunately.`);
@@ -1070,7 +1154,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     for (const b of list) {
       if (!table) return;
       b.turn = true;
-      renderLabels();
+      renderTotals();
       await wait(350);
       if (isBlackjack(b.hand.cards)) {
         botSay(b, pick(BOT_TALK.bj));
@@ -1105,7 +1189,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
         }
       }
       b.turn = false;
-      renderLabels();
+      renderTotals();
     }
     phase = was;
   }
@@ -1117,7 +1201,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     await table.flip(entry);
     if (dealer.hole) count += hiLo(dealer.hole);
     dealer.hole = null;
-    renderLabels();
+    renderTotals();
   }
 
   // ---------- your hand(s) ----------
@@ -1235,7 +1319,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     say('surrender');
     sound.blip(400, 0.15, 'triangle', 0.06);
     phase = 'deal';
-    renderLabels();
+    renderTotals();
     return nextHand();
   }
 
@@ -1398,7 +1482,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     // the pit boss has been watching
     if (suspicion >= 3) {
       suspicion = 0;
-      setTimeout(() => el && phase === 'bet' && escort(), 1800);
+      setTimeout(() => el && phase === 'bet' && !netMode && escort(), 1800);
       return;
     }
     setTimeout(() => churn(), 2600);
@@ -1424,7 +1508,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     const t = e.target.closest('button');
     if (!t || !el) return;
     if (t.dataset.drink) {
-      const v = visitors.find((x) => x.kind === 'waiter');
+      const v = offering();
       if (!v) return;
       if (t.dataset.drink === 'yes') {
         const d = booze.pickDrink();
@@ -1466,10 +1550,12 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
       const h = myTurn();
       if (act === 'deal') {
         if (!bet || !netBetting()) return;
+        if (Date.now() < bannedUntil) return toast('🚨 The pit boss is watching. No more hands for you tonight. Well, for a bit.');
         if (bet < T.min) return toast(`This table's minimum is ${money(T.min)} a hand.`);
         if (bet > getBalance()) return toast(`That's ${money(bet)} and you have ${money(getBalance())}. The dealer can count, unfortunately.`);
         lastBet = bet;
         netIn = -1;
+        netPaid = 0; // (the last hand's paid for and done)
         sound.chip();
         send('bet', { amount: bet }).then((ok) => ok || ((netIn = 0), toast('🃏 Too late for that one: next hand.')));
       } else if (h && ['hit', 'stand', 'double', 'split'].includes(act)) {
@@ -1516,15 +1602,18 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
         ['Click / F', 'sit on a free stool (V: make one free)'],
         ['Mouse', 'look around'],
       ];
+    // (the waiter's at your elbow: his Yes / No is on the rail too)
+    const drink = offering() ? [['Click', '🍸 a free drink? Yes / No on the rail']] : [];
     const ph = netMode ? (myTurn() ? 'play' : netBetting() ? 'bet' : 'wait') : phase; // (a room's table: where you are in its round)
     if (ph === 'bet')
       return [
+        ...drink,
         ['Click', 'a chip on the rail: add it to your bet'],
         ['Click', 'hands · side bets · tip · Clear · Rebet'],
         ['Space', 'DEAL'],
         ['Mouse', 'look along the rail'],
       ];
-    if (ph === 'insurance') return [['Click', 'Insure, or No thanks'], ['Mouse', 'look along the rail']];
+    if (ph === 'insurance') return [['Click', 'Insure, or No thanks'], ...drink, ['Mouse', 'look along the rail']];
     if (ph === 'play')
       return [
         ['H', 'hit'],
@@ -1533,8 +1622,9 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
         ['X', 'split'],
         ['R', 'surrender'],
         ['Click', 'or the buttons on the rail'],
+        ...drink,
       ];
-    return [['Wait', ph === 'dealer' ? "the dealer's turn" : ph === 'bots' ? 'the others are playing' : 'the cards are coming'], ['Mouse', 'look around the table']];
+    return [['Wait', ph === 'dealer' ? "the dealer's turn" : ph === 'bots' ? 'the others are playing' : 'the cards are coming'], ...drink, ['Mouse', 'look around the table']];
   }
 
   /** Keys at the table: H hit, S stand, D double, X split, R surrender, Space/Enter deal, Esc leave. (P is your phone.) */
@@ -1566,16 +1656,16 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
 
   function open() {
     if (el) return;
-    if (Date.now() < bannedUntil) return toast(`🚨 The pit boss is still watching the door. Try again in ${Math.ceil((bannedUntil - Date.now()) / 1000)} seconds.`);
+    // banned: in the casino the rope at the archway says so (main.js gate), so not a word here
+    if (Date.now() < bannedUntil) return inWorld() ? undefined : toast(`🚨 The pit boss is still watching the door. Try again in ${Math.ceil((bannedUntil - Date.now()) / 1000)} seconds.`);
     T = highLimit?.() ? TABLES.highlimit : TABLES.classic;
     el = document.createElement('div');
     el.className = `bj${T === TABLES.highlimit ? ' high-limit' : ''}`;
     el.innerHTML = `
       <div class="bj-stage"></div>
       <div class="bj-title"><b>🂡 ${T.name}</b><small>${T.sub}</small><span class="bj-heat"></span></div>
-      <div class="bj-labels"><div class="bj-bubble dealer"></div></div>
-      <div class="bj-banner"></div>
       <div class="bj-bar">
+        <div class="bj-offer" hidden><span class="bj-q">🍸 The waiter: a free drink?</span><button type="button" class="btn gold" data-drink="yes">🍸 Yes please</button><button type="button" class="btn" data-drink="no">No thanks</button></div>
         <div class="bj-money"><span>Balance <b class="bj-bal"></b></span><span>Bet <b class="bj-bet"></b></span></div>
         <div class="bj-chips">${T.chips.map((v) => `<button type="button" class="bj-chip pchip c${v}" data-chip="${v}" aria-label="Add ${money(v)}">${v >= 1000 ? v / 1000 + 'K' : v}</button>`).join('')}</div>
         <div class="bj-extras"></div>
@@ -1586,10 +1676,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     fitTop();
     addEventListener('resize', fitTop);
     onOpen?.();
-    table = new BlackjackTable($('.bj-stage'), { highLimit: T === TABLES.highlimit });
-    // in the casino (world.js) the view's only final once it's drawn: label from that
-    if (table.wing) (table.afterRender ??= []).push(() => placeLabels());
-    else table.onFrame = () => placeLabels();
+    table = new BlackjackTable($('.bj-stage'), { highLimit: T === TABLES.highlimit, min: T.min, dealerName: T.dealer });
     // 👯 a friend sat at this table in their own game: which stool they're on in yours (others3d.js)
     table.guestSeat = guestSeat;
     table.guestGone = guestGone;
@@ -1597,11 +1684,18 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     table.takeSeat = setSeat;
     myDeg = 0;
     table.controls = controls; // (the controls card in the corner reads this)
-    // 👯 in a room, this is the room's table: its server deals, and its regulars sit here (sync)
-    netMode = !!table.wing && !!online()?.myId?.();
+    // 👯 in a room, this is the room's table: its server deals, and its regulars sit here (sync). Not
+    // in one yet (it's opened behind the loading curtain): relink() turns it into the room's later
+    linked = linkWanted();
+    linkLost = 0;
+    netMode = !!linked;
     netSeen = false;
     netActs = '';
     shown = { round: 0, cards: new Map(), stacks: new Map(), swept: 0 };
+    netRegs.clear();
+    // 👔 everyone who might walk up later, tried on while the browser's idle: their shaders are
+    // ready before they are (the pit boss and the waiter first)
+    table.wardrobe([bossLook(), waiterLook(), ...REGULARS.map(randomLook)]);
     view3d = immerse(table, el, {
       // 🚶 walk up to the table and sit on the free stool (the gold one): the game's view is you, sat
       // there, and the table's controls are built into the rail in front of you
@@ -1646,6 +1740,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
       netTimer = setInterval(netWatch, 500);
       sync(net, netId); // (whatever's on the felt already)
     }
+    linkTimer = setInterval(relink, 500); // (a room joined or left with the table open)
     const nextWaiter = () => (waiterTimer = setTimeout(() => (waiterVisit(), nextWaiter()), 35000 + Math.random() * 35000));
     nextWaiter();
     sound.blip(660, 0.08, 'triangle', 0.08);
@@ -1662,6 +1757,9 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
       netBusy = false;
       netFriends = [];
     }
+    clearInterval(linkTimer);
+    linked = 0;
+    linkLost = 0;
     const dying = el;
     const t = table;
     life++;
@@ -1687,16 +1785,31 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     }, 350);
   }
 
+  // 🧪 from the console: casino.blackjack.suspect() and the pit boss comes over at the end of your
+  // next hand (or this one), as if you'd been counting; .phase and .table to look at
+  (window.casino ??= {}).blackjack = {
+    suspect: () => ((suspicion = Math.max(suspicion, 3.25)), 'The pit boss is watching. Finish a hand.'),
+    get phase() {
+      return phase;
+    },
+    get table() {
+      return table;
+    },
+  };
+
   return {
     open,
     close,
     key,
     isOpen: () => !!el,
+    /** 🚨 seconds left of the pit boss's ban (0: you're welcome back) */
+    banned: () => Math.max(0, Math.ceil((bannedUntil - Date.now()) / 1000)),
     /** mid-hand (or being walked out): you can't leave yet */
     busy: () => !!el && (netMode ? myLive() : phase !== 'bet'),
     /** 👯 the room's table (online.js): null when you're not in a room */
     sync,
     refresh: render,
+    showBalance,
     shared,
     /** 💥 brawl.js: the regulars sat here between hands. Punched, they're cross; shot at, they're gone */
     people: () =>

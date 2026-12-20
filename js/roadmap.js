@@ -24,8 +24,8 @@ const MAYBES = [
   ['📉', 'Fake stock ticker of your net worth, with dramatic crash sounds', 'LIVE ✅'],
   ['🌙', 'Night mode, even though casinos famously have no clocks or windows', 'ironic'],
   ['🔁', 'Martingale button: doubles your bet after every loss until the heat death of the universe', 'LIVE ✅'],
-  ['🎤', 'Hype announcer who screams "HE\'S ON FIRE" after two wins in a row', 'LIVE ✅'],
-  ['🐋', 'Whale mode: 10× bigger chips and a velvet rope around the table', 'LIVE ✅'],
+  ['🎤', 'Hype announcer who screams "YOU\'RE ON FIRE" after three wins in a row (and the wheel catches fire)', 'LIVE ✅'],
+  ['🐋', 'Whale mode: an inflatable whale bobbing behind the wheel, $1,000 a spin minimum, ×2 XP', 'LIVE ✅'],
   ['🛸', 'Alien abduction: a UFO beams your chips away (it\'s in the T&Cs)', 'LIVE ✅'],
   ['🎮', 'Controller support, because roulette on a gamepad is how nature intended', 'maybe'],
   ['🥚', 'Easter eggs we will absolutely forget where we hid', 'already lost'],
@@ -33,22 +33,29 @@ const MAYBES = [
 
 // 🆕 What's new: one entry per update, newest first (the newest opens by itself). Add new ones on top.
 const UPDATES = [
-  { v: '2.8', name: 'Same Table', date: 'Dec 18, 2026', items: [
+  { v: '2.9', name: 'Same Table', date: 'Dec 18, 2026', items: [
     ['🃏', "Blackjack with friends is one game now: one dealer, one shoe, the same regulars, everyone's hands in turn. No more parallel universes."],
     ['🎡', "Your friends' roulette chips are on the table, in their colour. Now you know who bet the rent on 17."],
     ['🐉', 'Dragon Rush runs smoother (no freeze walking up, no hitch on a rare symbol) and got a new carpet. The old one has been dealt with.'],
   ] },
-  { v: '2.7', name: 'Pull Up A Stool', date: 'Dec 18, 2026', items: [
+  { v: '2.8', name: 'Pull Up A Stool', date: 'Dec 18, 2026', items: [
     ['🃏', 'Blackjack: sit on any free stool, right next to your friends. You see their cards and their chips, they see yours. Someone on the stool you want? Punch them. They will leave.'],
     ['🐉', "A friend on Dragon Rush: the reels show what they're getting. On the bull: there they are. And then there they aren't."],
     ['👊', 'You see your friends throw their punches now, hit or miss.'],
     ['🎥', 'Press B to see yourself from behind. Sit down at anything and you are back in your own eyes.'],
     ['🎰', "The pit tables on the floor have people at them now, playing their own hands. Not your table. Don't ask."],
   ] },
-  { v: '2.6', name: 'Bar Fight', date: 'Dec 17, 2026', items: [
+  { v: '2.7', name: 'Bar Fight', date: 'Dec 17, 2026', items: [
     ['👊', 'Press V to punch whoever is in front of you. Friends, the waiter, the regulars at blackjack. Everyone has an opinion about it.'],
     ['🔫', 'Somewhere in this casino there is a golden revolver. Four bullets. Then it is gone for fifteen minutes. We are not telling you where.'],
     ['💀', 'Get knocked out and the casino says something stupid, then you wake up at the roulette table. Your bet comes back. Your dignity does not.'],
+  ] },
+  { v: '2.6', name: 'Come On In', date: 'Dec 17, 2026', items: [
+    ['🚶', 'The whole casino, in first person: walk the floor with WASD and the mouse, and every game is a real room off the hall. No more loading screens, no more floating menus.'],
+    ['🪑', 'Sit on a stool at blackjack, sit at the Dragon Rush cabinet, stand at your end of the beer pong table, pay at the booth and climb on the bull. F sits you down, F again gets you up.'],
+    ['🧍', 'You have a body now. Look down. Those are your shoes. Your arms drop when the phone comes out.'],
+    ['👯', 'Friends in your 👯 room walk around the casino with you, name tags and all, and sit beside you at the table.'],
+    ['🎛️', 'The controls card (top right) always says what your keys do, and how to get up from whatever you sat down at.'],
   ] },
   { v: '2.5', name: 'Brain Rot', date: 'Dec 17, 2026', items: [
     ['🌀', 'Rot: an endless feed of very short, very stupid clips on your phone, in 3D. Dave learns a dance, Grandma unboxes a crown, a goat headbutts Preston into orbit, storytime with a goat running underneath. Swipe for the next one. You will.'],
@@ -91,7 +98,7 @@ const UPDATES = [
     ['🔁', 'The Martingale button, plus dumber systems in the store. Grandma will unplug it.'],
     ['🐔', 'Chicken Mode: the ball is a rubber chicken. Pays the same. Sounds worse.'],
     ['📉', '$YOU on the Fake Stock Exchange, the circuit breaker, and the Leaderboard of Shame.'],
-    ['🕹️', 'Arcade: whack-a-Dave and Stack the House, on your phone.'],
+    ['🕹️', 'Arcade: whack-a-Dave and Stack the House, two real cabinets in a little neon room by the cashier\'s cage.'],
     ['🔧', "Fixed: your phone's screen stays on your phone now."],
   ] },
   { v: '1.9', name: 'Dating Life', date: 'Sep 25, 2026', items: [

@@ -439,20 +439,27 @@ export function buildScenery(scene, renderer) {
   scene.add(floor);
 
   // warm light pooling on the carpet under the pit, the aisles and the banks: glows painted on it,
-  // not lights (a point light is paid for by every surface in the hall, every frame)
+  // not lights (a point light is paid for by every surface in the hall, every frame). All of them
+  // one mesh, their colours in its vertices: one draw, not one a pool
   const poolDot = softDot();
-  [
+  const pools = [
     [0xffa040, 0, -19, 80], [0xff9030, -48, -8, 64], [0xff9a40, 48, -8, 64], [0xffb050, 0, 38, 70],
     [0xff8a40, -80, -36, 56], [0xffa860, 80, -34, 56], [0xff9a50, 84, 30, 52], [0xffa050, -10, 45, 44], [0xffa050, -76, 28, 44],
-  ].forEach(([col, x, z, s]) => {
-    const pool = new THREE.Mesh(
-      new THREE.PlaneGeometry(s, s),
-      new THREE.MeshBasicMaterial({ map: poolDot, color: col, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false })
-    );
-    pool.rotation.x = -Math.PI / 2;
-    pool.position.set(x, FLOOR_Y + 0.04, z);
-    scene.add(pool);
+  ].map(([col, x, z, s]) => {
+    const g = new THREE.PlaneGeometry(s, s).rotateX(-Math.PI / 2).translate(x, FLOOR_Y + 0.04, z);
+    const c = new THREE.Color(col);
+    const rgb = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i < rgb.length; i += 3) c.toArray(rgb, i);
+    g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    return g;
   });
+  scene.add(
+    new THREE.Mesh(
+      mergeGeometries(pools, false),
+      new THREE.MeshBasicMaterial({ map: poolDot, vertexColors: true, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false })
+    )
+  );
+  pools.forEach((g) => g.dispose());
   // coloured rim lights on the table
   const rimL = new THREE.PointLight(0xff3d9a, 22, 22, 1.5);
   rimL.position.set(-10, 3, -6);

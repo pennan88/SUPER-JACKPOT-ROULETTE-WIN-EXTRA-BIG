@@ -10,7 +10,8 @@ import { PongRoom, STAND_SPOT, STAND_Z } from './pong3d.js';
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
 import { immerse } from './room3d.js';
-import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel, AIM_X } from './pong-math.js';
+import { standUp } from './world.js';
+import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel, nearestCup, AIM_X } from './pong-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -67,6 +68,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   const ptr = { x: 0, y: 0 }; // where that wants your hand: -1 … 1 across, -1 … 1 down … up
   const hand = { x: 0, y: 0, vx: 0, vy: 0 }; // where your hand actually is (it gets there, eventually)
   let cursor = ''; // the stage's cursor: none while the hand IS the cursor (free mouse only)
+  let drawn = ''; // the phase the board last showed
   let thrown = store.get('fr.pong', { throws: 0 }).throws;
   let timers = [];
   let met = false;
@@ -101,6 +103,15 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   }
 
   // ---------- 🖥️ the scoreboard and the bar ----------
+  // Just the balance on the board, kept up with whatever you win or lose out in the casino (main.js
+  // render()): the back room's built behind the loading curtain, long before you walk in, and the
+  // board said $1,000 till you racked em up
+  function showBalance() {
+    if (!el) return;
+    const b = $('.pg-bal');
+    const text = money(getBalance());
+    if (b && b.textContent !== text) b.textContent = text;
+  }
   function render() {
     if (!el) return;
     $('.pg-bal').textContent = money(getBalance());
@@ -110,13 +121,14 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     $('.pg-dave').textContent = '🥤'.repeat(cups.dave.length) || '—';
     $('.pg-dlevel').textContent = ['😐 sober-ish', '🙂 warming up', '😎 IN THE ZONE', '🥴 …what zone', '🤪 gone'][dLevel()];
     $('.pg-score').hidden = phase === 'bet';
+    drawn = phase;
     $('.pg-phase').textContent =
       phase === 'bet' ? 'Bet, then rack em up' :
       phase === 'you' ? (matchMedia('(pointer: coarse)').matches ? 'Your throw: touch to aim, pull down, let go' : 'Your throw: the mouse moves your hand · hold, pull back, flick & let go (or ←→↑↓ + Space)') :
       phase === 'dave' ? "Dave's throw…" : phase === 'offer' ? 'Double or nothing?' : '';
     $('.pg-actions').innerHTML =
       phase === 'bet'
-        ? `<button type="button" class="btn" data-act="leave">🚪 Back to the bar</button>
+        ? `<button type="button" class="btn" data-act="leave">${room?.wing ? '🚶 Step back' : '🚪 Back to the bar'}</button>
            <button type="button" class="btn" data-act="clear" ${bet ? '' : 'disabled'}>Clear</button>
            <button type="button" class="btn gold pg-go" data-act="play" ${bet ? '' : 'disabled'}>🍺 RACK EM UP</button>`
         : phase === 'offer'
@@ -222,6 +234,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
       if (inside && !wasInside) greet();
       wasInside = inside;
     }
+    // the board on the stand says whose throw it is, every frame it's in view: never a turn behind
+    if (drawn !== phase) render();
     steer(dt);
     const aiming = phase === 'you' && room.atTable;
     setCursor(aiming && !elsewhere() && !locked());
@@ -295,7 +309,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     const hit = cups[target][sim.sunk];
     removeCup(target, sim.sunk);
     if (n === 2) {
-      const near = cups[target].reduce((b, c, i) => (Math.hypot(c.x - hit.x, c.z - hit.z) < Math.hypot(cups[target][b].x - hit.x, cups[target][b].z - hit.z) ? i : b), 0);
+      const near = nearestCup(cups[target], hit);
       later(350, () => removeCup(target, near));
       banner('BOUNCE! ×2', 'win');
       if (who === 'you') emit('pong', { type: 'bounce' });
@@ -436,7 +450,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     const act = t.dataset.act;
     if (act === 'clear') bet = 0;
     else if (act === 'play') return start();
-    else if (act === 'leave') return close();
+    else if (act === 'leave') return leave();
     else if (act === 'rerack') return rerack();
     else if (act === 'take' && phase === 'offer') {
       timers.forEach(clearTimeout);
@@ -573,7 +587,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     } else if (k === 'KeyR') rerack();
     else if (k === 'Escape' && phase === 'bet') {
       e.preventDefault();
-      close();
+      leave();
     }
   }
 
@@ -672,6 +686,14 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     met = true;
   }
 
+  // 🚪 done with Dave for now. Standalone that's out the door; in the casino the back room's a real
+  // room you're stood in, so it stays put round you: you just step back from your end of the table
+  function leave() {
+    if (!el || phase !== 'bet') return;
+    if (!room?.wing) return close();
+    if (room.wing.sitting) standUp();
+  }
+
   function close(force = false) {
     if (!el || (phase !== 'bet' && !force)) return;
     const dying = el;
@@ -707,6 +729,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     /** mid-game: you can't leave yet (Dave would drink your beer) */
     busy: () => !!el && phase !== 'bet',
     refresh: render,
+    showBalance,
     pause: () => (room?.pause(), onCancel()),
     resume: () => room?.resume(),
   };

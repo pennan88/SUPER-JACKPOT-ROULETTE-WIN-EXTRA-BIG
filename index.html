@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SUPER JACKPOT ROULETTE WIN EXTRA BIG</title>
+  <!-- the tab's icon, right here (no favicon.ico to go looking for: that was a 404 on every load) -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B0%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Cinzel:wght@400;600;800;900&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
@@ -124,6 +126,9 @@
     .ld-out { pointer-events: none; background-color: transparent; }
     .ld-out > :not(.ld-coin) { animation: ld-gone 0.7s ease-in forwards; }
     .ld-out > .ld-stage { animation: ld-zoom 0.75s cubic-bezier(0.5, 0, 0.9, 0.6) forwards; }
+    /* (the rays go at once, under the flash: a spinning, masked, blended layer three screens wide
+       is a lot for the GPU to keep drawing while it's showing you the casino for the first time) */
+    .ld-out > .ld-rays { display: none; }
     .ld-out::before {
       content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
       background: radial-gradient(circle at 50% 45%, #fff4d6, rgba(255, 210, 63, 0.7) 30%, transparent 70%);
@@ -159,7 +164,9 @@
     @keyframes ld-pulse { 50% { scale: 1.06; box-shadow: 0 0 0 3px #5a0428, 0 0 0 5px #fff3b0, 0 12px 30px rgba(0, 0, 0, 0.6), 0 0 80px rgba(255, 210, 63, 0.95); } }
     @keyframes ld-fadein { from { opacity: 0; } }
     @keyframes ld-gone { to { opacity: 0; } }
-    @keyframes ld-zoom { to { scale: 1.8; opacity: 0; filter: blur(8px); } }
+    /* (no blur on the way out: a blur that changes every frame is redrawn every frame, by the GPU
+       that's drawing the casino you've just walked into) */
+    @keyframes ld-zoom { to { scale: 1.8; opacity: 0; } }
     @keyframes ld-flash { from { opacity: 0.95; } to { opacity: 0; } }
     @keyframes ld-fly {
       from { transform: translate(0, 0) rotate(0) scale(0.3); opacity: 1; }

@@ -6,7 +6,9 @@
 //                                     and `chat` [messages]: the room's last 30 on connect, then each new one
 //                                     (a snapshot: { phase, left, ago, round, n, players, feed, derby }; left and ago
 //                                     are the ms to go and the ms gone in this phase, so a browser that's late to a
-//                                     spin knows how far along the ball is)
+//                                     spin knows how far along the ball is. A 🤖 regular is a player with bot: true
+//                                     and walk: null, or { seed, ms, ago } while they're off for a stroll round the
+//                                     floor: js/others3d.js walks them, the same way in every browser)
 //   POST /rooms/CODE/state           { t, name, chips, wallet, won, place, seat, bets, news, goat, look, pos }
 //                                     (pos [x, y, z, yaw, 0 walking | 1 sat | 2 at a spot]: you, in the 3D casino)
 //   POST /rooms/CODE/spin             { t }  "I'm ready": starts the countdown, or spins if everyone is
@@ -15,6 +17,7 @@
 //   POST /rooms/CODE/chat             { t, text } say something to the room (kept in memory: the last 30, gone when the room empties)
 //   POST /rooms/CODE/hit              { t, to, kind: 'punch' | 'shot' } 💥 you hit another player (js/brawl.js): everybody
 //                                     gets a `hit` { from, to, kind } event, and the one it hit falls over in their own browser
+//                                     (a regular too: everybody's browser knocks them over, and they've got something to say)
 //   POST /rooms/CODE/bj               { t, act, seat?, amount? } 🃏 the room's blackjack table: act 'sit' (seat: a stool's
 //                                     angle), 'leave', 'bet' (amount 5…100000), 'hit', 'stand', 'double', 'split', 'kick'
 //                                     (seat: a regular's stool, between hands). The snapshot's `bj` is the table:
@@ -121,6 +124,8 @@ const SAYINGS = {
   won: ['I have a system.', 'DRINKS ARE ON ME (they are free)', 'Nobody tell my accountant.', 'This is basically a job now.', 'I can stop whenever I want. I want to win more first.'],
   lost: ['The wheel is broken.', 'It is only fake money. It is only fake money.', 'I was due. I AM due.', 'Does anyone have a spare mortgage?', 'That was my lucky number. Was.'],
   reply: ['Put it all on 17.', "Can't talk, winning it back.", 'Ha! Anyway, red is due.', 'That is what my ex said.', 'Beep boop. I mean: hello, fellow human.', 'Less typing, more betting.', 'Ask Dave. Actually, do not ask Dave.'],
+  punch: ['OW. I am telling the pit boss.', 'Hey! I was on a streak!', 'Was that about the 17 thing?', 'I felt that in my system.', 'Rude. Also, nice form.'],
+  shot: ['I am fine. It is only fake blood.', 'Tell my chips I loved them.', 'I will be back. I always come back.', 'That one is going on your tab.'],
 };
 const RED = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]); // js/wheel.js
 /** What a chip on `key` comes back as when the ball lands on n (the bets the regulars make; js/main.js has them all). */
@@ -204,7 +209,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       ago: r.phase === 'idle' ? 0 : Math.max(0, Date.now() - r.since),
       round: r.round,
       n: r.n,
-      players: [...r.players.values()].filter((p) => p.state).map((p) => ({ id: p.id, ready: p.ready, ...p.state })),
+      players: [...r.players.values()].filter((p) => p.state).map((p) => ({ id: p.id, ready: p.ready, ...p.state, ...(p.bot && { bot: true, walk: strolling(p.bot) }) })),
       feed: r.feed,
       derby: {
         phase: r.derby.phase,
@@ -258,7 +263,8 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       const { n } = r;
       r.n = null;
       phase(r, 'idle', 0);
-      for (const p of r.players.values()) if (p.bot?.likes) settle(r, p, n);
+      // (only the ones with chips down: one that's still deciding, or off for a stroll, carries on)
+      for (const p of r.players.values()) if (p.bot?.likes && p.bot.bets.length) settle(r, p, n);
     });
   }
   function maybeRoll(r) {
@@ -335,8 +341,12 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     if (seatOf(t, p)[1] || s?.who || s?.npc || s?.hands.length) return 409; // one stool each, and one person a stool
     if (!humans(t).length && ![...t.seats.values()].some((x) => x.npc)) {
       const free = [...SEATS].filter((d) => d !== deg && !t.seats.has(d));
-      const names = [...BJ_REGULARS];
-      for (let n = Math.min(free.length, bjNpcs ?? randomInt(5)); n > 0; n--) {
+      // 🤖 not the room's own regulars (Big Tony's at the wheel: he isn't at this table as well), and
+      // a stool left over for one of them who plays cards (Marco: js/others3d.js sits him on it)
+      const floor = [...r.players.values()].filter((q) => q.bot).map((q) => q.bot.name.replace(/🤖/gu, '').trim());
+      const names = BJ_REGULARS.filter(([name]) => !floor.some((f) => f && (name === f || name.startsWith(f + ' '))));
+      const cards = [...r.players.values()].filter((q) => q.bot?.place === 'blackjack').length;
+      for (let n = Math.min(free.length - cards, names.length, bjNpcs ?? randomInt(5)); n > 0; n--) {
         const [d] = free.splice(randomInt(free.length), 1);
         const [[name, bets]] = names.splice(randomInt(names.length), 1);
         t.seats.set(d, { who: null, npc: { name, bets }, bet: 0, hands: [] });
@@ -562,18 +572,35 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     const { bets } = p.bot;
     p.bot.bets = [];
     result(r, p, bets.reduce((sum, [, a]) => sum + a, 0), bets.reduce((sum, [key, a]) => sum + a * returns(key, n), 0), n);
-    soon(3, 9, () => bet(r, p));
+    soon(3, 9, () => (randomInt(4) ? bet(r, p) : stroll(r, p, bet)));
   }
   function play(r, p) {
     const staked = stake(p.bot);
     result(r, p, staked, randomInt(10) < 3 ? Math.round((staked * randomInt(15, 46)) / 10) : 0); // any machine, about 9% to the house
-    soon(6, 20, () => play(r, p));
+    soon(6, 20, () => (randomInt(5) ? play(r, p) : stroll(r, p, play)));
   }
+  // 🚶 now and then one gets up between games: a drink at the bar, a look at the cashier, a peek at
+  // the other tables, and back. Only ever with nothing on the table (so nobody's chips go walkabout),
+  // and not at it meanwhile, so nobody waits for them. Where they go is the seed's business: every
+  // browser walks them there the same way (js/others3d.js)
+  function stroll(r, p, then) {
+    p.bot.walk = { seed: randomInt(1e6), at: Date.now(), ms: randomInt(30, 51) * botMs };
+    p.bot.seat = false;
+    update(r, p, p.bot);
+    setTimeout(() => {
+      p.bot.walk = null;
+      p.bot.seat = !!p.bot.likes;
+      update(r, p, p.bot);
+      then(r, p);
+    }, p.bot.walk.ms);
+  }
+  // (sent as how long ago it started, not when: the server's clock isn't yours)
+  const strolling = (b) => (b.walk ? { seed: b.walk.seed, ms: b.walk.ms, ago: Math.max(0, Date.now() - b.walk.at) } : null);
   for (const [code, people] of Object.entries(regulars)) {
     const r = open(code);
     for (const { name, place, likes, look } of people) {
       const p = seatFor(r, `🤖 ${name}`); // not a token anybody can send
-      p.bot = { name, place, likes, look, seat: !!likes, chips: randomInt(8, 60) * 50, wallet: randomInt(100) * 25, won: 0, bets: [] };
+      p.bot = { name, place, likes, look, seat: !!likes, chips: randomInt(8, 60) * 50, wallet: randomInt(100) * 25, won: 0, bets: [], walk: null };
       update(r, p, p.bot);
       soon(1, 5, () => (likes ? bet : play)(r, p));
     }
@@ -658,10 +685,11 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
   }
   // 💥 a punch or a shot at another player: everybody hears it. Money doesn't move (the one it hit gets
   // their own bet back in their own browser); only so many shots, and only at someone who's really here
+  // (a regular's always here: they never go home)
   function hit(r, p, b) {
     const kind = b.kind === 'shot' || b.kind === 'punch' ? b.kind : null;
     const q = [...r.players.values()].find((x) => x.id === b.to);
-    if (!p.state || !kind || !q?.state || !q.res || q === p) return 400;
+    if (!p.state || !kind || !q?.state || !(q.res || q.bot) || q === p) return 400;
     const now = Date.now();
     if (now - (p.swung || 0) < SWING_GAP) return 429;
     if (kind === 'shot') {
@@ -671,6 +699,7 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
     }
     p.swung = now;
     for (const x of r.players.values()) if (x.res) send(x.res, 'hit', { from: p.id, to: q.id, kind });
+    if (q.bot) pipeUp(r, q, SAYINGS[kind]);
     return 204;
   }
 

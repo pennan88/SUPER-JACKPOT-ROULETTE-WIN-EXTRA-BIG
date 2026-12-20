@@ -1,7 +1,7 @@
 // Self-check for the 🕹️ arcade's maths: node scripts/check-arcade.mjs
 // Spot Me, Bro's payout table (average play loses, a great round wins) and Stack the House's topple maths.
 import assert from 'node:assert/strict';
-import { BONK, PRIZES, pace, popKind, prize, stackMult, tilt, toppled, swayStep, dropDelay, slideSpeed } from '../js/arcade-math.js';
+import { BONK, PRIZES, STACK, pace, popKind, prize, stackMult, tilt, toppled, swayStep, dropDelay, slideSpeed } from '../js/arcade-math.js';
 
 // a seeded random, so the check says the same thing every time
 let seed = 7;
@@ -82,6 +82,16 @@ const swing = (n) => {
 };
 assert.ok(swing(30) > swing(2), 'taller towers swing wider');
 assert.ok(dropDelay(0) === 0 && dropDelay(4) > dropDelay(1), 'drinks slow your hand');
+// the swing is part of the game, not decoration: a drop that would stand on a still tower comes down
+// once its own kick sets it swinging (SPEC bug 11: with reduced motion on, it used to just stand)
+{
+  const xs = [0, 0.4];
+  assert.ok(!toppled(xs, 0), 'it would stand, if nothing moved');
+  let st = { th: 0, om: (xs[1] - xs[0]) * STACK.kick };
+  let fell = false;
+  for (let i = 0; i < 120 && !fell; i++) fell = toppled(xs, (st = swayStep(st, 1 / 60, 1)).th);
+  assert.ok(fell, 'but its own kick brings it down');
+}
 assert.ok(slideSpeed(30) > slideSpeed(0), 'the chip slides faster up high');
 
 console.log(`arcade ok · Spot Me, Bro pays $${avg.toFixed(2)} on average play, $${great.toFixed(2)} on a great round (entry $${BONK.entry})`);

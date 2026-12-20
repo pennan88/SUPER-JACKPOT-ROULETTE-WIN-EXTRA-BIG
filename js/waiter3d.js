@@ -2,20 +2,85 @@
 // kitchen every 30 seconds, walks the floor past wherever you're standing and goes back in. Same
 // waiter as the old 2D one (drinks.js: his lines, his moods, the fake-out stop), now someone you can
 // walk up to. Click him to snatch a drink off the tray; sometimes he throws you one on his way past.
+// Order off the 🍾 menu and, for once in his life, he comes straight to you with it.
 
 import * as THREE from 'three';
 import { buildAvatar, disposeAvatar } from './avatar.js';
-import { throwDrink, WAITER_TALK } from './drinks.js';
+import { WAITER_TALK } from './drinks.js';
 import { knockOver } from './you3d.js';
 import { OUCH, say as line } from './brawl-math.js';
+import { canvasRect, world, frameHooks } from './world.js';
 
 const { LINES, CLICK_LINES, SNATCH_LINES, EMPTY_LINES, pickMode } = WAITER_TALK;
 const pick = (a) => a[(Math.random() * a.length) | 0];
 const S = 3.9; // his size: a head shorter than you
 const ARM_UP = 2.5; // his right arm, up under the tray
 // how fast each of his moods covers the floor (hall units a second)
-const SPEED = { '': 15, sprint: 42, moon: 12, tiptoe: 7, skates: 30, fired: 9 };
+const SPEED = { '': 15, sprint: 42, moon: 12, tiptoe: 7, skates: 30, fired: 9, deliver: 22 };
 const DRINKS = [0x9fdcff, 0xff7a3d, 0xff3d8b]; // martini, tiki, something pink
+const ORDER_MS = 30000; // an order he hasn't brought by now, a runner brings instead
+const SERVED = ['Your {d}. Enjoy 🍸', 'One {d}, as ordered. Miracles happen.', '{d}! Coming through! …Here.', "Your {d}. Don't tell table 7."];
+const SERVED_MANY = ['{n} drinks! Somebody\'s thirsty 🍸', '{n} drinks. I counted. Twice.', 'Your order, all {n} of it. Pace yourself.'];
+const TAB_LINE = ["It's on your tab 🧾", 'On the tab. Naturally.', "I've put it on your tab 🧾"];
+
+// ---------- ✨ things flying into your hand (a glass off his tray, the bottle girl's bottle) ----------
+// Not across the screen: through the casino, an arc from where it was to just below your eyes.
+const flights = [];
+let hooked = false;
+const _eye = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const _to = new THREE.Vector3();
+function landFlight(f) {
+  if (f.done) return;
+  f.done = true;
+  clearTimeout(f.timer);
+  f.obj.removeFromParent();
+  flights.splice(flights.indexOf(f), 1);
+  f.onLand();
+}
+function stepFlights(dt) {
+  if (!flights.length) return;
+  const cam = world().camera;
+  for (const f of [...flights]) {
+    f.t += dt / f.dur;
+    if (f.t >= 1) {
+      landFlight(f);
+      continue;
+    }
+    // your hand: a little ahead of your eyes, low and to the right (wherever you've turned since)
+    _eye.setFromMatrixPosition(cam.matrixWorld);
+    cam.getWorldDirection(_fwd);
+    _fwd.y = 0;
+    if (_fwd.lengthSq() < 1e-4) _fwd.set(0, 0, -1);
+    _fwd.normalize();
+    _to.copy(_eye).addScaledVector(_fwd, 2.6);
+    _to.x += -_fwd.z * 0.9;
+    _to.z += _fwd.x * 0.9;
+    _to.y -= 1.7;
+    const e = f.t * f.t * (3 - 2 * f.t);
+    f.obj.position.lerpVectors(f.from, _to, e);
+    f.obj.position.y += Math.sin(Math.PI * f.t) * f.arc;
+    f.obj.rotation.set(f.t * Math.PI * 2 * f.spin, f.t * 2, 0);
+  }
+}
+/**
+ * obj flies from `from` (a world point) into your hand, then onLand(). It's added to the hall's scene
+ * for the trip and taken out again (its geometry and materials stay whoever's they were).
+ */
+export function flyToYou(obj, from, onLand, { dur = 0.8, spin = 1 } = {}) {
+  const W = world();
+  if (!W) return void onLand();
+  if (!hooked) {
+    hooked = true;
+    frameHooks.push(stepFlights);
+  }
+  obj.position.copy(from);
+  W.scene.add(obj);
+  const dist = from.distanceTo(W.camera.position);
+  const f = { obj, from: from.clone(), t: 0, dur: dur + Math.min(0.6, dist / 120), spin, arc: 1.5 + Math.min(8, dist * 0.12), onLand, done: false };
+  flights.push(f);
+  f.timer = setTimeout(() => landFlight(f), f.dur * 1000 + 700); // (a hidden tab draws no frames)
+}
 
 function buildWaiter() {
   const w = buildAvatar({ skin: '#f1c27d', hair: 'short', hairColor: '#1c120c', facial: 'mustache', face: 'grin', shirt: '#ffffff', top: 'tux', neck: 'bowtie', pants: '#111111', shoes: '#0a0a0a' });
@@ -44,6 +109,19 @@ function buildWaiter() {
     tray.add(g);
     return g;
   });
+  // 🍾 a bottle, for when somebody ordered one off the menu (bottle service: he can carry a small one)
+  const bottle = new THREE.Group();
+  const green = new THREE.MeshStandardMaterial({ color: 0x1f4d2c, metalness: 0.4, roughness: 0.25 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.42, 14), green);
+  body.position.y = 0.21;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.07, 0.2, 10), green);
+  neck.position.y = 0.52;
+  const foil = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 10), new THREE.MeshStandardMaterial({ color: 0xe8c35a, metalness: 1, roughness: 0.3 }));
+  foil.position.y = 0.64;
+  bottle.add(body, neck, foil);
+  bottle.position.set(-0.05, 0.03, -0.1);
+  bottle.visible = false;
+  tray.add(bottle);
   tray.position.set(0, -1.25, 0);
   tray.rotation.z = -ARM_UP; // level, whatever his arm's doing
   w.armR.g.add(tray);
@@ -57,18 +135,20 @@ function buildWaiter() {
   towel.position.set(0.05, -0.75, 0.05);
   w.armL.g.add(towel);
   w.root.scale.setScalar(S);
-  Object.assign(w, { tray, drinks, box });
+  Object.assign(w, { tray, drinks, bottle, box });
   return w;
 }
 
 /**
  * @param wheel   the hall (its scene, camera, renderer, per-frame hook, and you: wheel.fp)
  * @param route(from, to)  waypoints across the floor that stay clear of the tables and machines
- * @param door / home  where he comes out of the kitchen ([x, z]) and walks back in
+ * @param door    where he comes out of the kitchen ([x, z]) and walks back in
  * @param floor   the hall's floor height; hall: its walls { x0, x1, z0, z1 }
- * The rest as startWaiter in drinks.js.
+ * @param canWalk () => bool: whether he can go out on the floor now (not while you're in a room)
+ * @param pickDrink () => a free drink { emoji, name, abv }; onDrink(drink): it landed in your hand
+ * @param onBusy  () => bool: you're out cold, nothing gets caught
  */
-export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () => true, onClink, pickDrink, getTarget, onDrink, onBusy = () => false }) {
+export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () => true, onClink, pickDrink, onDrink, onBusy = () => false }) {
   const w = buildWaiter();
   w.root.visible = false;
   wheel.scene.add(w.root);
@@ -94,32 +174,55 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
   let fired = false;
   let boxLap = false;
   let ko = null; // 💥 { kind, t }: somebody hit him (brawl.js)
+  let orders = []; // 🍾 what you ordered off the menu, on its way: { drink, onLand, bottle, onTab, t }
   const timers = [];
   const later = (ms, fn) => timers.push(setTimeout(fn, ms));
   const v = new THREE.Vector3();
   const you = () => wheel.fp.pos;
+  const home = () => new THREE.Vector3(door[0], 0, door[1]);
+  const flat = (p) => new THREE.Vector3(p.x, 0, p.z);
 
-  /** Where he is on screen (for the drink he throws): his tray, or his head. */
+  /** Where he is on screen (for his speech bubble). */
   function screenAt(y) {
     w.root.getWorldPosition(v);
     v.y += y;
     v.project(wheel.camera);
-    const r = wheel.renderer.domElement.getBoundingClientRect();
+    const r = canvasRect(wheel.renderer.domElement); // (kept: asked every frame, it mustn't lay the page out)
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height, behind: v.z > 1 };
+  }
+
+  /** A glass (or the bottle) off his tray, for throwing: the same meshes, at his size. */
+  function prop(kind = 'glass', i = 0) {
+    const o = (kind === 'bottle' ? w.bottle : w.drinks[i % 3]).clone();
+    o.visible = true;
+    o.scale.setScalar(S);
+    return o;
   }
 
   /** Take a glass off the tray and throw it to you. */
   function hand() {
     if (!tray || onBusy()) return false;
     tray--;
-    w.drinks[tray].visible = false;
+    const g = w.drinks[tray];
+    g.visible = false;
     served++;
     const drink = pickDrink();
-    const from = screenAt(S * 1.2);
-    const at = from.behind ? { x: innerWidth / 2, y: innerHeight * 0.3 } : from;
-    throwDrink(drink, at, getTarget(), () => onDrink(drink));
+    g.getWorldPosition(v);
+    flyToYou(prop('glass', tray), v, () => onDrink(drink));
     onClink?.();
     return true;
+  }
+
+  // the tray shows what he's carrying: three free drinks on his rounds, or your order
+  function setTray() {
+    if (lap?.deliver || orders.length) {
+      const glasses = orders.filter((o) => !o.bottle).length;
+      w.drinks.forEach((d, i) => (d.visible = i < Math.min(3, glasses)));
+      w.bottle.visible = orders.some((o) => o.bottle);
+    } else {
+      w.drinks.forEach((d, i) => (d.visible = i < tray));
+      w.bottle.visible = false;
+    }
   }
 
   // somewhere on the floor he can stand: not in a table, a machine or a wall
@@ -138,7 +241,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
   }
   // a clear spot a few steps from p, as near the direction `around` as there is (and not `not`)
   function spot(p, around, not = null) {
-    for (const r of [8, 11, 15, 20]) {
+    for (const r of [8, 11, 15, 20, 26]) {
       for (let k = 0; k < 19; k++) {
         const a = around + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.35;
         const x = p.x + Math.sin(a) * r;
@@ -148,37 +251,83 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     }
     return null;
   }
+  // the way to you, stopping `short` before you: for when there's no clear spot beside you at all
+  // (you're wedged in somewhere). He still comes as close as the aisles go, he just doesn't skip it
+  function upTo(from, me, short = 8) {
+    const path = route(from, me);
+    const pts = [from, ...path];
+    let k = pts.length - 1;
+    while (k > 0 && pts[k].distanceTo(me) < short) k--;
+    if (k === pts.length - 1) return { path, near: path[path.length - 1] };
+    const a = pts[k];
+    const b = pts[k + 1];
+    // along a→b to the point `short` from you
+    let lo = 0;
+    let hi = 1;
+    for (let n = 0; n < 16; n++) {
+      const m = (lo + hi) / 2;
+      if (a.clone().lerp(b, m).distanceTo(me) > short) lo = m;
+      else hi = m;
+    }
+    const near = a.clone().lerp(b, lo);
+    return { path: [...path.slice(0, k), near], near };
+  }
+  /** Out from `from` to beside you, on past you, back to the kitchen. */
+  function plan(from) {
+    const me = flat(you());
+    const toward = Math.atan2(from.x - me.x, from.z - me.z);
+    let near = spot(me, toward + 0.9) || spot(me, toward - 0.9);
+    let out;
+    if (near) out = route(from, near);
+    else ({ path: out, near } = upTo(from, me));
+    const past = spot(me, toward + Math.PI - 0.7, near) || near;
+    const back = route(past, home());
+    return { path: [...out, ...(past === near ? [] : route(near, past)), ...back], nearAt: Math.max(0, out.length - 1) };
+  }
 
-  /** Off he goes: out of the kitchen, past you, back in. */
-  function walk() {
-    if (lap || document.hidden || !canWalk() || (fired && !boxLap)) return;
-    const leaving = boxLap;
-    boxLap = false;
+  /** Off he goes: out of the kitchen, past you, back in. deliver: with what you ordered. */
+  function walk(deliver = false) {
+    if (lap || document.hidden || !canWalk()) return;
+    deliver = deliver || orders.length > 0;
+    if (!deliver && fired && !boxLap) return;
+    const leaving = !deliver && boxLap;
+    // the way first, then the lap: a lap he can't plan isn't one he's lost (nor his farewell)
+    const start = home();
+    const { path, nearAt } = plan(start);
+    if (!path.length) return;
+    if (leaving) boxLap = false;
     passes++;
-    tray = leaving ? 0 : 3;
-    w.drinks.forEach((d) => (d.visible = !leaving));
+    tray = leaving || deliver ? 0 : 3;
     w.tray.visible = !leaving;
     w.box.visible = leaving;
     const mode = leaving
       ? { cls: 'fired', line: () => pick(['I quit! (I was fired.)', 'Thirty seconds, every day. For YEARS.', 'Get your own drinks. 📦']) }
-      : pickMode();
-    // up to you (a clear spot beside you, on his side), on past you, and back to the kitchen
-    const start = new THREE.Vector3(door[0], 0, door[1]);
-    const me = you().clone().setY(0);
-    const toward = Math.atan2(start.x - me.x, start.z - me.z);
-    const near = spot(me, toward + 0.9) || spot(me, toward - 0.9);
-    if (!near) return;
-    const past = spot(me, toward + Math.PI - 0.7, near) || near;
-    const out = route(start, near);
-    const path = [...out, ...route(near, past), ...route(past, start)];
-    lap = { path, i: 0, speed: SPEED[mode.cls] ?? 15, mode, nearAt: out.length - 1, pause: 0, hurry: 1, threw: false };
+      : deliver
+        ? { cls: 'deliver', line: () => pick(['Your order! Coming right up 🍸', 'Order for the high roller!', 'Hot tray! Your drinks!']) }
+        : pickMode();
+    lap = { path, i: 0, speed: SPEED[mode.cls] ?? 15, mode, nearAt, pause: 0, hurry: 1, threw: false, deliver, tries: 0 };
+    setTray();
     w.root.position.set(start.x, FEET, start.z);
     // out of the door facing his first step (not however he was standing when he went back in)
     const first = path.find((q) => Math.hypot(q.x - start.x, q.z - start.z) > 0.5);
     if (first) w.root.rotation.y = Math.atan2(first.x - start.x, first.z - start.z);
     w.root.visible = true;
-    say(!leaving && passes % 5 === 0 ? `Lap ${passes}! Drinks served: ${served} (mostly stolen)` : mode.line());
+    say(!leaving && !deliver && passes % 5 === 0 ? `Lap ${passes}! Drinks served: ${served} (mostly stolen)` : mode.line());
     onClink?.();
+  }
+
+  /** You ordered while he was out: he turns round and brings it (on his way back in, after). */
+  function divert() {
+    const p = flat(w.root.position);
+    const { path, nearAt } = plan(p);
+    Object.assign(lap, { path, i: 0, nearAt, deliver: true, threw: true, facing: false, pause: Math.min(lap.pause, 0.3), tries: 0 });
+    if (lap.mode.cls !== 'fired') {
+      lap.mode = { cls: 'deliver', line: () => 'Your order!' };
+      lap.speed = SPEED.deliver;
+    }
+    tray = 0;
+    setTray();
+    say(pick(['Oh! An order! For me? 😳', 'Somebody actually ordered. Coming!', 'Order up! On my way!']));
   }
 
   // the fake-out: he stops right by you… and (usually) leaves
@@ -192,6 +341,59 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     if (generous) later(2600, () => lap && hand() && say('…fine, here 🙄'));
   }
 
+  /** Hand one order over: off the tray, into your hand. */
+  function give(o, from) {
+    if (!orders.includes(o)) return; // (a runner got there first)
+    orders = orders.filter((x) => x !== o);
+    if (from) from.getWorldPosition(v);
+    else v.set(you().x + 4, 4, you().z - 4);
+    const obj = o.bottle ? prop('bottle') : prop('glass', served++);
+    flyToYou(obj, v, () => o.onLand());
+    onClink?.();
+  }
+
+  // he's by you with your order: is it still you he's by? (you might have wandered off)
+  function serve() {
+    const far = Math.hypot(w.root.position.x - you().x, w.root.position.z - you().z);
+    if (far > 26 && !canWalk()) {
+      // you've gone in somewhere he doesn't go: somebody from the bar takes it in to you
+      say('…fine, I\'ll send a runner. 🏃');
+      lap.deliver = false;
+      orders.slice().forEach((o) => give(o, null));
+      setTray();
+      return false;
+    }
+    if (far > 26 && lap.tries < 3) {
+      lap.tries++;
+      const p = flat(w.root.position);
+      const { path, nearAt } = plan(p);
+      Object.assign(lap, { path, i: 0, nearAt });
+      say(pick(['Sir? SIR! Your drink!', 'Stop walking away from your drink!', 'Wait up! 🏃']));
+      return true;
+    }
+    lap.pause = 1.4 + Math.min(4, orders.length) * 0.5;
+    lap.facing = true;
+    lap.deliver = false;
+    const mine = orders.slice();
+    if (!mine.length) return;
+    if (onBusy()) {
+      say("You've had enough, pal. I'll drink it. 🥂");
+      orders = [];
+      return setTray();
+    }
+    const d = mine[0].drink;
+    let text = mine.length > 1 ? pick(SERVED_MANY).replace('{n}', mine.length) : pick(SERVED).replace('{d}', d.name);
+    if (mine.some((o) => o.onTab)) text += ' ' + pick(TAB_LINE);
+    say(text);
+    mine.forEach((o, i) =>
+      later(450 + i * 420, () => {
+        const g = o.bottle ? w.bottle : w.drinks[i % 3];
+        give(o, g);
+        g.visible = false;
+      })
+    );
+  }
+
   function done() {
     lap = null;
     ko = null;
@@ -201,6 +403,8 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     bubble.classList.remove('pop');
     bubbleT = 0;
     timers.splice(0).forEach(clearTimeout);
+    // something still on order (he got shot on the way, say): straight back out with it
+    if (orders.length) setTimeout(() => walk(true), 1500);
   }
 
   // turn him smoothly towards a heading (the short way round), at the same pace whatever the frame rate
@@ -209,6 +413,13 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
     w.root.rotation.y += turn * (1 - Math.exp(-dt * rate));
   }
+
+  // 🏃 orders nobody's brought in time (he's stuck, fired, you're in a room): a runner from the bar
+  setInterval(() => {
+    const now = Date.now();
+    for (const o of orders.filter((x) => now - x.t > ORDER_MS)) give(o, null);
+    if (lap && !orders.length) setTray();
+  }, 1000);
 
   wheel.onFrame((dt, t) => {
     if (bubbleT > 0 && (bubbleT -= dt) <= 0) bubble.classList.remove('pop');
@@ -227,8 +438,12 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
       if (d <= step) {
         p.x = to.x;
         p.z = to.z;
-        if (lap.i === lap.nearAt && lap.mode.stop) stopBy();
-        if (++lap.i >= lap.path.length) return done();
+        let after = false; // (serve() sent him after you again: a new way, from here)
+        if (lap.i === lap.nearAt) {
+          if (lap.deliver) after = serve();
+          else if (lap.mode.stop) stopBy();
+        }
+        if (!after && ++lap.i >= lap.path.length) return done();
       } else {
         p.x += (dx / d) * step;
         p.z += (dz / d) * step;
@@ -238,7 +453,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
         moving = true;
       }
       // sometimes he just lobs one at you on the way past
-      if (!lap.threw && !lap.mode.stop && lap.i >= lap.nearAt && Math.hypot(p.x - you().x, p.z - you().z) < 22) {
+      if (!lap.threw && !lap.deliver && !lap.mode.stop && lap.i >= lap.nearAt && Math.hypot(p.x - you().x, p.z - you().z) < 22) {
         lap.threw = true;
         if (Math.random() < 0.35) hand() && say(pick(['Catch! 🍹', 'Heads up! 🍸', 'Think fast! 🥃']));
         else if (Math.random() < 0.5) say(lap.mode.cls === 'fired' ? lap.mode.line() : pick(LINES));
@@ -250,7 +465,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     }
     // walk cycle: a waiter's glide on skates, a sprint, a tiptoe, a smooth-criminal lean
     const cls = lap.mode.cls;
-    const rate = cls === 'sprint' ? 14 : cls === 'tiptoe' ? 5 : 8;
+    const rate = cls === 'sprint' ? 14 : cls === 'tiptoe' ? 5 : cls === 'deliver' ? 11 : 8;
     const swing = moving && cls !== 'skates' ? Math.sin(t * rate) * (cls === 'sprint' ? 0.8 : cls === 'tiptoe' ? 0.25 : 0.5) : 0;
     w.legs[0].rotation.x = swing;
     w.legs[1].rotation.x = -swing;
@@ -295,31 +510,46 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     onClink?.();
     if (kind !== 'shot') return void (lap.pause = Math.max(lap.pause, 0.6));
     // the drinks go everywhere; he lies there a bit, then it's straight back to the kitchen, fast
+    // (your order he'll bring again: done() sends him back out with it)
     tray = 0;
     w.drinks.forEach((d) => (d.visible = false));
+    w.bottle.visible = false;
     const p = w.root.position;
-    const home = new THREE.Vector3(door[0], 0, door[1]);
-    lap.path = [...route(new THREE.Vector3(p.x, 0, p.z), home), home];
-    Object.assign(lap, { i: 0, pause: 3.4, hurry: 2.6, nearAt: -1, threw: true, facing: false });
+    lap.path = [...route(new THREE.Vector3(p.x, 0, p.z), home()), home()];
+    Object.assign(lap, { i: 0, pause: 3.4, hurry: 2.6, nearAt: -1, threw: true, facing: false, deliver: false });
   }
 
   /** You grabbed at his tray. */
   function snatch() {
     if (!lap) return;
-    if (hand()) say(pick(SNATCH_LINES));
+    if (lap.deliver) say(pick(["Hands off! It's YOUR order 🙄", 'Patience! I am literally bringing it to you.']));
+    else if (hand()) say(pick(SNATCH_LINES));
     else say(tray ? pick(CLICK_LINES) : pick(EMPTY_LINES));
     lap.hurry = Math.min(4, lap.hurry * 1.6);
+  }
+
+  /**
+   * 🍾 You ordered off the menu: he brings it to you (onLand() once it's in your hand). false: he
+   * can't (he's been fired, or you're somewhere he doesn't go): the menu sends a runner instead.
+   */
+  function order(drink, onLand, { bottle = false, onTab = false } = {}) {
+    if (fired || (!lap && (!canWalk() || document.hidden))) return false;
+    orders.push({ drink, onLand, bottle, onTab, t: Date.now() });
+    if (!lap) walk(true);
+    else if (!lap.deliver && !ko) divert();
+    setTray();
+    return true;
   }
 
   // 🏛️ the new owner can fire him: one last lap carrying a cardboard box, then no more laps
   function staff(onDuty, box = false) {
     fired = !onDuty;
     boxLap = fired && box;
-    const tryBox = () => boxLap && (lap || document.hidden || !canWalk() ? setTimeout(tryBox, 2000) : walk());
+    const tryBox = () => boxLap && (lap || document.hidden || !canWalk() ? setTimeout(tryBox, 2000) : (walk(), boxLap && setTimeout(tryBox, 2000)));
     tryBox();
   }
 
   setTimeout(walk, 8000);
   setInterval(walk, 30000);
-  return { walk, staff, pick: pickAt, snatch, target, body: w.root, dispose: () => disposeAvatar(w) };
+  return { walk, staff, order, prop, pick: pickAt, snatch, target, body: w.root, busy: () => orders.length > 0, dispose: () => disposeAvatar(w) };
 }

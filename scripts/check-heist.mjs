@@ -70,6 +70,28 @@ for (let seed = 1; seed <= 200; seed++) {
   while (st.t < H.CORRIDOR_T) H.corridorStep(st, DT);
   assert.ok(st.hits >= plan.filter((b) => b.kind !== 'wall').length, 'standing still gets you lasered');
 }
+// 🛵 Marco's eco mode is real: slower walls, more room between beams, and still beatable
+for (let seed = 1; seed <= 100; seed++) {
+  const base = H.laserPlan(seeded(seed));
+  const eco = H.laserPlan(seeded(seed), H.perks({ marco: true }).laserSpeed);
+  for (let i = 1; i < eco.length; i++) assert.ok(eco[i].at - eco[i - 1].at >= 1.7 / 0.8 - 1e-9, 'eco mode: more room between beams');
+  assert.ok(eco[0].w < base[0].w, 'eco mode: the wall gaps slide slower');
+  const c = H.newCorridor(seeded(seed), 0.8);
+  let hits = 0;
+  while (c.t < H.CORRIDOR_T) {
+    const next = c.beams.find((b) => !b.done);
+    let act = null;
+    let x = 0;
+    if (next) {
+      const lead = next.at - c.t;
+      if (next.kind === 'low' && lead <= H.ACT_T / 2) act = 'jump';
+      if (next.kind === 'high' && lead <= 0.3) act = 'duck';
+      if (next.kind === 'wall') x = H.gapX(next, c.t + DT);
+    }
+    hits += H.corridorStep(c, DT, { x, act }).filter((r) => r.hit).length;
+  }
+  assert.equal(hits, 0, `eco mode: the perfect bot still gets through clean (seed ${seed})`);
+}
 assert.equal(H.newCorridor().x, 0);
 const edge = H.newCorridor();
 H.corridorStep(edge, 5, { u: 1 });

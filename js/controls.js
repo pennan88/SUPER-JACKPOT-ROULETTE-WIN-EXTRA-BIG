@@ -136,6 +136,8 @@ export function initControls(fp) {
     } catch (e) {
       console.warn('controls', e);
     }
+    // somebody's asking you something (people3d.js): wherever you are, 1–4 answers them
+    if (now && document.body.classList.contains('people-asking')) now = { ...now, rows: [['1–4', 'answer them · or click it'], ...now.rows] };
     const sig = now ? JSON.stringify(now) : '';
     if (sig === last) return;
     last = sig;

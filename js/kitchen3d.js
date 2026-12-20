@@ -4,26 +4,68 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { take, attach, detach, canvas as worldCanvas, getRenderer, roomEnv } from './world.js';
+import { take, attach, detach, canvas as worldCanvas, getRenderer, roomEnv, overHooks } from './world.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const ease = (t) => 1 - (1 - t) ** 3;
 
+// 📱 a scene built into one of your phone's apps is drawn by the casino's renderer too: the phone's
+// screen (screen3d.js) hands it a canvas and draws it there every frame the phone's out
+let screenHost = null;
+export const setScreenHost = (h) => (screenHost = h);
+
+// ---------- getting a room ready before anyone looks at it (Stage3D.warmUp) ----------
+const NO_PLANES = [];
+const blank = new THREE.Scene();
+const corner = new THREE.Vector4();
+const nap = (ms) => new Promise((done) => setTimeout(done, ms));
+const drawable = (o) => o.isMesh || o.isLine || o.isPoints || o.isSprite;
+// when the casino last drew a frame (a look round's only drawn while it's drawing)
+let drawnAt = -1e9;
+let hooked = false;
+const hookDrawn = () => hooked || ((hooked = true), overHooks.push(() => (drawnAt = performance.now())));
+const casinoDrawing = () => document.hidden || performance.now() - drawnAt < 250;
+// The GPU's caught up with everything it's been asked so far. A WebGL2 fence: asking doesn't hold
+// anything up (the browser looks between tasks), unlike reading a pixel back. timeout: ms at most
+function gpuDone(r, timeout = 2000) {
+  const gl = r.getContext();
+  const f = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!f) return nap(16);
+  gl.flush();
+  const t0 = performance.now();
+  return new Promise((done) => {
+    const poll = () => {
+      let ok = performance.now() - t0 > timeout;
+      try {
+        ok ||= gl.getSyncParameter(f, gl.SYNC_STATUS) === gl.SIGNALED;
+      } catch {
+        ok = true;
+      }
+      if (!ok) return void setTimeout(poll, 4);
+      gl.deleteSync(f);
+      done();
+    };
+    setTimeout(poll, 0);
+  });
+}
+
 /**
  * One renderer per overlay, thrown away when it closes. Or, built into a wing of the casino
- * (world.js), no renderer of its own at all: the casino draws its scene with everything else.
+ * (world.js) or onto your phone's screen, no renderer of its own at all: the casino draws its
+ * scene with everything else.
  */
 export class Stage3D {
   constructor(container, fov) {
     this.container = container;
     const wing = take();
+    const screen = (this.onScreen = wing ? null : screenHost?.claim(container) ?? null);
     let r;
-    if (wing) {
+    if (wing || screen) {
       // the casino's renderer; what this room asks of it (its exposure) is kept for its own turn
       const shared = getRenderer();
       r = this.renderer = new Proxy(shared, {
-        get: (o, k) => (k === 'toneMappingExposure' ? this.exposure ?? o.toneMappingExposure : Reflect.get(o, k)),
+        get: (o, k) => (k === 'toneMappingExposure' ? this.exposure ?? o.toneMappingExposure : k === 'domElement' && screen ? screen : Reflect.get(o, k)),
         set: (o, k, v) => {
           if (k === 'toneMappingExposure') this.exposure = v;
           else o[k] = v;
@@ -41,7 +83,7 @@ export class Stage3D {
 
     this.scene = new THREE.Scene();
     // in the casino: the casino's one reflection map (made once); on its own: its own
-    if (wing) this.envTex = roomEnv(getRenderer(), () => new RoomEnvironment());
+    if (wing || screen) this.envTex = roomEnv(getRenderer(), () => new RoomEnvironment());
     else {
       const pmrem = new THREE.PMREMGenerator(r);
       this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -57,8 +99,9 @@ export class Stage3D {
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(wing ? worldCanvas() : container);
     if (wing) attach(wing, this);
+    if (screen) screenHost.add(this, screen);
     this.resize();
-    if (!wing) {
+    if (!wing && !screen) {
       r.setAnimationLoop(() => {
         if (this.paused) return;
         this.tick();
@@ -107,12 +150,42 @@ export class Stage3D {
     this.anims.push({ t: 0, dur, fn, done });
   }
 
+  /**
+   * Somebody new in the room (a friend on the bull): their shaders compiled in the background, both
+   * ways the room's drawn (as warmUp does), so showing them costs no freeze. Resolves when they're
+   * safe to show (in 2.5 s whatever happens). On its own the room just draws them as they come.
+   */
+  ready(obj) {
+    if (!this.wing) return Promise.resolve();
+    const r = getRenderer();
+    const eyes = new THREE.PerspectiveCamera();
+    const compile = (list) => {
+      try {
+        r.clippingPlanes = list; // (an empty render sets the clipping up: it's part of a shader)
+        r.render(blank, eyes);
+        return r.compileAsync(obj, eyes, this.scene).catch(() => {});
+      } catch {
+        return Promise.resolve();
+      } finally {
+        r.clippingPlanes = NO_PLANES;
+      }
+    };
+    // (one way after the other: three only keeps an eye on the last one asked for, per material)
+    const job = (async () => {
+      await nap(0);
+      await compile(this.wing.planes);
+      await nap(0);
+      await compile(NO_PLANES);
+    })().catch(() => {});
+    return Promise.race([job, nap(2500)]);
+  }
+
   resize() {
     const el = this.wing ? worldCanvas() : this.container;
     const w = el.clientWidth;
     const h = el.clientHeight;
     if (!w || !h) return;
-    if (!this.wing) this.renderer.setSize(w, h);
+    if (!this.wing && !this.onScreen) this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     // narrow screens get a wider lens so the whole scene stays in view
     this.camera.fov = this.camera.aspect < 1.25 ? Math.min(78, this.fov * (1.25 / this.camera.aspect)) : this.fov;
@@ -121,24 +194,270 @@ export class Stage3D {
 
   update() {}
 
-  dispose() {
-    if (!this.wing) this.renderer.setAnimationLoop(null);
+  /**
+   * In the casino: get the GPU ready for this room before anyone looks at it. The casino doesn't
+   * draw it meanwhile (it's paused). Its shaders compile in the background both ways the casino draws
+   * it (through the archway, and all there is once you're in its view), its pictures go over a few at
+   * a time, and then it's looked round once, a few things at a time, into one pixel in the corner
+   * that the casino's next frame paints over: every shader's used once, every mesh sent over. (A
+   * shader that's compiled still costs the GPU something the first time it's drawn with; all of
+   * them on the first frame you looked at the room was the casino stopping dead for a moment.)
+   * Resolves when it's safe to look, and the casino draws it again.
+   */
+  warmUp() {
+    if (!this.wing) return Promise.resolve();
+    if (this.warming) return this.warming;
+    const r = getRenderer();
+    hookDrawn();
+    const hold = !this.paused;
+    if (hold) this.paused = true;
+    let over = false;
+    const gone = () => over || this.disposed || this.wing?.room !== this;
+    const eyes = new THREE.PerspectiveCamera();
+    const planes = this.wing.planes;
+    const compile = (list) => {
+      try {
+        // an empty render sets the renderer up with these clipping planes (they're part of a shader)
+        r.clippingPlanes = list;
+        r.render(blank, eyes);
+        return r.compileAsync(this.scene, eyes).catch(() => {});
+      } catch {
+        return Promise.resolve();
+      } finally {
+        r.clippingPlanes = NO_PLANES;
+      }
+    };
+    const job = (async () => {
+      // (each way on a task of its own, not the one that built the room, so none of them is a long one)
+      // (one way after the other: three only keeps an eye on the last one asked for, per material)
+      await nap(0);
+      await Promise.race([compile(planes), nap(5000)]);
+      await nap(0);
+      if (gone()) return;
+      await Promise.race([compile(NO_PLANES), nap(5000)]);
+      if (gone()) return;
+      await this.sendPictures(r, gone);
+      if (!gone()) await this.lookRound(r, [planes, NO_PLANES], gone);
+    })().catch(() => {});
+    // whatever happens, not forever: then it's drawn the old way
+    this.warming = Promise.race([job, nap(10000)]).then(() => {
+      over = true;
+      if (hold && this.paused && !this.disposed) this.resume();
+    });
+    return this.warming;
+  }
+
+  /** The pictures things in the room wear, sent over to the GPU a few at a time (warmUp). */
+  async sendPictures(r, gone) {
+    const pics = new Set();
+    this.scene.traverse((o) =>
+      [].concat(o.material || []).forEach((m) => {
+        for (const k in m) if (m[k]?.isTexture) pics.add(m[k]);
+      })
+    );
+    let t0 = performance.now();
+    for (const t of pics) {
+      if (gone()) return;
+      if (!t.image || t.isRenderTargetTexture || t.isVideoTexture) continue;
+      try {
+        r.initTexture(t);
+      } catch {}
+      if (performance.now() - t0 > 6) {
+        await nap(0);
+        t0 = performance.now();
+      }
+    }
+  }
+
+  /** One look round the room, a lot of things at a time, each way it's drawn (warmUp). */
+  async lookRound(r, ways, gone) {
+    const scene = this.scene;
+    const things = [];
+    scene.traverse((o) => drawable(o) && things.push(o));
+    // a light more or less is every shader in the room again: one that's hidden (and what it's in) stays so
+    const lit = new Set();
+    scene.traverse((o) => {
+      if (o.isLight) for (let p = o; p; p = p.parent) lit.add(p);
+    });
+    const eyes = new THREE.PerspectiveCamera();
+    let n = 2; // things a go: more when it's quick, fewer when it isn't
+    for (let i = 0; i < things.length; ) {
+      await nap(0);
+      // (only while the casino's being drawn: its next frame covers the pixel up)
+      while (!casinoDrawing() && !gone()) await nap(100);
+      if (gone()) return;
+      const lot = new Set(things.slice(i, i + n));
+      const t = performance.now();
+      this.lookAt(r, eyes, lot, lit, ways);
+      i += lot.size;
+      const ms = performance.now() - t;
+      await gpuDone(r); // (the next lot waits till the GPU's done with this one)
+      n = ms < 4 ? Math.min(256, n * 2) : ms > 12 ? Math.max(1, n >> 1) : n;
+    }
+  }
+
+  /** Draw just `lot` (hidden things too, all of them, wherever they are) into the corner pixel. */
+  lookAt(r, eyes, lot, lit, ways) {
+    const scene = this.scene;
+    const was = []; // [thing, visible, frustumCulled, layers] to put back
+    const bg = scene.background;
+    const cut = r.getScissorTest();
+    r.getScissor(corner);
+    const auto = r.shadowMap.autoUpdate;
+    const need = r.shadowMap.needsUpdate;
+    try {
+      scene.background = null;
+      scene.traverse((o) => {
+        if (o === scene || o.isLight) return;
+        const show = !o.visible && !lit.has(o);
+        const d = drawable(o);
+        if (!show && !d) return;
+        was.push(o, o.visible, o.frustumCulled, o.layers.mask);
+        if (show) o.visible = true;
+        if (d) o.frustumCulled = false;
+        if (d && !lot.has(o)) o.layers.mask = 0; // (not this lot)
+      });
+      r.shadowMap.autoUpdate = false;
+      r.shadowMap.needsUpdate = false;
+      r.setScissorTest(true);
+      r.setScissor(0, 0, 1, 1);
+      for (const planes of ways) {
+        r.clippingPlanes = planes;
+        r.render(scene, eyes);
+      }
+    } catch {
+      // (then it's just drawn the first time it's seen, the way it always was)
+    } finally {
+      r.clippingPlanes = NO_PLANES;
+      r.setScissor(corner);
+      r.setScissorTest(cut);
+      r.shadowMap.autoUpdate = auto;
+      r.shadowMap.needsUpdate = need;
+      scene.background = bg;
+      for (let i = 0; i < was.length; i += 4) {
+        const o = was[i];
+        o.visible = was[i + 1];
+        o.frustumCulled = was[i + 2];
+        o.layers.mask = was[i + 3];
+      }
+    }
+  }
+
+  /**
+   * A bit of the page (the card reader's screen, the ticket screen, a note) as a flat thing in the
+   * room: its middle (or bottom edge, align: 'bottom') at `at`, `width` room units across, facing the
+   * point `face`. It's drawn in perspective after every frame with the frame's own camera (the way
+   * CSS3DRenderer would), so it sits on the counter with everything else, not over the screen.
+   * body: the thing it's the screen of, a unit box sized to it each frame (x, y), just behind it.
+   */
+  pin(el, { at, width, px = 360, face, align = 'center', body = null, pad = 0.06 }) {
+    const P0 = new THREE.Vector3(...at);
+    const quat = facing(at, face);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(quat);
+    const back = new THREE.Vector3(0, 0, -1).applyQuaternion(quat);
+    const pos = new THREE.Vector3();
+    const M = new THREE.Matrix4();
+    const mv = new THREE.Matrix4();
+    const sv = new THREE.Vector3();
+    const css = (a) => a.map((x) => (Math.abs(x) < 1e-10 ? 0 : +x.toFixed(10))).join(',');
+    Object.assign(el.style, {
+      position: 'absolute',
+      left: '0px',
+      top: '0px',
+      right: 'auto',
+      bottom: 'auto',
+      margin: '0',
+      width: px + 'px',
+      maxWidth: 'none',
+      translate: 'none',
+      rotate: 'none',
+      scale: 'none',
+      transition: 'none',
+      animation: 'none',
+      transformOrigin: '50% 50%',
+      willChange: 'transform',
+      visibility: 'hidden', // till it's first drawn where it belongs
+    });
+    let last = 0;
+    const draw = () => {
+      if (!el.isConnected) return;
+      const canvas = this.renderer.domElement;
+      const W = canvas.clientWidth;
+      const H = canvas.clientHeight;
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (!W || !H || !w || !h) return;
+      const s = width / px; // room units per CSS pixel
+      pos.copy(P0);
+      if (align === 'bottom') pos.addScaledVector(up, (h * s) / 2);
+      if (body) {
+        body.position.copy(pos).addScaledVector(back, 0.5 * body.scale.z + 0.004);
+        body.quaternion.copy(quat);
+        body.scale.set(w * s + pad * 2, h * s + pad * 2, body.scale.z);
+      }
+      const cam = this.camera;
+      M.compose(pos, quat, sv.set(s, s, s));
+      mv.multiplyMatrices(cam.matrixWorldInverse, M);
+      if (mv.elements[14] > -0.05) {
+        el.style.visibility = 'hidden'; // behind you
+        return;
+      }
+      const cr = canvas.getBoundingClientRect();
+      const pr = (el.offsetParent || document.body).getBoundingClientRect();
+      const P = cam.projectionMatrix.elements;
+      const f = P[5] * (H / 2);
+      const ox = (W / 2) * (1 - P[8]);
+      const oy = (H / 2) * (1 + P[9]);
+      const c = cam.matrixWorldInverse.elements;
+      const o = M.elements;
+      const camCss = `translateZ(${f}px) matrix3d(${css([c[0], -c[1], c[2], c[3], c[4], -c[5], c[6], c[7], c[8], -c[9], c[10], c[11], c[12], -c[13], c[14], c[15]])})`;
+      const objCss = `matrix3d(${css([o[0], o[1], o[2], o[3], -o[4], -o[5], -o[6], -o[7], o[8], o[9], o[10], o[11], o[12], o[13], o[14], o[15]])})`;
+      el.style.left = cr.left + ox - pr.left - w / 2 + 'px';
+      el.style.top = cr.top + oy - pr.top - h / 2 + 'px';
+      el.style.transform = `perspective(${f}px) ${camCss} ${objCss}`;
+      el.style.visibility = '';
+      last = performance.now();
+    };
+    (this.afterRender ??= []).push(draw);
+    // nobody's drawing this room right now (you walked off): then it isn't there
+    const watch = () => {
+      if (!el.isConnected) return;
+      if (performance.now() - last > 250) el.style.visibility = 'hidden';
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  }
+
+  /** Put away for good, but keep its materials: the shaders they compiled stay compiled. A rehearsal
+   *  (world.js prebuild) leaves them behind for the real room, so that one doesn't freeze the casino. */
+  retire() {
+    this.dispose(true);
+  }
+
+  dispose(keepShaders = false) {
+    this.disposed = true;
+    if (!this.wing && !this.onScreen) this.renderer.setAnimationLoop(null);
     this.ro.disconnect();
     if (this.wing) detach(this);
+    if (this.onScreen) screenHost.drop(this);
     this.scene.traverse((o) => {
       o.geometry?.dispose();
       [].concat(o.material || []).forEach((m) => {
         m.map?.dispose();
-        m.dispose();
+        if (!keepShaders) m.dispose();
       });
     });
     if (!this.envTex.userData.shared) this.envTex.dispose();
-    if (this.wing) return; // the casino's renderer carries on
+    if (this.wing || this.onScreen) return; // the casino's renderer carries on
     this.renderer.dispose();
     this.renderer.forceContextLoss?.();
     this.renderer.domElement.remove();
   }
 }
+
+/** Which way a flat thing at `at` turns to look straight at the point `face` (its front is +z). */
+export const facing = (at, face) =>
+  new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(...face), new THREE.Vector3(...at), new THREE.Vector3(0, 1, 0)));
 
 export const texFrom = (canvas, renderer) => {
   const t = new THREE.CanvasTexture(canvas);
@@ -241,199 +560,96 @@ function stampCanvas(text, color) {
   return c;
 }
 
-export class ReceiptScene extends Stage3D {
-  /** onTick: printer noise, onPrinted: the paper is all out */
-  constructor(container, { rows, onTick, onPrinted }) {
-    super(container, 36);
-    const s = this.scene;
-    s.background = new THREE.Color(0x140905);
-    s.fog = new THREE.Fog(0x140905, 9, 26);
-    s.add(new THREE.HemisphereLight(0xffe2c0, 0x201008, 0.6));
-    const key = new THREE.DirectionalLight(0xfff0dd, 2.2);
-    key.position.set(2, 5, 7);
-    s.add(key);
-    const warm = new THREE.PointLight(0xffa040, 40, 18, 1.5);
-    warm.position.set(-3, 3, 3);
-    s.add(warm);
+// where things stand in the kitchen (its own units: the counter top is y = 0, you come in at +z)
+const TILL = [-4.7, 0, -3.3]; // the till that prints your tab, in the back corner behind the dirty plates
+const TILL_EYE = [TILL[0] + 0.5, 3, TILL[2] + 9]; // about where you stand reading it
+const READER = [-2.05, 0.75, -2.3]; // the card reader beside it (the bottom edge of its screen)
+const SINK_EYE = [0, 7.6, 5.6]; // over the sink, scrubbing
+const TICKETS = [2.5, 0.1, -2]; // the ticket screen behind the sink: your shift, and the chef
 
-    const { canvas, totalY } = drawReceipt(rows);
-    this.W = 2.3;
-    this.H = (this.W * canvas.height) / canvas.width;
-    this.slotY = 1.12; // top of the printer, which sits on the bar
-    this.printed = 0;
-    this.onTick = onTick;
-    this.onPrinted = onPrinted;
-    this.feedT = 0; // (not tick: that's Stage3D's frame)
+/** A screen's case stood at `at` (its bottom edge), facing `face`, w × h room units (Stage3D.pin
+ *  resizes it to whatever ends up on it). */
+export function screenCase(mat, at, face, w, h, depth = 0.12) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
+  const q = facing(at, face);
+  m.quaternion.copy(q);
+  m.scale.set(w, h, depth);
+  m.position.set(...at);
+  m.position.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(q), h / 2);
+  m.position.addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(q), depth / 2 + 0.004);
+  return m;
+}
 
-    // back bar: shelves of glowing bottles
-    const shelfMat = new THREE.MeshStandardMaterial({ color: 0x3a1c0c, roughness: 0.5 });
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(30, 16), new THREE.MeshBasicMaterial({ color: 0x2a1004 }));
-    glow.position.set(0, 4, -6.4);
-    s.add(glow);
-    const hues = [0x2f8f4e, 0x9c4a14, 0xd9a441, 0x7a1d2e, 0x3d6ea8, 0xe0e0d0];
-    for (const sy of [1.4, 3.7, 6]) {
-      const shelf = new THREE.Mesh(new THREE.BoxGeometry(24, 0.12, 1), shelfMat);
-      shelf.position.set(0, sy, -5.8);
-      s.add(shelf);
-      for (let bx = -11; bx < 11; bx += rand(0.5, 0.9)) {
-        const h = rand(0.9, 1.5);
-        const b = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.17, 0.2, h, 14),
-          new THREE.MeshStandardMaterial({
-            color: hues[(Math.random() * hues.length) | 0],
-            emissive: 0x1a0a03,
-            roughness: 0.15,
-            metalness: 0.1,
-            transparent: true,
-            opacity: 0.7,
-          })
-        );
-        b.position.set(bx, sy + h / 2 + 0.06, -5.8 + rand(-0.2, 0.2));
-        s.add(b);
-        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.4, 10), b.material);
-        neck.position.set(b.position.x, sy + h + 0.25, b.position.z);
-        s.add(neck);
-      }
-    }
+/**
+ * The till on the kitchen counter: it prints your bar tab, a rubber stamp says what you think it
+ * says, and it's torn off once it's paid. (Part of the kitchen, so the bill's in the casino with
+ * you: no screen of its own.) rows: what drawReceipt() prints.
+ */
+function buildTill(stage, rows) {
+  const s = stage.scene;
+  const [px, py, pz] = TILL;
+  const till = { cam: new THREE.Vector3(...TILL_EYE), look: new THREE.Vector3(px, 1, pz), printing: false, printed: 0, feedT: 0, torn: false };
+  const { canvas, totalY } = drawReceipt(rows);
+  till.W = 2.3;
+  till.H = (till.W * canvas.height) / canvas.width;
+  till.slotY = py + 1.12; // the top of the printer
 
-    // the bar counter, top at y = 0
-    const counter = new THREE.Mesh(
-      new THREE.BoxGeometry(18, 1.2, 5),
-      new THREE.MeshPhysicalMaterial({ color: 0x5a2b12, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.15 })
-    );
-    counter.position.set(0, -0.6, 0.5);
-    s.add(counter);
-    const rail = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.09, 18, 12),
-      new THREE.MeshStandardMaterial({ color: 0xd9b25a, metalness: 1, roughness: 0.25 })
-    );
-    rail.rotation.z = Math.PI / 2;
-    rail.position.set(0, -0.15, 3.05);
-    s.add(rail);
+  const printer = new THREE.Group();
+  printer.position.set(px, py, pz);
+  const body = new THREE.Mesh(new RoundedBoxGeometry(3.1, 1.1, 1.4, 4, 0.18), stage.caseMat);
+  body.position.y = 0.56;
+  printer.add(body);
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.04, 0.18), new THREE.MeshStandardMaterial({ color: 0x050506 }));
+  lip.position.set(0, 1.125, -0.05);
+  printer.add(lip);
+  till.led = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ color: 0x33ff77 }));
+  till.led.position.set(1.3, 0.3, 0.71);
+  printer.add(till.led);
+  const brand = document.createElement('canvas');
+  brand.width = 512;
+  brand.height = 64;
+  const bx = brand.getContext('2d');
+  bx.fillStyle = '#e0b45c';
+  bx.font = 'bold 40px Georgia, serif';
+  bx.textAlign = 'center';
+  bx.textBaseline = 'middle';
+  bx.fillText('CLUB JACKPOT · TABS', 256, 34);
+  const label = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.3, 0.29),
+    new THREE.MeshBasicMaterial({ map: texFrom(brand, stage.renderer), transparent: true })
+  );
+  label.position.set(0, 0.62, 0.71);
+  printer.add(label);
+  s.add(printer);
 
-    // the printer sits on the bar and pushes the receipt up out of its top
-    const printer = new THREE.Group();
-    const body = new THREE.Mesh(
-      new RoundedBoxGeometry(3.1, 1.1, 1.4, 4, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 0.45, metalness: 0.3 })
-    );
-    body.position.y = 0.56;
-    printer.add(body);
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.04, 0.18), new THREE.MeshStandardMaterial({ color: 0x050506 }));
-    lip.position.set(0, this.slotY + 0.005, -0.05);
-    printer.add(lip);
-    this.led = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ color: 0x33ff77 }));
-    this.led.position.set(1.3, 0.3, 0.71);
-    printer.add(this.led);
-    const brand = document.createElement('canvas');
-    brand.width = 512;
-    brand.height = 64;
-    const bx = brand.getContext('2d');
-    bx.fillStyle = '#e0b45c';
-    bx.font = 'bold 40px Georgia, serif';
-    bx.textAlign = 'center';
-    bx.textBaseline = 'middle';
-    bx.fillText('CLUB JACKPOT · TABS', 256, 34);
-    const label = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.3, 0.29),
-      new THREE.MeshBasicMaterial({ map: texFrom(brand, this.renderer), transparent: true })
-    );
-    label.position.set(0, 0.62, 0.71);
-    printer.add(label);
-    s.add(printer);
+  // the paper comes up out of the slot and curls back as it grows (what's still inside is
+  // bunched up in the slot: see printTill)
+  const paperTex = texFrom(canvas, stage.renderer);
+  const geo = new THREE.PlaneGeometry(till.W, till.H, 1, 60);
+  till.base = geo.attributes.position.array.slice();
+  till.paper = new THREE.Mesh(
+    geo,
+    new THREE.MeshStandardMaterial({
+      map: paperTex,
+      emissive: 0xffffff,
+      emissiveMap: paperTex, // thermal paper glows a bit under the strip light
+      emissiveIntensity: 0.45,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+      alphaTest: 0.5, // (the torn edge)
+    })
+  );
+  till.paper.position.set(px, till.slotY - till.H / 2, pz - 0.05);
+  s.add(till.paper);
+  till.totalLocalY = till.H / 2 - totalY * till.H;
 
-    // the paper rises out of the slot header first (clipped below it) and curls back as it grows
-    const paperTex = texFrom(canvas, this.renderer);
-    const geo = new THREE.PlaneGeometry(this.W, this.H, 1, 60);
-    this.base = geo.attributes.position.array.slice();
-    this.paper = new THREE.Mesh(
-      geo,
-      new THREE.MeshStandardMaterial({
-        map: paperTex,
-        emissive: 0xffffff,
-        emissiveMap: paperTex, // thermal paper glows a bit under the bar lights
-        emissiveIntensity: 0.35,
-        roughness: 0.9,
-        side: THREE.DoubleSide,
-        transparent: true,
-        clippingPlanes: [new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.slotY)],
-      })
-    );
-    this.paper.position.set(0, this.slotY - this.H / 2, -0.05);
-    s.add(this.paper);
-    this.totalLocalY = this.H / 2 - totalY * this.H;
-    this.look = new THREE.Vector3(0, 1, 0);
-    this.camera.position.set(0.4, 1.6, 7);
-  }
-
-  update(dt, t) {
-    const speed = 1.35; // units per second
-    if (this.printed < this.H) {
-      this.t0 ??= t;
-      this.printed = Math.min(this.H, (t - this.t0) * speed); // wall clock, so a slow frame never stalls it
-      this.paper.position.y = this.slotY + this.printed - this.H / 2;
-      this.led.visible = Math.floor(t * 12) % 2 === 0;
-      if ((this.feedT += dt) > 0.07) {
-        this.feedT = 0;
-        this.onTick?.();
-      }
-      if (this.printed >= this.H) {
-        this.led.visible = true;
-        this.onPrinted?.();
-      }
-    }
-    // curl and flutter: the higher above the slot, the more it leans back and waves
-    const pos = this.paper.geometry.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const fromTop = this.H / 2 - this.base[i * 3 + 1];
-      const up = Math.max(0, this.printed - fromTop);
-      pos.setZ(i, -0.014 * up * up + Math.sin(t * 2.1 + fromTop * 1.7) * 0.05 * Math.min(1, up / 1.5));
-    }
-    pos.needsUpdate = true;
-    this.paper.geometry.computeVertexNormals();
-
-    // camera keeps the printer and the top of the paper in frame
-    const top = this.slotY + this.printed;
-    const mid = (top - 0.3) / 2;
-    const span = top + 0.9;
-    const fit = span / (2 * Math.tan((this.camera.fov * Math.PI) / 360)) + 1.5;
-    const want = new THREE.Vector3(0.5, mid + 0.7, Math.max(6, fit));
-    const k = 1 - Math.exp(-Math.max(dt, this.clock.elapsedTime - (this.lastT ?? 0)) * 3);
-    this.lastT = this.clock.elapsedTime;
-    this.camera.position.lerp(want, k);
-    this.look.lerp(new THREE.Vector3(0, mid, 0), k);
-    this.camera.lookAt(this.look);
-  }
-
-  /** A rubber stamp slams onto the TOTAL. */
-  stamp(text, color) {
-    this.stampMesh?.removeFromParent();
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.5, 0.64),
-      new THREE.MeshBasicMaterial({ map: texFrom(stampCanvas(text, color), this.renderer), transparent: true, opacity: 0, depthWrite: false })
-    );
-    // sit on the curled paper at the TOTAL line
-    const up = Math.max(0, this.printed - (this.H / 2 - this.totalLocalY));
-    m.position.set(0.25, this.totalLocalY, -0.014 * up * up + 0.04);
-    m.rotation.set(Math.atan(-0.028 * up), 0, rand(-0.28, -0.14));
-    this.paper.add(m);
-    this.stampMesh = m;
-    this.tween(0.16, (k) => {
-      m.scale.setScalar(3 - 2 * k);
-      m.material.opacity = k;
-    }, () => (this.shake = 0.25));
-  }
-
-  /** Tear it off and throw it at the camera. */
-  tearOff(done) {
-    const p0 = this.paper.position.clone();
-    const target = this.camera.position.clone().add(new THREE.Vector3(3, 1, -1));
-    this.tween(0.7, (k) => {
-      const e = k * k;
-      this.paper.position.lerpVectors(p0, target, e);
-      this.paper.rotation.set(e * 1.2, e * 2.4, e * 0.8);
-    }, done);
-  }
+  // the card reader beside it: its screen is where you pay (or don't)
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, READER[1], 12), stage.caseMat);
+  post.position.set(READER[0], READER[1] / 2, READER[2]);
+  s.add(post);
+  till.reader = screenCase(stage.caseMat, READER, TILL_EYE, 2.1, 1.7);
+  s.add(till.reader);
+  return till;
 }
 
 // ============================================================ the sink
@@ -598,14 +814,18 @@ export class DishScene extends Stage3D {
    * drunk: 0..4, makes the sponge wander
    * onPlate(n): a plate got cleaned · onGross(name): something gross got flicked off
    * onScrub(): scrubbing noise
+   * receipt: { rows, onTick, onPrinted }, the bar tab to settle first, at the till on the counter
+   *   (print() starts it; the plates wait for startShift())
    */
-  constructor(container, { drunk = 0, onPlate, onGross, onScrub }) {
+  constructor(container, { drunk = 0, receipt = null, onPlate, onGross, onScrub }) {
     super(container, 42);
     this.drunk = drunk;
     this.onPlate = onPlate;
     this.onGross = onGross;
     this.onScrub = onScrub;
-    this.active = true;
+    this.onTick = receipt?.onTick;
+    this.onPrinted = receipt?.onPrinted;
+    this.active = !receipt;
     this.plates = 0;
     const s = this.scene;
     s.background = new THREE.Color(0x1c2428);
@@ -623,6 +843,11 @@ export class DishScene extends Stage3D {
     this.buildRack();
     this.buildSponge();
     this.buildBubbles();
+    // the kitchen's screens: dark until there's something on them (the plain finish, so nothing new to compile)
+    this.caseMat = new THREE.MeshStandardMaterial({ color: 0x24262b, roughness: 0.45, metalness: 0.3 });
+    this.tickets = screenCase(this.caseMat, TICKETS, SINK_EYE, 3.2, 1.3);
+    s.add(this.tickets);
+    this.till = receipt ? buildTill(this, receipt.rows) : null;
 
     this.patternTex = texFrom(platePattern(), this.renderer);
     this.plateGeo = plateGeometry(false);
@@ -636,10 +861,14 @@ export class DishScene extends Stage3D {
       this.dirtyStack.push(p);
     }
     this.sinkPos = new THREE.Vector3(0, -0.34, 0.3);
-    this.nextPlate();
+    if (!this.till) this.nextPlate(); // (with a bill to settle first, the first plate waits: startShift)
 
-    this.camera.position.set(0, 7.6, 5.6);
-    this.camera.lookAt(0, -0.3, 0.45);
+    // where you're looking: the bill at the till (0), or down into the sink (1)
+    this.viewK = this.till ? 0 : 1;
+    this.camX = 0;
+    this.camPos = new THREE.Vector3();
+    this.camLook = new THREE.Vector3();
+    this.aimCamera(0);
 
     // input: drag to scrub
     // (in the casino that's the casino's canvas, which outlives the sink: the listeners go with it)
@@ -651,7 +880,10 @@ export class DishScene extends Stage3D {
     this.ndc = new THREE.Vector2();
     this.aim = new THREE.Vector3(0, 0, 1.5);
     this.down = false;
+    // (a sink that isn't the room's right now, the rehearsal behind the loading curtain, keeps its hands off the casino's canvas)
+    const away = () => this.wing && this.wing.room !== this;
     const move = (e) => {
+      if (away()) return;
       const r = el.getBoundingClientRect();
       this.ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       this.ray.setFromCamera(this.ndc, this.camera);
@@ -662,6 +894,7 @@ export class DishScene extends Stage3D {
     el.addEventListener(
       'pointerdown',
       (e) => {
+        if (away()) return;
         move(e);
         this.down = true;
         el.setPointerCapture?.(e.pointerId);
@@ -673,9 +906,140 @@ export class DishScene extends Stage3D {
     el.addEventListener('pointercancel', up, opt);
   }
 
-  dispose() {
+  dispose(keepShaders) {
     this.inputs.abort();
-    super.dispose();
+    super.dispose(keepShaders);
+  }
+
+  // ---------- the till ----------
+
+  /** Start printing the bill (once you're stood at the counter to watch it come out). */
+  print() {
+    if (this.till) this.till.printing = true;
+  }
+
+  /** The till's card reader shows this bit of the page (pay or wash). */
+  pinReader(el) {
+    if (this.till) this.pin(el, { at: READER, width: 2, px: 320, face: TILL_EYE, align: 'bottom', body: this.till.reader });
+  }
+
+  /** The ticket screen behind the sink shows this bit of the page (the clock, the chef, the verdict). */
+  pinTickets(el) {
+    this.pin(el, { at: TICKETS, width: 3.1, px: 400, face: SINK_EYE, align: 'bottom', body: this.tickets });
+  }
+
+  /** Can't pay? Off to the sink: your eyes go down into it and the first plate comes over. */
+  startShift() {
+    if (this.active) return;
+    this.active = true;
+    this.view = 'sink';
+    this.nextPlate();
+  }
+
+  /** A rubber stamp slams onto the TOTAL. */
+  stamp(text, color) {
+    const till = this.till;
+    if (!till) return;
+    till.stamp?.removeFromParent();
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 0.64),
+      new THREE.MeshBasicMaterial({ map: texFrom(stampCanvas(text, color), this.renderer), transparent: true, opacity: 0, depthWrite: false })
+    );
+    // sit on the curled paper at the TOTAL line
+    const up = Math.max(0, till.printed - (till.H / 2 - till.totalLocalY));
+    m.position.set(0.25, till.totalLocalY, -0.014 * up * up + 0.04);
+    m.rotation.set(Math.atan(-0.028 * up), 0, rand(-0.28, -0.14));
+    till.paper.add(m);
+    till.stamp = m;
+    this.tween(0.16, (k) => {
+      m.scale.setScalar(3 - 2 * k);
+      m.material.opacity = k;
+    }, () => (this.shake = 0.25));
+  }
+
+  /** Paid: tear it off and toss it over your shoulder. */
+  tearOff(done) {
+    const till = this.till;
+    if (!till) return done?.();
+    till.torn = true;
+    const paper = till.paper;
+    const p0 = paper.position.clone();
+    const target = this.camera.position.clone().add(new THREE.Vector3(3, 1, -1));
+    this.tween(0.7, (k) => {
+      const e = k * k;
+      paper.position.lerpVectors(p0, target, e);
+      paper.rotation.set(e * 1.2, e * 2.4, e * 0.8);
+    }, () => {
+      paper.visible = false; // (gone. like the money.)
+      done?.();
+    });
+  }
+
+  printTill(dt, t) {
+    const till = this.till;
+    if (till.torn) return;
+    const speed = 1.35; // units per second
+    if (till.printing && till.printed < till.H) {
+      till.t0 ??= t;
+      till.printed = Math.min(till.H, (t - till.t0) * speed); // wall clock, so a slow frame never stalls it
+      till.led.visible = Math.floor(t * 12) % 2 === 0;
+      if ((till.feedT += dt) > 0.07) {
+        till.feedT = 0;
+        this.onTick?.();
+      }
+      if (till.printed >= till.H) {
+        till.led.visible = true;
+        this.onPrinted?.();
+      }
+    }
+    const paper = till.paper;
+    paper.position.y = till.slotY + till.printed - till.H / 2;
+    // curl and flutter: the higher above the slot, the more it leans back and waves. What's still
+    // in the printer is bunched up flat in the slot (no clipping planes: they'd need a shader of
+    // their own, compiled the moment the paper showed up)
+    const pos = paper.geometry.attributes.position;
+    const inSlot = till.slotY - paper.position.y;
+    for (let i = 0; i < pos.count; i++) {
+      const y = till.base[i * 3 + 1];
+      if (y < inSlot) {
+        pos.setY(i, inSlot);
+        pos.setZ(i, 0);
+        continue;
+      }
+      const fromTop = till.H / 2 - y;
+      const up = Math.max(0, till.printed - fromTop);
+      pos.setY(i, y);
+      pos.setZ(i, -0.014 * up * up + Math.sin(t * 2.1 + fromTop * 1.7) * 0.05 * Math.min(1, up / 1.5));
+    }
+    pos.needsUpdate = true;
+    paper.geometry.computeVertexNormals();
+
+    // you step back to keep the printer and the top of the paper in view (stood up: over the plates)
+    const [px, py, pz] = TILL;
+    const top = 1.12 + till.printed;
+    const mid = (top - 0.3) / 2;
+    const fit = (top + 0.9) / (2 * Math.tan((this.camera.fov * Math.PI) / 360)) + 1.5;
+    const k = 1 - Math.exp(-Math.max(dt, 0.016) * 3);
+    till.cam.lerp(new THREE.Vector3(px + 0.5, py + Math.max(2.9, mid + 0.7), pz + THREE.MathUtils.clamp(fit, 6, 11)), k); // (not out through the door)
+    till.look.lerp(new THREE.Vector3(px, py + mid, pz), k);
+  }
+
+  /** Point the room's camera: at the bill, or down into the sink (and between, on the way). */
+  aimCamera(dt) {
+    // over the sink, leaning a little toward the sponge
+    const cx = THREE.MathUtils.clamp(this.sponge.position.x * 0.08, -0.5, 0.5);
+    this.camX += (cx - this.camX) * (1 - Math.exp(-dt * 2));
+    this.camPos.set(this.camX, SINK_EYE[1], SINK_EYE[2]);
+    this.camLook.set(0, -0.3, 0.45);
+    if (this.till) {
+      this.viewK += ((this.view === 'sink' ? 1 : 0) - this.viewK) * (1 - Math.exp(-dt * 2.2));
+      if (this.viewK > 0.999) this.viewK = 1;
+      const k = this.viewK * this.viewK * (3 - 2 * this.viewK);
+      this.camPos.lerpVectors(this.till.cam, this.camPos, k);
+      this.camLook.lerpVectors(this.till.look, this.camLook, k);
+    }
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
   }
 
   buildKitchen() {
@@ -977,6 +1341,7 @@ export class DishScene extends Stage3D {
   }
 
   update(dt, t) {
+    if (this.till) this.printTill(dt, t);
     // the fluorescent tube flickers, as they do
     this.tube.intensity = Math.random() < 0.015 ? 4 : 18;
 
@@ -1090,10 +1455,7 @@ export class DishScene extends Stage3D {
       this.sparkles.material.opacity = Math.max(0, this.sparkles.material.opacity - dt * 1.4);
     }
 
-    // the camera leans a little toward the sponge
-    const cx = THREE.MathUtils.clamp(this.sponge.position.x * 0.08, -0.5, 0.5);
-    this.camera.position.x += (cx - this.camera.position.x) * (1 - Math.exp(-dt * 2));
-    this.camera.lookAt(0, -0.3, 0.45);
+    this.aimCamera(dt);
   }
 
   /** How much of the current plate is still dirty (0..1). */

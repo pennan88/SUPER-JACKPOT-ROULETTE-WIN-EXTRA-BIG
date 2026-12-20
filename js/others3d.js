@@ -19,17 +19,263 @@
 // the bull) is a friend's while they're on it, so yours says so (wing.takenBy: their name; world.js
 // sitDown and the games won't let you on). Both on it at once (F in the same breath): it's whoever
 // walked into the 👯 room first (the lower id), the same answer in every browser.
+//
+// 🤖 THE REGULARS (server/rooms.mjs: Grandma, Big Tony, Dave and the rest) are in the room too, and
+// no browser says where they are: every browser works it out the same way. Each has a seat of their
+// own at their game (handed out by id), never the one seat that's yours (Dragon Rush's stool, the
+// bull), and now and then the server sends one off for a stroll (walk: { seed, ms }): out round the
+// floor to somewhere the seed picks (the bar, the cashier, a peek into another room), a while there,
+// and back. You can punch them. They have opinions about it.
+//
+// 🧊 No hitches: a person is built at most one a frame (a room of eight walks in over eight frames),
+// their shaders are compiled off the frame before they're shown, and each is sewn into a few meshes.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { disposeAvatar } from './avatar.js';
-import { EYE_H, FLOOR, allWings, frameHooks, toWorld, wingAt, world } from './world.js';
+import { EYE_H, FLOOR, allWings, doorway, frameHooks, toWorld, wingAt, wingById, world } from './world.js';
 import { figure, pose, knockOver, AV_EYE, AV_SOLE, AV_K } from './you3d.js';
 import { buildRevolver } from './brawl.js';
 import { DEAD_MS } from './brawl-math.js';
+import { ROULETTE, machines, slotStools } from './floorplan.js';
 
 const JAB = 0.32; // s: a punch out and back
 const SAT = 1; // pos[4]: on a game's stool
 const AT_SPOT = 2; // pos[4]: stood at a game's spot (the end of the pong table)
+
+// ---------- 🤖 where the regulars are ----------
+const STANDING = FLOOR + AV_SOLE * AV_K; // the hips of somebody on their feet
+// 🎡 the wheel's chairs (the ones down its sides first; the two either side of your spot last)
+const CHAIRS = [2, 4, 3, 5, 0, 1].map((i) => ROULETTE.chairs[i]);
+const CHAIR_HIPS = FLOOR + 6.7; // on the cushion (decor3d.js chair())
+// 🎰 a machine on the hall floor, the bank by Dragon Rush's archway (its stool in there is yours)
+const STOOL_HIPS = FLOOR + 6; // on a slot stool (decor3d.js stool(), × 0.7)
+const SLOT_SEATS = (() => {
+  const stools = slotStools();
+  return machines()
+    .map((m, i) => ({ ...m, stool: stools[i] }))
+    .filter((m) => m.bank === 'se');
+})();
+// 🐂 at Ol' Payout's rail across from the booth, watching the bull (the ring's own units, rodeo3d.js)
+const RAIL = [3.2, 4.6];
+// 🚶 where a stroll goes: [x, z, then the point they stand looking at]. All clear floor (floorplan.js)
+const HANGOUTS = [
+  [-77, 37, -77, 60], // the bar
+  [-6, -50, -6, -66], // the cashier's cage
+  [-68, -22, -81.7, -36], // the Lucky 7s
+  [48, -47, 48, -62], // the Wild Cherry bank
+  [60, -36, 80, -34], // the jackpot carousel
+  [86, -4, 100, -4], // Dragon Rush, through its archway
+  [22, 47, 22, 60], // the beer pong
+  [-45, 47, -45, 60], // the blackjack room
+  [-86, 2, -100, 0], // Ol' Payout
+  [-22, 27, 0, 8], // the wheel, over somebody's shoulder
+];
+const STROLL_V = 12; // a walk, not a run: hall units a second (about 1.3 m/s)
+const TAG_FAR = 60; // a regular's name over their head, from no further off than this (hall units)
+// (an older room server doesn't say bot: then it's a player with no pos and a 🤖 in their name)
+export const isRegular = (o) => o.bot === true || (!o.pos && typeof o.name === 'string' && o.name.endsWith('🤖'));
+const yawOf = (w) => 2 * Math.atan2(w.q.y, w.q.w); // which way a room runs, as a turn
+
+// ---------- 🧵 fewer draw calls ----------
+// A person is forty-odd little meshes. They're sewn into one mesh, whatever they're made of: the
+// colours ride along in the vertices, and how shiny and how metal each bit is rides along too, as a
+// spot on a little shared swatch card (GRID: the renderer's own roughness and metalness maps, so no
+// shader of our own), and the arms and legs still swing (it's skinned: see sew). Two or three draws
+// a person instead of forty, and the same picture. Anything out of the ordinary (a texture, glass, a
+// glow) is left just as it was.
+const MAPS = ['map', 'normalMap', 'emissiveMap', 'alphaMap', 'aoMap', 'roughnessMap', 'metalnessMap', 'bumpMap', 'lightMap', 'envMap', 'displacementMap', 'specularMap'];
+const plainCompile = THREE.Material.prototype.onBeforeCompile;
+function sewable(o) {
+  const m = o.material;
+  if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh) return false;
+  if (!m || Array.isArray(m) || !(m.isMeshStandardMaterial || m.isMeshBasicMaterial) || m.isMeshPhysicalMaterial) return false;
+  if (m.transparent || m.opacity < 1 || m.alphaTest > 0 || m.vertexColors || m.wireframe || !m.visible || m.onBeforeCompile !== plainCompile) return false;
+  if (MAPS.some((k) => m[k])) return false;
+  if (m.isMeshStandardMaterial && m.emissive.getHex() && m.emissiveIntensity > 0) return false; // (a glow: its own)
+  const g = o.geometry;
+  return !!g?.attributes.position && !Object.keys(g.morphAttributes).length && g.drawRange.start === 0 && g.drawRange.count === Infinity;
+}
+// what can't share a mesh: a different kind of material, or one drawn from the other side
+const cloth = (o) => {
+  const m = o.material;
+  return [m.type, m.side, m.flatShading, m.envMapIntensity, m.toneMapped, m.fog, m.depthWrite, m.depthTest, m.blending, m.polygonOffset, o.receiveShadow, o.renderOrder].join('|');
+};
+// 🎨 the swatch card: across, how metal (the blue); up, how rough (the green). Shared by everybody
+const SW = 16;
+const GRID = (() => {
+  const d = new Uint8Array(SW * SW * 4);
+  for (let r = 0; r < SW; r++)
+    for (let m = 0; m < SW; m++) {
+      const i = (r * SW + m) * 4;
+      d[i] = d[i + 3] = 255;
+      d[i + 1] = Math.round((255 * r) / (SW - 1));
+      d[i + 2] = Math.round((255 * m) / (SW - 1));
+    }
+  const t = new THREE.DataTexture(d, SW, SW); // (nearest, no mipmaps, linear: a DataTexture's own way)
+  t.needsUpdate = true;
+  return t;
+})();
+const spot = (v) => (Math.round(THREE.MathUtils.clamp(v ?? 1, 0, 1) * (SW - 1)) + 0.5) / SW;
+// a mirrored bit comes out inside out: its triangles turned back round
+function flip(g) {
+  if (g.index) {
+    const ix = g.index.array;
+    for (let i = 0; i + 2 < ix.length; i += 3) [ix[i + 1], ix[i + 2]] = [ix[i + 2], ix[i + 1]];
+    return;
+  }
+  for (const at of Object.values(g.attributes)) {
+    const a = at.array;
+    const s = at.itemSize;
+    for (let v = 0; v + 2 < at.count; v += 3)
+      for (let k = 0; k < s; k++) [a[(v + 1) * s + k], a[(v + 2) * s + k]] = [a[(v + 2) * s + k], a[(v + 1) * s + k]];
+  }
+}
+// each part that moves on its own: the body (and the head on it), the arms, the legs. Each is a bone
+// of the one sewn mesh (it's skinned: a vertex goes where its part goes), so pose() turns them just
+// as it always did, and the whole person's a draw or two, not one a limb
+const BONES = (a) => [a.body, a.armL.g, a.armR.g, ...a.legs];
+// how far a limb can swing past where it was sewn (a leg out in front, sat down): avatar units
+const REACH = 1.2;
+// ...and the bits that aren't plain (a patterned shirt, a pair of see-through lenses) are sewn too,
+// the ones that share a material into one mesh each, with that material just as it was
+const BUILT_IN = (m) => m.isMeshStandardMaterial || m.isMeshBasicMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial;
+function alike(o) {
+  const m = o.material;
+  if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || !m || Array.isArray(m) || !BUILT_IN(m) || !m.visible || m.onBeforeCompile !== plainCompile) return false;
+  const g = o.geometry;
+  return !!g?.attributes.position && !!g.attributes.normal && !Object.keys(g.morphAttributes).length && g.drawRange.start === 0 && g.drawRange.count === Infinity;
+}
+// (also the people in the rooms: Ol' Payout's operator and rider. extra: more parts that move on
+// their own, like a head that looks about)
+export function sew(a, extra = []) {
+  const parts = [...BONES(a), ...extra];
+  const moving = new Set(parts);
+  const before = new Set();
+  a.root.traverse((o) => o.material && before.add(o.material));
+  a.root.updateMatrixWorld(true);
+  const toRoot = new THREE.Matrix4().copy(a.root.matrixWorld).invert();
+  const m4 = new THREE.Matrix4();
+  // every part's bits, sorted by what they're made of: one bin, one mesh (whichever part they're on)
+  const bins = new Map();
+  parts.forEach((part, bone) => {
+    (function gather(o) {
+      for (const c of o.children) {
+        if (moving.has(c) || !c.visible) continue; // (a hidden thing gets switched on later: left alone)
+        const k = sewable(c) ? `plain|${cloth(c)}` : alike(c) ? `own|${c.material.uuid}|${c.receiveShadow}|${c.renderOrder}` : null;
+        if (k) {
+          if (bins.has(k)) bins.get(k).push([c, bone]);
+          else bins.set(k, [[c, bone]]);
+        }
+        gather(c);
+      }
+    })(part);
+  });
+  const made = [];
+  const gone = [];
+  for (const [key, list] of bins) {
+    if (list.length < 2) continue;
+    const plain = key.startsWith('plain|');
+    const first = list[0][0];
+    // what each bit brings along: where it is and which way it faces, and (for its own material) its
+    // picture's coordinates and colours, if that needs them and every bit has them
+    const keep = new Set(['position', 'normal']);
+    if (!plain) {
+      const fm = first.material;
+      for (const k of ['uv', 'color']) if (list.every(([c]) => c.geometry.attributes[k])) keep.add(k);
+      if ((fm.map || fm.alphaMap || MAPS.some((k) => fm[k])) && !keep.has('uv')) continue; // (a picture with nowhere to go: left alone)
+      if (fm.vertexColors && !keep.has('color')) continue;
+      if (!fm.vertexColors) keep.delete('color');
+    }
+    let geos = list.map(([c, bone]) => {
+      const g = c.geometry.clone();
+      for (const k of Object.keys(g.attributes)) if (!keep.has(k)) g.deleteAttribute(k);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      g.clearGroups();
+      m4.multiplyMatrices(toRoot, c.matrixWorld);
+      g.applyMatrix4(m4);
+      if (m4.determinant() < 0) flip(g);
+      const n = g.attributes.position.count;
+      if (plain) {
+        const cm = c.material;
+        const { r, g: gr, b } = cm.color;
+        const u = spot(cm.metalness ?? 0);
+        const v = spot(cm.roughness ?? 1);
+        const col = new Float32Array(n * 3);
+        const uv = new Float32Array(n * 2);
+        for (let i = 0; i < n; i++) (col[i * 3] = r), (col[i * 3 + 1] = gr), (col[i * 3 + 2] = b), (uv[i * 2] = u), (uv[i * 2 + 1] = v);
+        g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      }
+      const si = new Uint16Array(n * 4);
+      const sw = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) (si[i * 4] = bone), (sw[i * 4] = 1);
+      g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+      g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+      return g;
+    });
+    if (geos.some((g) => !g.index)) geos = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+    let merged = null;
+    try {
+      merged = mergeGeometries(geos, false);
+    } catch {
+      merged = null;
+    }
+    for (const g of geos) g.dispose();
+    if (!merged) continue;
+    let mat = first.material; // (its own: shared, as it was)
+    if (plain) {
+      mat = mat.clone();
+      mat.vertexColors = true;
+      mat.color.set(0xffffff);
+      if (mat.isMeshStandardMaterial) {
+        mat.roughness = mat.metalness = 1;
+        mat.roughnessMap = mat.metalnessMap = GRID;
+      }
+    }
+    const mesh = new THREE.SkinnedMesh(merged, mat);
+    mesh.receiveShadow = first.receiveShadow;
+    mesh.renderOrder = first.renderOrder;
+    mesh.castShadow = plain; // (wherever a light casts one: the hall's don't. Not glass, nor a glow)
+    // what the camera checks it against: where it was sewn, with room for an arm or a leg to swing
+    merged.computeBoundingSphere();
+    merged.boundingSphere.radius += REACH;
+    mesh.boundingSphere = merged.boundingSphere.clone();
+    made.push(mesh);
+    for (const [c] of list) gone.push(c);
+  }
+  if (made.length) {
+    const skeleton = new THREE.Skeleton(parts); // (the parts as they stand now: the pose it was sewn in)
+    for (const mesh of made) {
+      a.root.add(mesh);
+      mesh.updateMatrixWorld(true);
+      mesh.bind(skeleton, mesh.matrixWorld);
+    }
+  }
+  for (const c of gone) {
+    c.geometry.dispose();
+    if (!c.children.length) {
+      c.removeFromParent();
+      continue;
+    }
+    // (a bit with more bits on it, the head: it stays, as a hook for them, without its own draw)
+    const hook = new THREE.Group();
+    hook.name = c.name;
+    hook.position.copy(c.position);
+    hook.quaternion.copy(c.quaternion);
+    hook.scale.copy(c.scale);
+    hook.visible = c.visible;
+    c.parent.add(hook);
+    hook.add(...c.children);
+    c.removeFromParent();
+    for (const o of [a, a.armL, a.armR]) for (const k of Object.keys(o)) if (o[k] === c) o[k] = hook;
+  }
+  // 🌑 what's left on its own (a hat with a picture on it, a glow) casts no shadow: every caster is a draw
+  for (const p of parts) p.traverse((o) => o.isMesh && (o.castShadow = false));
+  const after = new Set();
+  a.root.traverse((o) => o.material && after.add(o.material));
+  for (const m of before) if (!after.has(m)) m.dispose();
+}
 
 /** Where you are, for everybody else's screen (online.js sends it): { pos, look }. */
 export function whereAmI(look) {
@@ -84,10 +330,14 @@ function nameTag(name, color) {
   return s;
 }
 
-/** others(): online.js's other players. colorOf(id): their colour. myId(): which player is you. */
-export function startOthers({ others, colorOf, myId = () => 0 }) {
+/**
+ * others(): online.js's other players (the 🤖 regulars too). colorOf(id): their colour.
+ * myId(): which player is you. route(p, q): the way across the hall floor (main.js floorRoute), for
+ * the regulars' strolls (without it they walk straight there).
+ */
+export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
   const W = world();
-  const people = new Map(); // id → { a, tag, lookKey, lookRef, name, at, rot, phase, sit, guest }
+  const people = new Map(); // id → { a, tag, lookKey, lookRef, name, at, rot, phase, sit, guest, ready, … }
   const fwd = new THREE.Vector3();
   const target = new THREE.Vector3();
   const before = new THREE.Vector3();
@@ -111,18 +361,132 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
     people.delete(id);
   }
 
+  // somebody new: built now, shown once their shaders are ready (compiled off the frame, so no hitch
+  // the moment they walk in; a second or so at the most, and never forever)
+  function build(o) {
+    const a = figure(o.look || undefined);
+    sew(a);
+    const tag = nameTag(o.name || 'Somebody', colorOf(o.id));
+    const p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: (o.pos?.[3] ?? 0) + Math.PI, phase: 0, sit: 0, guest: null, fall: 0, knock: null, gun: null, ready: false, walk: null, rest: null, restWing: null, swing: o.swing, jab: 9 };
+    a.root.visible = tag.visible = false;
+    W.scene.add(a.root, tag);
+    const go = () => (p.ready = true);
+    try {
+      Promise.all([W.renderer.compileAsync(a.root, W.camera, W.scene), W.renderer.compileAsync(tag, W.camera, W.scene)]).then(go, go);
+    } catch {
+      go();
+    }
+    setTimeout(go, 2500);
+    people.set(o.id, p);
+    return p;
+  }
+
+  // ---------- 🤖 a regular's seat, and their strolls ----------
+  /** Their place at their game (sets target: their hips): { rot, sit, wing (they're in a room), lent }. */
+  function seatOf(o, rank, out) {
+    if (o.place === 'slots' && SLOT_SEATS.length) {
+      const m = SLOT_SEATS[rank % SLOT_SEATS.length];
+      out.set(m.stool[0], STOOL_HIPS, m.stool[1]);
+      return { rot: m.yaw + Math.PI, sit: 1, wing: null };
+    }
+    const w = o.place === 'blackjack' || o.place === 'rodeo' ? wingById(o.place) : null;
+    if (w && o.place === 'rodeo') {
+      // at the rail, side by side if there's more than one of them, eyes on the bull
+      const lx = RAIL[0] - rank * 1.3;
+      toWorld(w, local.set(lx, w.floor, RAIL[1]), out).setY(STANDING);
+      return { rot: Math.atan2(-lx, -RAIL[1]) + yawOf(w), sit: 0, wing: w };
+    }
+    if (w) {
+      // blackjack: a stool the table lends them (like a friend's), or nowhere you'd see them
+      out.copy(doorway(w, 22)).setY(STANDING);
+      return { rot: yawOf(w) + Math.PI, sit: 0, wing: w, table: true };
+    }
+    const c = CHAIRS[rank % CHAIRS.length];
+    out.set(c[0] + Math.sin(c[2]) * 0.6, CHAIR_HIPS, c[1] + Math.cos(c[2]) * 0.6); // (sat forward, clear of its back)
+    return { rot: c[2], sit: 1, wing: null };
+  }
+
+  /**
+   * Off for a stroll: the way there from their place (home, in the room `wing` if it's in one),
+   * worked out once (it's the same way back, and it ends where they'll sit down again).
+   */
+  function plan(home, wing, walk) {
+    const h = HANGOUTS[Math.abs(Math.trunc(walk.seed)) % HANGOUTS.length];
+    const pts = [home.clone().setY(STANDING)];
+    let from = pts[0];
+    if (wing) pts.push(doorway(wing, 6), (from = doorway(wing, -10)));
+    const end = new THREE.Vector3(h[0], 0, h[1]);
+    let way = null;
+    try {
+      way = route?.(from, end);
+    } catch {
+      way = null;
+    }
+    pts.push(...(way?.length ? way : [end]));
+    for (const v of pts) v.y = STANDING;
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+    const L = cum[cum.length - 1];
+    // a long way and a short stroll: a brisker walk, so they're back in their seat on time
+    const v = Math.max(STROLL_V, (2 * L) / Math.max(1, (walk.ms / 1000) * 0.85));
+    return { pts, cum, L, v, go: (L / v) * 1000, face: Math.atan2(h[2] - h[0], h[3] - h[1]) };
+  }
+
+  /** How far along the way they are s ms into the stroll, and whether that's on the way back: [d, back]. */
+  function dist(wk, s, ms) {
+    // (a new way back, worked out once they'd already set off: what's left of it, timed to get them
+    // in on time)
+    if (wk.ret && s >= wk.ret.s0) return [Math.max(0, (wk.ret.d0 * (ms - s)) / Math.max(1, ms - wk.ret.s0)), true];
+    if (s < wk.go) return [(s / 1000) * wk.v, false];
+    if (s > ms - wk.go) return [Math.max(0, wk.L - ((s - (ms - wk.go)) / 1000) * wk.v), true];
+    return [wk.L, false];
+  }
+
+  /** Where they are s ms into the stroll (sets target): their facing. */
+  function along(wk, s, ms, out) {
+    const [d, back] = dist(wk, s, ms);
+    if (d >= wk.L) {
+      out.copy(wk.pts[wk.pts.length - 1]);
+      return wk.face; // there: having a look
+    }
+    let i = 1;
+    while (i < wk.cum.length - 1 && wk.cum[i] < d) i++;
+    const a = wk.pts[i - 1];
+    const b = wk.pts[i];
+    const seg = wk.cum[i] - wk.cum[i - 1];
+    out.lerpVectors(a, b, seg > 1e-6 ? (d - wk.cum[i - 1]) / seg : 1);
+    return back ? Math.atan2(a.x - b.x, a.z - b.z) : Math.atan2(b.x - a.x, b.z - a.z);
+  }
+
   frameHooks.push((dt) => {
     const seen = new Set();
-    const t = performance.now() / 1000;
+    const now = performance.now();
+    const t = now / 1000;
     const cam = W.camera.position;
     // am I sat (or stood) at a game myself? (then nobody else gets drawn on my spot)
     const myGame = allWings().find((x) => x.seatSpot && x.seat > 0.5);
     const taken = new Map(); // wing → the friend on its one seat
     const me = myId();
-    for (const o of others()) {
-      if (!Array.isArray(o.pos)) continue;
+    const list = others();
+    let builds = 1; // one new person a frame
+    let plans = 1; // and one new stroll worked out
+    // the regulars' seats, in the order they sat down: the same in every browser
+    const rank = new Map();
+    const count = {};
+    for (const o of list.filter(isRegular).sort((x, y) => x.id - y.id)) rank.set(o.id, (count[o.place] = (count[o.place] ?? -1) + 1));
+
+    for (const o of list) {
+      const bot = isRegular(o);
+      if (!bot && !Array.isArray(o.pos)) continue;
       seen.add(o.id);
-      const [x, y, z, yaw, how] = o.pos;
+      const [x, y, z, yaw, how] = bot ? [0, 0, 0, 0, 0] : o.pos;
+      eye.set(x, y, z);
+      const at = how ? wingAt(eye) : null; // the room whose game they're at
+      // its one seat is theirs (a table that lends stools has room for you too). Unless you're on it
+      // too and got to the 👯 room first
+      const mineToo = at && (at.sitting || at.seat > 0.5);
+      if (at?.room && !at.room.guestSeat && (!mineToo || o.id < me) && !taken.has(at)) taken.set(at, o.name || 'Somebody');
+
       let p = people.get(o.id);
       // new here, changed clothes, or a new name: (re)build them
       if (p && p.lookRef !== o.look) {
@@ -131,50 +495,96 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
       }
       if (p && p.name !== o.name) drop(o.id), (p = null);
       if (!p) {
-        const a = figure(o.look || undefined);
-        const tag = nameTag(o.name || 'Somebody', colorOf(o.id));
-        W.scene.add(a.root, tag);
-        p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: yaw + Math.PI, phase: 0, sit: 0, guest: null, fall: 0, knock: null, gun: null, swing: o.swing, jab: 9 };
-        people.set(o.id, p);
+        if (!builds) continue; // (next frame)
+        builds--;
+        p = build(o);
       }
+      if (!bot) at?.room?.watch?.(o.game, o.name || 'A friend', o.look); // 🎲 their reels on the machine (slots.js), them on the bull (rodeo3d.js)
 
       // where their body goes (root: the hips), which way it faces, and whether it's sat
-      eye.set(x, y, z);
-      const at = how ? wingAt(eye) : null; // the room whose game they're at
-      // its one seat is theirs (a table that lends stools has room for you too). Unless you're on it
-      // too and got to the 👯 room first
-      const mineToo = at && (at.sitting || at.seat > 0.5);
-      if (at?.room && !at.room.guestSeat && (!mineToo || o.id < me) && !taken.has(at)) taken.set(at, o.name || 'Somebody');
-      at?.room?.watch?.(o.game, o.name || 'A friend', o.look); // 🎲 their reels on the machine (slots.js), them on the bull (rodeo3d.js)
-      const wing = how === SAT ? at : null;
-      const lent = wing?.room?.guestSeat?.(o.id, o.game, o.name || 'A friend') ?? null; // (their stool: o.game.seat)
-      if (p.guest && p.guest !== (lent ? wing.room : null)) unseat(p, o.id);
       let rot;
       let sit = 0;
-      if (lent) {
-        // a stool of their own at this table (or behind it, till whoever's on it gets up)
-        p.guest = wing.room;
-        toWorld(wing, local.copy(lent.free ? lent.at : lent.behind), target);
-        if (!lent.free) target.y = FLOOR + AV_SOLE * AV_K;
-        rot = lent.face + 2 * Math.atan2(wing.q.y, wing.q.w);
-        sit = lent.free ? 1 : 0;
+      let show = true;
+      let lentBy = null; // the table lending them a stool
+      if (bot) {
+        const r = rank.get(o.id) ?? 0;
+        const wk = o.walk && Number.isFinite(o.walk.seed) && Number.isFinite(o.walk.from) && Number.isFinite(o.walk.ms) && o.walk.ms > 0 ? o.walk : null;
+        if (!wk) p.walk = null;
+        else if (p.walk?.seed !== wk.seed) p.walk = { seed: wk.seed, pts: null, home: null, ret: null };
+        // their place at their game, out on a stroll or not: a table keeps their stool for them while
+        // they're off (so the way back ends on the very stool they sit down on), and there's no
+        // in-between frame on their way back in, waiting for the server to say they're home
+        const seat = seatOf(o, r, target);
+        rot = seat.rot;
+        sit = seat.sit;
+        p.restWing = seat.wing;
+        let home = true; // somewhere you'd see them
+        if (seat.table) {
+          const lent = seat.wing.room?.guestSeat?.(o.id, null, o.name || 'Somebody', true) ?? null; // (true: a regular)
+          if (lent) {
+            lentBy = seat.wing.room;
+            toWorld(seat.wing, local.copy(lent.free ? lent.at : lent.behind), target);
+            if (!lent.free) target.y = STANDING;
+            rot = lent.face + yawOf(seat.wing);
+            sit = lent.free ? 1 : 0;
+          } else home = false; // (the table isn't set up: nobody's there to see)
+        } else if (seat.wing && !seat.wing.room) home = false; // (nor is the ring)
+        (p.rest ??= new THREE.Vector3()).copy(target);
+        const s = wk ? now - wk.from : 0;
+        const pw = p.walk;
+        if (pw && plans) {
+          // worked out from their seat; and again if their seat's moved since (the table's just been
+          // set up, they've been given another stool), once they're at the far end or on their way
+          // back: from wherever they are on it, so the way back ends on the stool they sit down on
+          const moved = pw.home && Math.hypot(pw.home.x - p.rest.x, pw.home.z - p.rest.z) > 1;
+          if (!pw.pts || (moved && s >= pw.go && s < wk.ms)) {
+            plans--;
+            const way = plan(p.rest, p.restWing, wk);
+            pw.home = p.rest.clone();
+            if (!pw.pts) Object.assign(pw, way);
+            else {
+              // as far from the far end as they are now (the two ways only differ at the seat end)
+              const left = pw.L - dist(pw, s, wk.ms)[0];
+              const there = left < 1e-3 && s >= way.go && s <= wk.ms - way.go; // (still having a look)
+              Object.assign(pw, way, { ret: there ? null : { s0: s, d0: Math.max(0, way.L - left) } });
+            }
+          }
+        }
+        if (pw?.pts && s < wk.ms) {
+          rot = along(pw, s, wk.ms, target); // out for a stroll
+          sit = 0;
+        } else if (pw && !pw.pts && s < wk.ms && !p.a.root.visible) show = false; // (not shown till we know where on the way they are)
+        else show = home;
       } else {
-        // the eyes are over the front of the chest, not the middle of it
-        fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
-        target.set(x - fwd.x * 0.3 * AV_K, how === SAT ? y - AV_EYE * AV_K : FLOOR + AV_SOLE * AV_K, z - fwd.z * 0.3 * AV_K);
-        rot = yaw + Math.PI;
-        sit = how === SAT ? 1 : 0;
-        // the same stool (or spot) as me: a step to their right instead of inside me
-        if (how && myGame && Math.hypot(target.x - cam.x, target.z - cam.z) < EYE_H * 0.45) {
-          target.x += Math.cos(yaw) * EYE_H * 0.5;
-          target.z -= Math.sin(yaw) * EYE_H * 0.5;
+        const wing = how === SAT ? at : null;
+        const lent = wing?.room?.guestSeat?.(o.id, o.game, o.name || 'A friend') ?? null; // (their stool: o.game.seat)
+        if (lent) {
+          // a stool of their own at this table (or behind it, till whoever's on it gets up)
+          lentBy = wing.room;
+          toWorld(wing, local.copy(lent.free ? lent.at : lent.behind), target);
+          if (!lent.free) target.y = FLOOR + AV_SOLE * AV_K;
+          rot = lent.face + yawOf(wing);
+          sit = lent.free ? 1 : 0;
+        } else {
+          // the eyes are over the front of the chest, not the middle of it
+          fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+          target.set(x - fwd.x * 0.3 * AV_K, how === SAT ? y - AV_EYE * AV_K : FLOOR + AV_SOLE * AV_K, z - fwd.z * 0.3 * AV_K);
+          rot = yaw + Math.PI;
+          sit = how === SAT ? 1 : 0;
+          // the same stool (or spot) as me: a step to their right instead of inside me
+          if (how && myGame && Math.hypot(target.x - cam.x, target.z - cam.z) < EYE_H * 0.45) {
+            target.x += Math.cos(yaw) * EYE_H * 0.5;
+            target.z -= Math.sin(yaw) * EYE_H * 0.5;
+          }
         }
       }
+      if (p.guest && p.guest !== lentBy) unseat(p, o.id);
+      if (lentBy) p.guest = lentBy;
 
       // walk them towards it (a 500 ms update, so: smoothly)
       if (!p.at) p.at = target.clone();
       before.copy(p.at);
-      if (p.at.distanceTo(target) > 120) p.at.copy(target); // a long way off (a taxi, a teleport): just be there
+      if (p.at.distanceTo(target) > 120 || !p.a.root.visible) p.at.copy(target); // a long way off (a taxi, a teleport), or out of sight: just be there
       else p.at.lerp(target, 1 - Math.exp(-dt * 5));
       let dr = rot - p.rot;
       dr = Math.atan2(Math.sin(dr), Math.cos(dr));
@@ -184,7 +594,10 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
       const walk = p.sit > 0.5 ? 0 : Math.min(1, speed / 22);
       if (walk > 0.05) p.phase += dt * (3 + speed * 0.16);
       const r = p.a.root;
-      r.visible = !(o.game?.g === 'rodeo' && at?.room?.ghost); // (on the bull, that's them: rodeo3d.js watch)
+      // in a room that isn't drawn (you can't see in: its walls would hide them anyway), not drawn
+      // either; nor on the bull: that's them up there (rodeo3d.js watch)
+      const room = wingAt(p.at);
+      r.visible = show && p.ready && (!room || room.drawn) && !(o.game?.g === 'rodeo' && at?.room?.ghost?.ready);
       r.position.copy(p.at);
       r.rotation.y = p.rot;
       pose(p.a, t + o.id, { walk, phase: p.phase, sit: p.sit });
@@ -213,8 +626,10 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
       knockOver(r, p.fall, kn?.kind === 'punch' ? Math.sin(kn.t * 30) * Math.max(0, 0.5 - kn.t) : 0, AV_K);
 
       // their name over their head (clear of the tallest hat): the same size across the hall, a bit
-      // smaller across a card table
-      const k = THREE.MathUtils.clamp(cam.distanceTo(r.position) / 40, 0.6, 1);
+      // smaller across a card table. A regular's only near by: far off, they're just somebody playing
+      const d = cam.distanceTo(r.position);
+      p.tag.visible = r.visible && !(bot && d > TAG_FAR);
+      const k = THREE.MathUtils.clamp(d / 40, 0.6, 1);
       p.tag.scale.set(7 * k, 1.75 * k, 1);
       p.tag.position.set(r.position.x, r.position.y + (AV_EYE + 1.3) * AV_K + 1.75 * k * 0.5, r.position.z);
     }
@@ -224,8 +639,8 @@ export function startOthers({ others, colorOf, myId = () => 0 }) {
 
   return {
     count: () => people.size,
-    /** 💥 brawl.js: everybody here you could hit (not the ones already on the carpet) */
-    targets: () => [...people].filter(([, p]) => p.fall < 0.5).map(([id, p]) => ({ id, name: p.name || 'Somebody', root: p.a.root, k: AV_K })),
+    /** 💥 brawl.js: everybody here you could hit (not the ones already on the carpet, nor anyone you can't see) */
+    targets: () => [...people].filter(([, p]) => p.fall < 0.5 && p.a.root.visible).map(([id, p]) => ({ id, name: p.name || 'Somebody', root: p.a.root, k: AV_K })),
     /** …and one of them got hit: show it now, before their own browser says they're down */
     knock(id, kind) {
       const p = people.get(id);

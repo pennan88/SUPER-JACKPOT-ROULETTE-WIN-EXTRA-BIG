@@ -29,6 +29,12 @@ for (let i = 0; i < 5; i++) s = feud(s, 'offer');
 assert.equal(s.act, 2);
 for (let i = 0; i < 5; i++) s = feud(s, 'offer');
 assert.equal(s.act, 3);
+// an offer that runs out (you said nothing, or spun the wheel instead) still moves the feud on
+let q = fresh();
+for (let i = 0; i < 5; i++) q = feud(q, 'lapse');
+assert.equal(q.offers, 5);
+assert.equal(q.act, 2);
+assert.equal(feud({ ...fresh(), act: HUMBLED, offers: 12 }, 'lapse').act, HUMBLED);
 
 // ⚔️ the duel: lose it and it's still on; win it and he's humbled for good
 const before = s;

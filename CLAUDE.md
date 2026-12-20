@@ -38,7 +38,7 @@ Super Jackpot Roulette is a browser casino game, played in **first-person 3D**. 
 ## Checks
 
 - **Logic checks:** `node scripts/check-<name>.mjs`.
-  - Available: arcade, dream, drunkdial, gameshow, goat, happenings, heist, house, pong, rival, rodeo, rooms, stonks, strategy.
+  - Available: arcade, ball, brawl, dream, drunkdial, floor, gameshow, goat, happenings, heist, house, pong, reels, rival, rodeo, rooms, stonks, strategy.
   - Run the ones for what you touched, and always `check-rooms.mjs` after touching `server/` or `js/online.js`.
 - **In the browser:** run headless Chrome, and **keep the game muted**: `--mute-audio` and `localStorage['fr.muted'] = 'true'`.
 - **Debug handles:**
@@ -58,6 +58,7 @@ Super Jackpot Roulette is a browser casino game, played in **first-person 3D**. 
   - **Building rooms:** rooms are built near you or in idle time, and they stay built (venues reset when you're far away). A new room's shaders are compiled with `compileAsync` before it's drawn. Share the casino's reflection map with `roomEnv()`; never create a new PMREM per room.
   - **The game view:** `seat()` glides your eyes into a room's game camera (`room.camera`) while its game has you.
   - **Your body and others:** `frameHooks` runs after the camera moves (your body, other players).
+  - **Effects over it all:** `overHooks` runs once the casino's drawn. `js/flair3d.js` draws wins, YOU DIED, medals and trophies there, from your eyes, in the same canvas. Never add a second canvas or WebGL context for an effect.
   - **Events:** the studio, the heist, the hotel and the kitchen are rooms too (`venue()` in `main.js`). You're walked into them, and when it's over you're standing in the room.
 - **`js/room3d.js`: `immerse(room, el, opts)` makes a game's room walkable.**
   - `walk: { floor, eye, speed, run, back, bounds, colliders, seat }`.
@@ -70,7 +71,7 @@ Super Jackpot Roulette is a browser casino game, played in **first-person 3D**. 
   - `{ at: [x, y, z], stand: true, label, busy }`: a spot you stand at.
 
   You walk up, then click it or press `F`, and F again (once `canWalk()`) gets you up. The game's camera is the person's own eyes there. The models are blackjack (stools), Dragon Rush (a cabinet and stool), beer pong (a stand spot) and Ol' Payout (a booth, then the rider's eyes on the bull).
-- **`js/kitchen3d.js` `Stage3D`:** the base for a room scene. With a wing it uses the casino's renderer via `take()`; standalone it makes its own. Keep both paths working.
+- **`js/kitchen3d.js` `Stage3D`:** the base for a room scene. With a wing it uses the casino's renderer via `take()`; standalone it makes its own. Keep both paths working. Somebody new turning up in a room later (a friend on the bull) goes in hidden and is shown once `ready(obj)` has compiled their shaders in the background.
 - **`js/you3d.js`:** your own body under the camera. It sits on stools, stands at spots, and its arms drop while the phone is out.
 - **`js/others3d.js`:** the other 👯 Friends in your room as avatars, with name tags, walking, sitting and standing.
 - **`js/brawl.js`:** 💥 punching (V), the golden gun and the hidden room it's in (`SECRET`, a wing with no archway: hall3d.js draws a wall panel that sinks), falling over and waking up.
@@ -79,7 +80,7 @@ Super Jackpot Roulette is a browser casino game, played in **first-person 3D**. 
   - `whereAmI()` sends `pos: [x, y, z, yaw, 0 walking | 1 sat | 2 at a spot]` through `js/online.js`.
   - Blackjack gives a friend the stool they're on via `room.guestSeat(id, game, name)` / `guestGone()`. Other games can add the same interface.
 - **A room with several stools:** `room.seats()` → `[{ at, taken, key }]` and `room.takeSeat(key)` (blackjack). world.js `seatPick` / `nearestSeat` / `sitDown` pick one, and the game moves its view there.
-- **Shared blackjack:** in a room, `server/rooms.mjs` deals (`r.bj`, `POST /rooms/CODE/bj`, the snapshot's `bj`); js/blackjack.js `sync()` draws it and sends acts through `online.bj()`. Solo play is the local game.
+- **Shared blackjack:** in a room, `server/rooms.mjs` deals (`r.bj`, `POST /rooms/CODE/bj`, the snapshot's `bj`); js/blackjack.js `sync()` draws it and sends acts through `online.bj()`. Solo play is the local game. Join or leave a room with the table open (it's opened behind the loading curtain) and `relink()` turns it into the room's table or back, between hands.
 - **Friends' roulette chips:** online.js `onGhosts` → table3d.js `setGhosts()`.
 - **Friends' games:** each game's `shared()` (slots, rodeo) goes out as `state.game` (sanitized by `cleanGame` in `server/rooms.mjs`). others3d.js hands it to `room.watch(game, name, look)` of the room they're in: Dragon Rush shows their grid, the bull (rodeo3d.js) carries them.
 - **`B`, third person:** `view.third` in you3d.js. Any game that takes you switches it off.

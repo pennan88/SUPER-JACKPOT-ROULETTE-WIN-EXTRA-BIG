@@ -6,6 +6,7 @@
 
 import { emit } from './events.js';
 import { RotStage } from './reels3d.js';
+import { compileQuietly, prime, unprime } from './screen3d.js';
 import { DEFAULT_LOOK } from './avatar.js';
 import { makeClip, nightClips, brainAfter, commentsFor, count, chunks, BRAIN_FULL, WORD_S } from './reels-math.js';
 
@@ -251,6 +252,23 @@ export function createReels({ store, sound, toast, room }) {
     html: (header) => `${header('🌀 Rot', 'for you. it is not for you.')}
       <div class="rl-feed${data.brain === 0 ? ' rl-zero' : ''}"><div class="rl-stage"></div><div class="rl-brain" aria-live="polite">${brainText()}</div>${clipHtml(i)}</div>
       <p class="rl-hint">Swipe, scroll or ↑↓ for the next one</p>`,
+    /** 📱 one go of Rot on the phone's hidden screen while the browser's idle (`v`: this page, laid
+     *  out there): the stage and the clip it'll open on, its shaders made and everything drawn
+     *  once, then put away (the shaders stay made). Its first open is then like its second. */
+    *warm(v) {
+      const box = v?.querySelector('.rl-stage');
+      if (!box || stage) return;
+      const st = new RotStage(box, { look: { ...DEFAULT_LOOK, ...store.get('fr.look', {}) }, selfie: () => store.get('fr.selfies', []).at(-1) || null });
+      try {
+        yield;
+        st.play(clip(i));
+        yield;
+        yield Promise.all(st.scenes().map(([s, c]) => compileQuietly(s, c).then(() => prime(s, c))));
+      } finally {
+        for (const [s] of st.scenes()) unprime(s);
+        st.dispose();
+      }
+    },
     mount(v) {
       view = v;
       data.brain = brainAfter(data.brain, 0, Date.now() - data.at);

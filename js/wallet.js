@@ -13,6 +13,7 @@ export const dailyLimit = (level) => 200 + 100 * level;
 export function createWallet({ store, level }) {
   let cash = store.get('fr.wallet', 0);
   let day = store.get('fr.wallet.day', { date: today(), out: 0 });
+  let flying = 0; // cashed out, still flying into the wallet: yours, but not spendable till it lands
   const save = () => {
     store.set('fr.wallet', cash);
     store.set('fr.wallet.day', day);
@@ -28,16 +29,24 @@ export function createWallet({ store, level }) {
   };
 
   return {
-    cash: () => cash,
+    /** What you can spend right now (not the bills still in the air). */
+    cash: () => cash - flying,
     limit: () => dailyLimit(level()),
     left,
-    /** Put up to `amount` wallet dollars in (costing amount × RATE in chips); returns what went in. */
-    withdraw(amount) {
+    /** Put up to `amount` wallet dollars in (costing amount × RATE in chips); returns what went in.
+     *  With `fly`, it's on its way: saved (close the tab and it's still yours) but only spendable once
+     *  you call landed(n), so the store, the goats and the jeweller can't spend bills still in the air. */
+    withdraw(amount, fly = false) {
       const n = Math.max(0, Math.min(Math.floor(amount), left()));
       cash += n;
       day.out += n;
+      if (fly) flying += n;
       save();
       return n;
+    },
+    /** The bills from withdraw(n, true) are in the wallet. */
+    landed(n) {
+      flying = Math.max(0, flying - n);
     },
     /** A reward: straight into the wallet, not counted against the daily limit. */
     gift(v) {

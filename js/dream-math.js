@@ -37,12 +37,16 @@ export const SETTLE_T = 1.2; // …for this long, and the pocket is yours
 export const DREAM_S = 25; // the dreamy countdown
 
 // ---------- 💸 dream money ----------
+// The chip grows with the number fast enough that the pit boss's cap really bites (26 and up all
+// pay the $500), and 0 is the house: it keeps most of the money, even in your dreams.
 export const PRIZE_CAP = 500;
-export const HOUSE = 500; // 0: you dreamt you were the house
+export const HOUSE = 100; // 0: you dreamt you were the house
 /** A dream chip on your number: bigger numbers, bigger chip (dreams work like that). */
-export const stakeFor = (n) => 2 + Math.floor(n / 4);
+export const stakeFor = (n) => 2 + Math.floor(n / 2);
 /** Straight-up pays 35×, capped, because even dreams have a pit boss. */
 export const prizeFor = (n) => (n === 0 ? HOUSE : Math.min(PRIZE_CAP, stakeFor(n) * 35));
+/** The cap took some of it (the HUD owns up to it). */
+export const capped = (n) => n !== 0 && stakeFor(n) * 35 > PRIZE_CAP;
 
 const TAU = Math.PI * 2;
 const wrapPi = (a) => a - TAU * Math.round(a / TAU);
