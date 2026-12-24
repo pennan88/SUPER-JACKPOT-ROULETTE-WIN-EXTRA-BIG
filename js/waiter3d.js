@@ -1,23 +1,26 @@
 // 🍸 The waiter, in the casino for real: a man in a tux with a tray of drinks who comes out of the
-// kitchen every 30 seconds, walks the floor past wherever you're standing and goes back in. Same
-// waiter as the old 2D one (drinks.js: his lines, his moods, the fake-out stop), now someone you can
-// walk up to. Click him to snatch a drink off the tray; sometimes he throws you one on his way past.
-// Order off the 🍾 menu and, for once in his life, he comes straight to you with it.
+// kitchen every 30 seconds, does a round of the floor with somebody else's drinks, and goes back in:
+// never up to you, and he never offers you a thing. Same waiter as the old 2D one (drinks.js: his
+// lines, his moods), now someone you can walk up to. Click him and you've flagged him down: here's the
+// 🍾 menu. Order off it and, for once in his life, he comes straight to you with it.
 
 import * as THREE from 'three';
 import { buildAvatar, disposeAvatar } from './avatar.js';
 import { WAITER_TALK } from './drinks.js';
 import { knockOver } from './you3d.js';
 import { OUCH, say as line } from './brawl-math.js';
-import { canvasRect, world, frameHooks } from './world.js';
+import { world, frameHooks } from './world.js';
+import { fuse, hands } from './hands3d.js';
+import { speech } from './paper3d.js';
 
-const { LINES, CLICK_LINES, SNATCH_LINES, EMPTY_LINES, pickMode } = WAITER_TALK;
+const { LINES, CLICK_LINES, pickMode } = WAITER_TALK;
 const pick = (a) => a[(Math.random() * a.length) | 0];
 const S = 3.9; // his size: a head shorter than you
 const ARM_UP = 2.5; // his right arm, up under the tray
 // how fast each of his moods covers the floor (hall units a second)
 const SPEED = { '': 15, sprint: 42, moon: 12, tiptoe: 7, skates: 30, fired: 9, deliver: 22 };
-const DRINKS = [0x9fdcff, 0xff7a3d, 0xff3d8b]; // martini, tiki, something pink
+const DRINKS = [0xd9791f, 0xff8a3d, 0xff3d8b]; // an old fashioned, tiki, something pink
+const BERTH = 22; // on his rounds he keeps this far from you (hall units)
 const ORDER_MS = 30000; // an order he hasn't brought by now, a runner brings instead
 const SERVED = ['Your {d}. Enjoy 🍸', 'One {d}, as ordered. Miracles happen.', '{d}! Coming through! …Here.', "Your {d}. Don't tell table 7."];
 const SERVED_MANY = ['{n} drinks! Somebody\'s thirsty 🍸', '{n} drinks. I counted. Twice.', 'Your order, all {n} of it. Pace yourself.'];
@@ -36,6 +39,7 @@ function landFlight(f) {
   clearTimeout(f.timer);
   f.obj.removeFromParent();
   flights.splice(flights.indexOf(f), 1);
+  hands()?.sip(f.obj); // (you catch it, and down it goes)
   f.onLand();
 }
 function stepFlights(dt) {
@@ -77,11 +81,39 @@ export function flyToYou(obj, from, onLand, { dur = 0.8, spin = 1 } = {}) {
   obj.position.copy(from);
   W.scene.add(obj);
   const dist = from.distanceTo(W.camera.position);
+  hands()?.ready(obj, W.camera, W.scene, W.renderer); // (it'll be in your hand in a moment)
   const f = { obj, from: from.clone(), t: 0, dur: dur + Math.min(0.6, dist / 120), spin, arc: 1.5 + Math.min(8, dist * 0.12), onLand, done: false };
   flights.push(f);
   f.timer = setTimeout(() => landFlight(f), f.dur * 1000 + 700); // (a hidden tab draws no frames)
 }
 
+let crystal = null;
+/** 🥃 A drink you'd know anywhere: a glass with a thick bottom and a rim to it, not quite full, ice in it and
+ *  a slice of something on the side. short: a tumbler (the others are tall). As big as your hand goes round. */
+function pour(color, short) {
+  crystal ??= new THREE.MeshStandardMaterial({ color: 0xe9f3f6, transparent: true, opacity: 0.3, roughness: 0.04, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+  const h = short ? 0.2 : 0.3, r = short ? 0.092 : 0.078, foot = r * 0.86, full = h * (short ? 0.62 : 0.8);
+  const at = (y) => foot + ((r - foot) * y) / h; // (how wide it is up there)
+  const wall = (pts) => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 28);
+  const g = new THREE.Group();
+  const cup = new THREE.Mesh(wall([[0.001, 0], [foot - 0.008, 0], [foot, 0.008], [r, h - 0.004], [r - 0.004, h], [r - 0.009, h - 0.004], [at(0.032) - 0.01, 0.036], [0.001, 0.03]]), crystal);
+  const wet = new THREE.Color(color), deep = wet.clone().multiplyScalar(0.6), ice = new THREE.Color(0xdfeef2).lerp(wet, 0.35);
+  const cube = (x, y, z, t) => new THREE.BoxGeometry(0.052, 0.052, 0.052).rotateX(t).rotateY(t * 2.3).translate(x, y, z);
+  const inside = fuse([
+    [new THREE.CylinderGeometry(at(full) - 0.012, at(full) - 0.012, 0.004, 28).translate(0, full, 0), wet, 0.08, 0],
+    [new THREE.CylinderGeometry(at(full) - 0.012, at(0.036) - 0.012, full - 0.036, 28, 1, true).translate(0, full / 2 + 0.018, 0), deep.lerp(wet, 0.6), 0.15, 0],
+    [cube(-0.024, full + 0.006, 0.016, 0.5), ice, 0.1, 0],
+    [cube(0.026, full + 0.002, -0.018, 1.2), ice, 0.1, 0],
+    // the rim catches the light, all the way round
+    [new THREE.TorusGeometry(r - 0.004, 0.0032, 6, 36).rotateX(Math.PI / 2).translate(0, h, 0), 0xf4fbff, 0.1, 0],
+    // …and the slice, over the edge of it
+    [new THREE.CylinderGeometry(0.048, 0.048, 0.01, 20).rotateX(Math.PI / 2).translate(r * 0.8, h + 0.018, 0), short ? 0xf0912a : 0xf2d531, 0.6, 0],
+    [new THREE.CylinderGeometry(0.041, 0.041, 0.012, 20).rotateX(Math.PI / 2).translate(r * 0.8, h + 0.018, 0), short ? 0xffc06a : 0xfbf0a0, 0.4, 0],
+  ]);
+  g.add(inside, cup);
+  g.userData.grip = h * 0.42; // (how far up your hand goes round it)
+  return g;
+}
 function buildWaiter() {
   const w = buildAvatar({ skin: '#f1c27d', hair: 'short', hairColor: '#1c120c', facial: 'mustache', face: 'grin', shirt: '#ffffff', top: 'tux', neck: 'bowtie', pants: '#111111', shoes: '#0a0a0a' });
   // the tray, held up on his right hand, and three drinks on it
@@ -89,23 +121,10 @@ function buildWaiter() {
   const metal = new THREE.MeshStandardMaterial({ color: 0xd9dde2, metalness: 0.9, roughness: 0.25 });
   const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.05, 28), metal);
   tray.add(plate);
-  const glass = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, roughness: 0.05 });
   const drinks = DRINKS.map((c, i) => {
-    const g = new THREE.Group();
+    const g = pour(c, i === 0);
     const a = (i / 3) * Math.PI * 2;
     g.position.set(Math.cos(a) * 0.34, 0.03, Math.sin(a) * 0.34);
-    const cup = new THREE.Mesh(i === 0 ? new THREE.ConeGeometry(0.17, 0.2, 16, 1, true) : new THREE.CylinderGeometry(0.1, 0.09, 0.34, 14, 1, true), glass);
-    cup.position.y = i === 0 ? 0.32 : 0.17;
-    if (i === 0) cup.rotation.x = Math.PI; // a martini glass: point down
-    const juice = new THREE.Mesh(i === 0 ? new THREE.ConeGeometry(0.15, 0.16, 16) : new THREE.CylinderGeometry(0.088, 0.08, 0.26, 14), new THREE.MeshStandardMaterial({ color: c, roughness: 0.2, emissive: c, emissiveIntensity: 0.25 }));
-    juice.position.y = i === 0 ? 0.33 : 0.14;
-    if (i === 0) juice.rotation.x = Math.PI;
-    g.add(cup, juice);
-    if (i === 0) {
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.2, 6), glass);
-      stem.position.y = 0.12;
-      g.add(stem);
-    }
     tray.add(g);
     return g;
   });
@@ -119,20 +138,22 @@ function buildWaiter() {
   const foil = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 10), new THREE.MeshStandardMaterial({ color: 0xe8c35a, metalness: 1, roughness: 0.3 }));
   foil.position.y = 0.64;
   bottle.add(body, neck, foil);
+  bottle.userData.grip = 0.46; // (by the neck)
   bottle.position.set(-0.05, 0.03, -0.1);
   bottle.visible = false;
   tray.add(bottle);
-  tray.position.set(0, -1.25, 0);
+  tray.position.set(0, w.person ? -1.16 : -1.25, 0); // (on his fingertips)
+  w.armR.hand2 = 'flat';
   tray.rotation.z = -ARM_UP; // level, whatever his arm's doing
   w.armR.g.add(tray);
   // the cardboard box he leaves with, the day the new owner fires him
   const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.75, 0.8), new THREE.MeshStandardMaterial({ color: 0xa87a45, roughness: 0.95 }));
-  box.position.set(0, 0.55, 0.75);
+  box.position.set(0, w.person ? 0.86 : 0.55, w.person ? 0.86 : 0.75);
   box.visible = false;
   w.body.add(box);
   // a white towel over his left arm, for class
   const towel = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.55, 0.3), new THREE.MeshStandardMaterial({ color: 0xf6f6f6, roughness: 1 }));
-  towel.position.set(0.05, -0.75, 0.05);
+  towel.position.set(0.05, w.person ? -0.68 : -0.75, w.person ? 0 : 0.05);
   w.armL.g.add(towel);
   w.root.scale.setScalar(S);
   Object.assign(w, { tray, drinks, bottle, box });
@@ -145,25 +166,24 @@ function buildWaiter() {
  * @param door    where he comes out of the kitchen ([x, z]) and walks back in
  * @param floor   the hall's floor height; hall: its walls { x0, x1, z0, z1 }
  * @param canWalk () => bool: whether he can go out on the floor now (not while you're in a room)
- * @param pickDrink () => a free drink { emoji, name, abv }; onDrink(drink): it landed in your hand
+ * @param onFlag  () => void: you flagged him down (the drinks menu, please)
  * @param onBusy  () => bool: you're out cold, nothing gets caught
  */
-export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () => true, onClink, pickDrink, onDrink, onBusy = () => false }) {
+export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () => true, onClink, onFlag, onBusy = () => false }) {
   const w = buildWaiter();
   w.root.visible = false;
   wheel.scene.add(w.root);
-  const FEET = floor + 1.46 * S;
+  const FEET = floor + 1.53 * S;
   w.root.position.set(door[0], FEET, door[1]);
 
-  const bubble = document.createElement('div');
-  bubble.className = 'w3-bubble';
-  document.body.appendChild(bubble);
+  const talk = speech((v) => {
+    const p = w.root.position;
+    v.set(p.x, p.y + S * 1.45, p.z);
+    return !!lap && Math.hypot(p.x - you().x, p.z - you().z) < 140 && !document.body.classList.contains('in-wing');
+  });
   let bubbleT = 0;
   const say = (text) => {
-    bubble.textContent = text;
-    bubble.classList.remove('pop');
-    void bubble.offsetWidth;
-    bubble.classList.add('pop');
+    talk.say(text, 3.6);
     bubbleT = 3.6;
   };
 
@@ -182,15 +202,6 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
   const home = () => new THREE.Vector3(door[0], 0, door[1]);
   const flat = (p) => new THREE.Vector3(p.x, 0, p.z);
 
-  /** Where he is on screen (for his speech bubble). */
-  function screenAt(y) {
-    w.root.getWorldPosition(v);
-    v.y += y;
-    v.project(wheel.camera);
-    const r = canvasRect(wheel.renderer.domElement); // (kept: asked every frame, it mustn't lay the page out)
-    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height, behind: v.z > 1 };
-  }
-
   /** A glass (or the bottle) off his tray, for throwing: the same meshes, at his size. */
   function prop(kind = 'glass', i = 0) {
     const o = (kind === 'bottle' ? w.bottle : w.drinks[i % 3]).clone();
@@ -199,21 +210,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     return o;
   }
 
-  /** Take a glass off the tray and throw it to you. */
-  function hand() {
-    if (!tray || onBusy()) return false;
-    tray--;
-    const g = w.drinks[tray];
-    g.visible = false;
-    served++;
-    const drink = pickDrink();
-    g.getWorldPosition(v);
-    flyToYou(prop('glass', tray), v, () => onDrink(drink));
-    onClink?.();
-    return true;
-  }
-
-  // the tray shows what he's carrying: three free drinks on his rounds, or your order
+  // the tray shows what he's carrying: three drinks for somebody else on his rounds, or your order
   function setTray() {
     if (lap?.deliver || orders.length) {
       const glasses = orders.filter((o) => !o.bottle).length;
@@ -285,7 +282,34 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     return { path: [...out, ...(past === near ? [] : route(near, past)), ...back], nearAt: Math.max(0, out.length - 1) };
   }
 
-  /** Off he goes: out of the kitchen, past you, back in. deliver: with what you ordered. */
+  /** A round of the floor: a few places out there and back, well clear of you the whole way. null: there
+   *  isn't one just now (you're stood by the kitchen door, say). */
+  function rounds(from) {
+    const me = you();
+    const clearOf = (a, b) => {
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const t = Math.min(1, Math.max(0, ((me.x - a.x) * dx + (me.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+      return Math.hypot(a.x + dx * t - me.x, a.z + dz * t - me.z) > BERTH;
+    };
+    const far = (path, a) => path.every((q, i) => clearOf(i ? path[i - 1] : a, q));
+    const path = [];
+    let at = from;
+    for (let n = 0, tries = 0; n < 3 && tries < 14; tries++) {
+      const q = new THREE.Vector3(hall.x0 + Math.random() * (hall.x1 - hall.x0), 0, hall.z0 + Math.random() * (hall.z1 - hall.z0));
+      const d = q.distanceTo(at);
+      if (d < 30 || d > 110 || !clear(q.x, q.z)) continue;
+      const leg = route(at, q);
+      const back = route(q, home());
+      if (!leg.length || !back.length || !far(leg, at) || !far(back, q)) continue;
+      path.push(...leg);
+      at = q;
+      n++;
+    }
+    return path.length ? { path: [...path, ...route(at, home())], nearAt: Math.max(0, path.length - 1) } : null;
+  }
+
+  /** Off he goes: out of the kitchen, round the floor, back in. deliver: to you, with what you ordered. */
   function walk(deliver = false) {
     if (lap || document.hidden || !canWalk()) return;
     deliver = deliver || orders.length > 0;
@@ -293,8 +317,10 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     const leaving = !deliver && boxLap;
     // the way first, then the lap: a lap he can't plan isn't one he's lost (nor his farewell)
     const start = home();
-    const { path, nearAt } = plan(start);
-    if (!path.length) return;
+    // (the day he's fired he comes by to say so. Otherwise: only ever with something you asked for)
+    const way = leaving || deliver ? plan(start) : rounds(start);
+    if (!way?.path.length) return;
+    const { path, nearAt } = way;
     if (leaving) boxLap = false;
     passes++;
     tray = leaving || deliver ? 0 : 3;
@@ -305,14 +331,14 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
       : deliver
         ? { cls: 'deliver', line: () => pick(['Your order! Coming right up 🍸', 'Order for the high roller!', 'Hot tray! Your drinks!']) }
         : pickMode();
-    lap = { path, i: 0, speed: SPEED[mode.cls] ?? 15, mode, nearAt, pause: 0, hurry: 1, threw: false, deliver, tries: 0 };
+    lap = { path, i: 0, speed: SPEED[mode.cls] ?? 15, mode, nearAt, pause: 0, hurry: 1, spoke: false, deliver, tries: 0 };
     setTray();
     w.root.position.set(start.x, FEET, start.z);
     // out of the door facing his first step (not however he was standing when he went back in)
     const first = path.find((q) => Math.hypot(q.x - start.x, q.z - start.z) > 0.5);
     if (first) w.root.rotation.y = Math.atan2(first.x - start.x, first.z - start.z);
     w.root.visible = true;
-    say(!leaving && !deliver && passes % 5 === 0 ? `Lap ${passes}! Drinks served: ${served} (mostly stolen)` : mode.line());
+    say(!leaving && !deliver && passes % 5 === 0 ? `Lap ${passes}! Drinks served: ${served}. My feet hurt.` : mode.line());
     onClink?.();
   }
 
@@ -320,7 +346,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
   function divert() {
     const p = flat(w.root.position);
     const { path, nearAt } = plan(p);
-    Object.assign(lap, { path, i: 0, nearAt, deliver: true, threw: true, facing: false, pause: Math.min(lap.pause, 0.3), tries: 0 });
+    Object.assign(lap, { path, i: 0, nearAt, deliver: true, spoke: true, facing: false, pause: Math.min(lap.pause, 0.3), tries: 0 });
     if (lap.mode.cls !== 'fired') {
       lap.mode = { cls: 'deliver', line: () => 'Your order!' };
       lap.speed = SPEED.deliver;
@@ -328,17 +354,6 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     tray = 0;
     setTray();
     say(pick(['Oh! An order! For me? 😳', 'Somebody actually ordered. Coming!', 'Order up! On my way!']));
-  }
-
-  // the fake-out: he stops right by you… and (usually) leaves
-  function stopBy() {
-    lap.pause = 4.2;
-    lap.facing = true;
-    say('Can I get you anything? 🥂');
-    onClink?.();
-    const generous = Math.random() < 0.5;
-    later(1400, () => lap && say('…just kidding 😂'));
-    if (generous) later(2600, () => lap && hand() && say('…fine, here 🙄'));
   }
 
   /** Hand one order over: off the tray, into your hand. */
@@ -400,7 +415,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     w.root.rotation.x = 0;
     w.root.position.y = FEET;
     w.root.visible = false;
-    bubble.classList.remove('pop');
+    talk.hush();
     bubbleT = 0;
     timers.splice(0).forEach(clearTimeout);
     // something still on order (he got shot on the way, say): straight back out with it
@@ -422,7 +437,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
   }, 1000);
 
   wheel.onFrame((dt, t) => {
-    if (bubbleT > 0 && (bubbleT -= dt) <= 0) bubble.classList.remove('pop');
+    bubbleT -= dt;
     if (!lap) return;
     const p = w.root.position;
     let moving = false;
@@ -439,10 +454,7 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
         p.x = to.x;
         p.z = to.z;
         let after = false; // (serve() sent him after you again: a new way, from here)
-        if (lap.i === lap.nearAt) {
-          if (lap.deliver) after = serve();
-          else if (lap.mode.stop) stopBy();
-        }
+        if (lap.i === lap.nearAt && lap.deliver) after = serve();
         if (!after && ++lap.i >= lap.path.length) return done();
       } else {
         p.x += (dx / d) * step;
@@ -452,11 +464,10 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
         turnTo(Math.atan2(dx, dz), 9, dt);
         moving = true;
       }
-      // sometimes he just lobs one at you on the way past
-      if (!lap.threw && !lap.deliver && !lap.mode.stop && lap.i >= lap.nearAt && Math.hypot(p.x - you().x, p.z - you().z) < 22) {
-        lap.threw = true;
-        if (Math.random() < 0.35) hand() && say(pick(['Catch! 🍹', 'Heads up! 🍸', 'Think fast! 🥃']));
-        else if (Math.random() < 0.5) say(lap.mode.cls === 'fired' ? lap.mode.line() : pick(LINES));
+      // somewhere along the way he has something to say (to nobody in particular)
+      if (!lap.spoke && !lap.deliver && lap.i >= lap.nearAt) {
+        lap.spoke = true;
+        if (Math.random() < 0.5) say(lap.mode.cls === 'fired' ? lap.mode.line() : pick(LINES));
       }
     }
     if (lap.facing) {
@@ -485,11 +496,6 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
       knockOver(w.root, fall, ko.kind === 'punch' ? Math.sin(ko.t * 30) * Math.max(0, 0.5 - ko.t) : 0, S);
       if (ko.t > (ko.kind === 'shot' ? 3.8 : 0.6)) ko = null;
     }
-    // his speech bubble rides over his head
-    const s = screenAt(S * 1.45);
-    const far = Math.hypot(p.x - you().x, p.z - you().z);
-    bubble.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -100%)`;
-    bubble.classList.toggle('off', s.behind || far > 140 || document.body.classList.contains('in-wing'));
   });
 
   /** A click (a ray from your eyes): did it hit him? */
@@ -502,6 +508,12 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
   /** 💥 brawl.js: him, while he's out on the floor and on his feet */
   function target() {
     return lap && !ko ? { name: 'The waiter', root: w.root, k: S, hit } : null;
+  }
+  /** 🥴 drunk3d.js: he's got an opinion, if he's near enough for you to hear it. False: he isn't. */
+  function remark(text) {
+    if (!lap || ko || bubbleT > 0 || flat(you()).distanceTo(flat(w.root.position)) > 40) return false;
+    say(text);
+    return true;
   }
   function hit(kind) {
     if (!lap) return;
@@ -516,16 +528,18 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
     w.bottle.visible = false;
     const p = w.root.position;
     lap.path = [...route(new THREE.Vector3(p.x, 0, p.z), home()), home()];
-    Object.assign(lap, { i: 0, pause: 3.4, hurry: 2.6, nearAt: -1, threw: true, facing: false, deliver: false });
+    Object.assign(lap, { i: 0, pause: 3.4, hurry: 2.6, nearAt: -1, spoke: true, facing: false, deliver: false });
   }
 
-  /** You grabbed at his tray. */
-  function snatch() {
-    if (!lap) return;
-    if (lap.deliver) say(pick(["Hands off! It's YOUR order 🙄", 'Patience! I am literally bringing it to you.']));
-    else if (hand()) say(pick(SNATCH_LINES));
-    else say(tray ? pick(CLICK_LINES) : pick(EMPTY_LINES));
-    lap.hurry = Math.min(4, lap.hurry * 1.6);
+  /** You flagged him down: he stops a moment, and the menu's yours. */
+  function flag() {
+    if (!lap || ko) return;
+    if (lap.deliver) return say(pick(["Hands off! It's YOUR order 🙄", 'Patience! I am literally bringing it to you.']));
+    if (fired) return say(lap.mode.line());
+    lap.pause = Math.max(lap.pause, 2);
+    lap.facing = true;
+    say(pick(CLICK_LINES));
+    onFlag?.();
   }
 
   /**
@@ -551,5 +565,5 @@ export function startWaiter3d({ wheel, route, door, floor, hall, canWalk = () =>
 
   setTimeout(walk, 8000);
   setInterval(walk, 30000);
-  return { walk, staff, order, prop, pick: pickAt, snatch, target, body: w.root, busy: () => orders.length > 0, dispose: () => disposeAvatar(w) };
+  return { walk, staff, order, prop, pick: pickAt, flag, target, remark, body: w.root, busy: () => orders.length > 0, dispose: () => disposeAvatar(w) };
 }

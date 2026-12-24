@@ -3,6 +3,7 @@
 // chip flies through the air in 3D. main.js keeps the rules; this file is what you see and aim at.
 
 import * as THREE from 'three';
+import { later, warm } from './props3d.js';
 import { TABLE_Y, LX, LZ, LW, LD, CW, rectOf, spotOf, betAt, cellOf } from './layout.js';
 
 const CHIP_R = 0.3;
@@ -28,14 +29,16 @@ function canvas(w, h) {
   c.height = h;
   return [c, c.getContext('2d')];
 }
-function chipTop(v) {
+// 👑 Midas Touch: the same chips, solid gold. What it's worth is stamped in, in its own colour
+const GILT = ['#f0b83c', '#fff0b4'];
+function chipTop(v, gold = false) {
   const [c, g] = canvas(128, 128);
-  const [col, ink] = COLORS[v];
+  const [col, ink] = gold ? [GILT[0], v === 1 ? '#6b4a08' : v === 1000 ? '#3a2600' : COLORS[v][0]] : COLORS[v];
   g.fillStyle = col;
   g.beginPath();
   g.arc(64, 64, 64, 0, Math.PI * 2);
   g.fill();
-  g.fillStyle = v === 1 ? '#1d5fd1' : '#fff';
+  g.fillStyle = gold ? GILT[1] : v === 1 ? '#1d5fd1' : '#fff';
   for (let i = 0; i < 8; i++) {
     g.save();
     g.translate(64, 64);
@@ -58,11 +61,11 @@ function chipTop(v) {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
-function chipSide(v) {
+function chipSide(v, gold = false) {
   const [c, g] = canvas(256, 32);
-  g.fillStyle = COLORS[v][0];
+  g.fillStyle = gold ? GILT[0] : COLORS[v][0];
   g.fillRect(0, 0, 256, 32);
-  g.fillStyle = v === 1 ? '#1d5fd1' : '#fff';
+  g.fillStyle = gold ? GILT[1] : v === 1 ? '#1d5fd1' : '#fff';
   for (let i = 0; i < 8; i++) g.fillRect(i * 32 + 8, 4, 14, 24);
   g.fillStyle = 'rgba(0,0,0,0.4)';
   g.fillRect(0, 0, 256, 2);
@@ -72,8 +75,9 @@ function chipSide(v) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
-function labelSprite(text, { color = '#fff4d6', bg = 'rgba(10, 6, 4, 0.78)', h = 0.42 } = {}) {
-  const [c, g] = canvas(256, 96);
+// a pill with words on it (painted over whatever was there, so a label can be reused)
+function paintLabel(g, text, color = '#fff4d6', bg = 'rgba(10, 6, 4, 0.78)') {
+  g.clearRect(0, 0, 256, 96);
   g.font = '900 54px Inter, system-ui, sans-serif';
   const w = Math.min(248, g.measureText(text).width + 40);
   g.fillStyle = bg;
@@ -84,9 +88,18 @@ function labelSprite(text, { color = '#fff4d6', bg = 'rgba(10, 6, 4, 0.78)', h =
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(text, 128, 50);
+}
+// …in front of the chips it's about, but not of your own arm: that's nearer than anything (body3d.js upFront)
+function overChips(s) {
+  s.vertexShader = s.vertexShader.replace('#include <logdepthbuf_vertex>', 'gl_Position.z = -0.79 * gl_Position.w;\n#include <logdepthbuf_vertex>');
+}
+function labelSprite(text, { color = '#fff4d6', bg = 'rgba(10, 6, 4, 0.78)', h = 0.42 } = {}) {
+  const [c, g] = canvas(256, 96);
+  paintLabel(g, text, color, bg);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true }));
+  s.material.onBeforeCompile = overChips;
   s.scale.set(h * (256 / 96), h, 1);
   s.renderOrder = 5;
   return s;
@@ -111,9 +124,10 @@ function breakdown(amount, max) {
 /**
  * @param wheel   the RouletteWheel (its scene, camera and per-frame hook)
  * @param has     (key) => is this a bet
+ * @param gilded() your chips on the felt are solid gold (👑 Midas Touch)
  * @param buttons [{ id, label, w, round, color }] the table's buttons, mirrored from the (hidden) DOM ones
  */
-export function createTable3d({ wheel, has, buttons }) {
+export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
   const scene = wheel.scene;
   const root = new THREE.Group();
   scene.add(root);
@@ -127,8 +141,17 @@ export function createTable3d({ wheel, has, buttons }) {
     sideTex.repeat.set(3, 1);
     mats[v] = { top, sideTex, list: [new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.42 }), top, top] };
   }
-  const chip = (v) => {
-    const m = new THREE.Mesh(chipGeo, mats[v].list);
+  // (the gold ones: made the first time you've the touch. The same shader, so nothing to compile)
+  const gilt = {};
+  function goldOf(v) {
+    if (gilt[v]) return gilt[v];
+    const top = new THREE.MeshStandardMaterial({ map: chipTop(v, true), roughness: 0.24, metalness: 0.88 });
+    const side = chipSide(v, true);
+    side.repeat.set(3, 1);
+    return (gilt[v] = [new THREE.MeshStandardMaterial({ map: side, roughness: 0.24, metalness: 0.88 }), top, top]);
+  }
+  const chip = (v, gold = false) => {
+    const m = new THREE.Mesh(chipGeo, gold ? goldOf(v) : mats[v].list);
     m.castShadow = true;
     return m;
   };
@@ -214,8 +237,9 @@ export function createTable3d({ wheel, has, buttons }) {
     if (!at) return;
     const g = new THREE.Group();
     const list = breakdown(amount, 8).reverse(); // biggest on top
+    const gold = gilded();
     list.forEach((v, i) => {
-      const m = chip(v);
+      const m = chip(v, gold);
       m.position.set((Math.random() - 0.5) * 0.04, CHIP_H * (i + 0.5), (Math.random() - 0.5) * 0.04);
       m.rotation.y = Math.random() * 6;
       g.add(m);
@@ -226,6 +250,71 @@ export function createTable3d({ wheel, has, buttons }) {
     g.position.set(at[0], TABLE_Y, at[1]);
     root.add(g);
     spots.set(key, { group: g, amount });
+    if (gold) glint(at[0], TABLE_Y + CHIP_H * list.length, at[1]);
+  }
+  /** You've just got the touch (or lost it): what's on the felt already turns too. */
+  function regild() {
+    if (gilded()) for (const v of DENOMS) goldOf(v), wheel.renderer.initTexture(gilt[v][0].map), wheel.renderer.initTexture(gilt[v][1].map);
+    for (const [key, { amount }] of [...spots]) setSpot(key, 0), setSpot(key, amount);
+  }
+  // ✨ …a glint off each as it turns: a handful of stars that swell, turn and go. One draw, none when it's quiet
+  const GLINTS = 40;
+  let stars = null;
+  let nextStar = 0;
+  let starsTill = 0;
+  function buildStars() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(GLINTS * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('born', new THREE.BufferAttribute(new Float32Array(GLINTS).fill(-9), 1).setUsage(THREE.DynamicDrawUsage));
+    const u = { uNow: { value: 0 }, uPx: { value: 500 } };
+    const m = new THREE.ShaderMaterial({
+      uniforms: u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        attribute float born;
+        uniform float uNow, uPx;
+        varying float vK;
+        void main() {
+          vK = (uNow - born) / 0.75;
+          vec4 v = modelViewMatrix * vec4(position + vec3(0.0, 0.25 * vK, 0.0), 1.0);
+          float on = vK > 0.0 && vK < 1.0 ? sin(vK * 3.1416) : 0.0;
+          gl_PointSize = 0.5 * on * uPx / -v.z;
+          gl_Position = on > 0.0 ? projectionMatrix * v : vec4(2.0, 2.0, 2.0, 1.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        varying float vK;
+        void main() {
+          float a = vK * 1.6, c = cos(a), s = sin(a);
+          vec2 q = (gl_PointCoord - 0.5) * 2.0;
+          q = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
+          float ray = max(0.0, 1.0 - length(q)) * (0.03 / (abs(q.x * q.y) + 0.03)) + 0.6 * exp(-dot(q, q) * 26.0);
+          gl_FragColor = vec4(vec3(1.0, 0.86, 0.45) * ray, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    });
+    const p = new THREE.Points(g, m);
+    p.frustumCulled = false;
+    p.renderOrder = 4;
+    stars = { p, g, u, ready: false };
+    warm(p).then(() => ((p.visible = false), root.add(p), (stars.ready = true)));
+    wheel.onFrame(() => {
+      const t = performance.now() / 1000;
+      p.visible = stars.ready && t < starsTill;
+      if (!p.visible) return;
+      u.uNow.value = t % 1000;
+      u.uPx.value = wheel.renderer.domElement.height / (2 * Math.tan((wheel.camera.fov * Math.PI) / 360));
+    });
+  }
+  function glint(x, y, z) {
+    if (!stars) return void later(() => stars || buildStars());
+    const t = performance.now() / 1000;
+    for (let i = 0; i < 5; i++) {
+      const k = (nextStar = (nextStar + 1) % GLINTS);
+      const a = Math.random() * Math.PI * 2;
+      stars.g.attributes.position.setXYZ(k, x + Math.cos(a) * CHIP_R, y + (Math.random() - 0.5) * 0.12, z + Math.sin(a) * CHIP_R);
+      stars.g.attributes.born.setX(k, (t % 1000) + i * 0.09);
+    }
+    stars.g.attributes.position.needsUpdate = stars.g.attributes.born.needsUpdate = true;
+    starsTill = t + 1.4;
   }
   // 👯 your friends' chips: their own little stacks round the spot's corners (yours stays in the
   // middle), ringed and tagged in their colour
@@ -282,6 +371,8 @@ export function createTable3d({ wheel, has, buttons }) {
   };
 
   // ---------- your rack: a stack per chip value, click one to bet with it ----------
+  // Every chip on the rail is one InstancedMesh, so all six stacks stand side by side for one
+  // draw call however rich you are. Each chip finds its colour by its row in a little atlas.
   const rack = {};
   const tray = new THREE.Mesh(
     new THREE.BoxGeometry(DENOMS.length * RACK_DX + 0.4, 0.12, 1.0),
@@ -296,55 +387,133 @@ export function createTable3d({ wheel, has, buttons }) {
   );
   selRing.rotation.x = -Math.PI / 2;
   root.add(selRing);
-  [...DENOMS].reverse().forEach((v, i) => {
-    const x = RACK_X0 + i * RACK_DX;
+
+  const ORDER = [...DENOMS].reverse(); // $1 on the left … $1k on the right
+  const ROWS = ORDER.length;
+  const SW = 384; // a row of the atlas: the chip's edge (three times round), then its face
+  const TW = 128;
+  const RH = 128;
+  const atlas = (() => {
+    const [c, g] = canvas(SW + TW, RH * ROWS);
+    ORDER.forEach((v, k) => {
+      const y = (ROWS - 1 - k) * RH; // row k counts up from the bottom, like uv's v
+      for (let i = 0; i < 3; i++) g.drawImage(mats[v].sideTex.image, (i * SW) / 3, y, SW / 3, RH);
+      g.fillStyle = COLORS[v][0]; // (round the face too, so blurry mipmaps bleed chip, not black)
+      g.fillRect(SW, y, TW, RH);
+      g.drawImage(mats[v].top.map.image, SW, y, TW, RH);
+    });
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  // one chip: its edge and its face (no bottom, it sits on the chip below), uvs into row 0
+  const rackGeo = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 36);
+  {
+    const [side, top] = rackGeo.groups;
+    rackGeo.setIndex(Array.from(rackGeo.index.array.subarray(0, side.count + top.count)));
+    rackGeo.clearGroups();
+    const uv = rackGeo.attributes.uv;
+    const su = SW / (SW + TW);
+    const pad = 2 / RH;
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i);
+      uv.setXY(i, i < 37 * 2 ? u * su : su + u * (1 - su), pad + uv.getY(i) * (1 - 2 * pad));
+    }
+  }
+  const MAX_CHIPS = ROWS * RACK_MAX;
+  const rowOf = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CHIPS), 1);
+  rackGeo.setAttribute('aRow', rowOf);
+  const rackMat = new THREE.MeshStandardMaterial({ map: atlas, roughness: 0.42 });
+  rackMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'attribute float aRow;\n' + sh.vertexShader.replace(
+      '#include <uv_vertex>',
+      `#include <uv_vertex>\n\tvMapUv.y = ( vMapUv.y + aRow ) / ${ROWS}.0;`
+    );
+  };
+  rackMat.customProgramCacheKey = () => 'rack-chips';
+  const rackChips = new THREE.InstancedMesh(rackGeo, rackMat, MAX_CHIPS);
+  rackChips.castShadow = true;
+  rackChips.frustumCulled = false; // stacks come and go: a stale bounding sphere mustn't hide them
+  const tint = new THREE.Color(1, 1, 1);
+  for (let i = 0; i < MAX_CHIPS; i++) rackChips.setColorAt(i, tint); // made now, so the shader never recompiles later
+  rackChips.count = 0;
+  root.add(rackChips);
+  // a hand-stacked look: every chip a hair off centre and turned a little (the same every time)
+  const wobX = new Float32Array(RACK_MAX);
+  const wobZ = new Float32Array(RACK_MAX);
+  const wobA = new Float32Array(RACK_MAX);
+  for (let i = 0; i < RACK_MAX; i++) {
+    wobX[i] = Math.sin(i * 2.3 + 0.7) * 0.016;
+    wobZ[i] = Math.cos(i * 3.1 + 0.2) * 0.016;
+    wobA[i] = Math.sin(i * 1.7 + 0.4) * 0.35;
+  }
+  const mat = rackChips.instanceMatrix.array;
+  function placeStack(r) {
+    for (let i = 0; i < r.n; i++) {
+      const o = (r.start + i) * 16;
+      const w = (i + r.k * 7) % RACK_MAX; // (each stack leans its own way)
+      const c = Math.cos(wobA[w]);
+      const s = Math.sin(wobA[w]);
+      mat[o] = c; mat[o + 1] = 0; mat[o + 2] = -s; mat[o + 3] = 0;
+      mat[o + 4] = 0; mat[o + 5] = 1; mat[o + 6] = 0; mat[o + 7] = 0;
+      mat[o + 8] = s; mat[o + 9] = 0; mat[o + 10] = c; mat[o + 11] = 0;
+      mat[o + 12] = r.x + wobX[w];
+      mat[o + 13] = TABLE_Y + 0.12 + CHIP_H * (i + 0.5) + r.lift;
+      mat[o + 14] = RACK_Z + wobZ[w];
+      mat[o + 15] = 1;
+    }
+    r.drawn = r.lift;
+  }
+
+  ORDER.forEach((v, k) => {
+    const x = RACK_X0 + k * RACK_DX;
     const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 1.0, 12), new THREE.MeshBasicMaterial({ visible: false }));
     hit.position.set(x, TABLE_Y + 0.5, RACK_Z);
     hit.userData.chip = v;
     root.add(hit);
-    rack[v] = { x, mesh: null, n: -1, label: null, hit, lift: 0 };
+    // its label: one canvas, repainted when the count changes
+    const label = labelSprite('', { h: 0.26 });
+    label.userData.sig = '';
+    root.add(label);
+    rack[v] = { x, k, start: 0, n: -1, empty: false, label, hit, lift: 0, drawn: 0 };
   });
   let selected = 25;
   function setRack(counts, sel, balance) {
     selected = sel;
-    for (const v of DENOMS) {
+    let slot = 0;
+    let moved = false;
+    for (const v of ORDER) {
       const r = rack[v];
       const n = Math.min(counts[v] || 0, RACK_MAX);
-      if (n !== r.n) {
+      const empty = v > balance;
+      if (r.start !== slot || r.n !== n || r.empty !== empty) {
+        r.start = slot;
         r.n = n;
-        if (r.mesh) {
-          root.remove(r.mesh);
-          r.mesh.geometry.dispose();
-          r.mesh.material[0].dispose();
+        r.empty = empty;
+        tint.setScalar(empty ? 0.45 : 1);
+        for (let i = 0; i < n; i++) {
+          rowOf.array[slot + i] = r.k;
+          rackChips.setColorAt(slot + i, tint);
         }
-        r.mesh = null;
-        if (n > 0) {
-          const side = mats[v].sideTex.clone();
-          side.repeat.set(3, n);
-          side.needsUpdate = true;
-          r.mesh = new THREE.Mesh(new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H * n, 36), [
-            new THREE.MeshStandardMaterial({ map: side, roughness: 0.42 }),
-            mats[v].top,
-            mats[v].top,
-          ]);
-          r.mesh.castShadow = true;
-          r.mesh.userData.chip = v;
-          root.add(r.mesh);
-        }
+        placeStack(r);
+        moved = true;
       }
+      slot += n;
       // the label: how many you have, in gold for the one you bet with
       const text = `${short(v)} ×${counts[v] || 0}`;
       const sig = text + (v === sel ? '*' : '');
-      if (r.label?.userData.sig !== sig) {
-        if (r.label) {
-          root.remove(r.label);
-          dispose(r.label);
-        }
-        r.label = labelSprite(text, { h: 0.26, color: v === sel ? '#ffd23f' : '#fff4d6' });
+      if (r.label.userData.sig !== sig) {
         r.label.userData.sig = sig;
-        root.add(r.label);
+        const map = r.label.material.map;
+        paintLabel(map.image.getContext('2d'), text, v === sel ? '#ffd23f' : '#fff4d6');
+        map.needsUpdate = true;
       }
-      r.empty = v > balance;
+    }
+    if (moved) {
+      rackChips.count = slot;
+      rowOf.needsUpdate = true;
+      rackChips.instanceMatrix.needsUpdate = true;
+      rackChips.instanceColor.needsUpdate = true;
     }
   }
   const rackTop = (v) => {
@@ -500,17 +669,20 @@ export function createTable3d({ wheel, has, buttons }) {
         f.resolve();
       }
     }
-    // rack: lift the chip you're betting with, wobble the one you aim at
+    // rack: lift the chip you're betting with, wobble the one you aim at (only the stacks that
+    // actually moved get their chips rewritten)
+    let lifted = false;
     for (const v of DENOMS) {
       const r = rack[v];
       const want = (v === selected ? 0.18 : 0) + (aim?.chip === v ? 0.08 : 0);
       r.lift += (want - r.lift) * Math.min(1, dt * 12);
-      if (r.mesh) {
-        r.mesh.position.set(r.x, TABLE_Y + 0.12 + (CHIP_H * r.n) / 2 + r.lift, RACK_Z);
-        r.mesh.material[0].color.setScalar(r.empty ? 0.45 : 1);
+      if (r.n > 0 && Math.abs(r.lift - r.drawn) > 1e-4) {
+        placeStack(r);
+        lifted = true;
       }
-      if (r.label) r.label.position.set(r.x, TABLE_Y + 0.5 + CHIP_H * Math.max(r.n, 1) + r.lift, RACK_Z + 0.05);
+      r.label.position.set(r.x, TABLE_Y + 0.5 + CHIP_H * Math.max(r.n, 1) + r.lift, RACK_Z + 0.05);
     }
+    if (lifted) rackChips.instanceMatrix.needsUpdate = true;
     const sr = rack[selected];
     selRing.visible = !!sr;
     if (sr) selRing.position.set(sr.x, TABLE_Y + 0.14, RACK_Z);
@@ -532,10 +704,13 @@ export function createTable3d({ wheel, has, buttons }) {
     setAim,
     setMarks,
     setSpot,
+    regild,
     setGhosts,
     spotPos,
     setRack,
     rackTop,
+    /** what's stacked on the rail (for the console): chips per value, and chips drawn in all */
+    rackDrawn: () => ({ stacks: Object.fromEntries(ORDER.map((v) => [v, Math.max(0, rack[v].n)])), chips: rackChips.count }),
     setButton,
     pressButton,
     fly,

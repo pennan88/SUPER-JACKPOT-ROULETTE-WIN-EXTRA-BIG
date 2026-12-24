@@ -57,8 +57,9 @@ const ANSWER_S = 30; // a happening you ignore goes away by itself
  * @param bet(key)     your selected chip on a spot (false if it couldn't)
  * @param hits(key, n) whether that spot wins when the ball lands on n
  * @param openPhone(app)
+ * @param often()      how much faster the clock runs right now (🌪️ Wild Night: 2)
  */
-export function createHappenings({ hall, you, spinning, sound, toast, booze, isIdle, getBalance, give, take, bet, hits, openPhone }) {
+export function createHappenings({ hall, you, spinning, sound, toast, booze, isIdle, getBalance, give, take, bet, hits, openPhone, openDrinks, often = () => 1 }) {
   const board = hall.board;
   let left = nextDelay(); // seconds at the table until the next one
   let last = null;
@@ -201,7 +202,7 @@ export function createHappenings({ hall, you, spinning, sound, toast, booze, isI
       label: '🍹 <b>Happy hour</b> · click for the drinks menu',
       use: () => {
         ordered = true;
-        document.getElementById('drinksBtn')?.click();
+        openDrinks?.();
       },
     });
     hint('🍹 Happy hour! Every drink is half price for 60 seconds. Click the board by the wheel for the drinks menu.');
@@ -293,7 +294,7 @@ export function createHappenings({ hall, you, spinning, sound, toast, booze, isI
   // only time spent at a quiet roulette table counts
   setInterval(() => {
     if (busy || document.hidden || !isIdle(true)) return;
-    if (--left <= 0 && isIdle()) start(pickHappening(last));
+    if ((left -= often()) <= 0 && isIdle()) start(pickHappening(last));
   }, 1000);
 
   on('spin', (e) => {
@@ -312,6 +313,8 @@ export function createHappenings({ hall, you, spinning, sound, toast, booze, isI
     start(h);
     return h.id;
   };
+
+  window.casino.happening.next = () => Math.ceil(Math.max(0, left) / often()); // quiet seconds at the table till then
 
   return {
     /** ×2 XP while you stay through a fire drill, and ×2 if DJ Mild Sauce's spot (that you copied) hits */

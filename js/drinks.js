@@ -1,28 +1,27 @@
-// 🍸 FREE DRINKS: a waiter walks past every 30 seconds. He never stops at your table,
-// but you can snatch drinks off his tray, and sometimes he throws you one.
+// 🍸 The waiter: he walks past every 30 seconds with somebody else's drinks, and never stops at your
+// table. A drink comes when you order one: click him (or 🍾 Drinks) for the menu.
 
 const pick = (arr) => arr[(Math.random() * arr.length) | 0];
 
 const LINES = [
-  'Free drinks! 🍸',
   'Be right with you!',
   'Not your table, sorry',
   'Who ordered the martini?',
   'Back in 30 seconds. Probably.',
   'Tipping is appreciated 😉',
   'Sorry, VIP only',
-  'Drinks are free. Walking to you is extra.',
+  'Drinks are on the menu. Walking to you is extra.',
   'Is this table 7?',
   'Hot tray! Hot tray!',
   'Your drink is on its way (to someone else)',
 ];
+// you've flagged him down: here's the menu
 const CLICK_LINES = [
-  'Please wait for your server',
-  'Not my section!',
-  'I see you. I am ignoring you.',
-  'One moment! (lie)',
-  "Sir, this is a roulette table",
-  'Busy busy busy!',
+  'Fine. The menu. 🍸',
+  "Not my section! …here's the menu.",
+  'You could just ask. Oh. You did.',
+  'These are for table 7. Yours are on here.',
+  'Pick something. I have laps to do.',
 ];
 
 // weight, duration, css class, opening line, extras
@@ -32,7 +31,6 @@ const MODES = [
   { w: 12, dur: 10500, cls: 'moon', moon: true, line: () => 'Smooth criminal 😎' },
   { w: 10, dur: 14000, cls: 'tiptoe', line: () => 'shhh… 🤫' },
   { w: 10, dur: 5200, cls: 'skates', line: () => 'Wheeee! 🛼' },
-  { w: 18, dur: 11500, cls: '', stop: true, line: () => 'Free drinks! 🍸' },
 ];
 const pickMode = () => {
   let r = Math.random() * MODES.reduce((s, m) => s + m.w, 0);
@@ -107,30 +105,17 @@ const WAITER_SVG = `
   <circle cx="58" cy="67" r="3" fill="rgba(255,120,120,0.35)"/><circle cx="82" cy="67" r="3" fill="rgba(255,120,120,0.35)"/>
 </svg>`;
 
-const SNATCH_LINES = [
-  'Hey! That was for table 7!',
-  'Excuse me?! 😤',
-  'Fine. FINE. Enjoy.',
-  "That's coming out of my tips",
-  'Wow. Just grab it, I guess.',
-  'I saw that.',
-];
-const EMPTY_LINES = ['Tray is empty, pal', 'You drank it all 😳', 'No more! Go home!'];
-
 /**
  * @param stage     element he walks across
  * @param canWalk   () => bool, skip a lap while overlays are up
  * @param onClink   () => void, glass-clink sound
- * @param pickDrink () => drink {emoji, name}
- * @param getTarget () => {x, y}, where caught drinks fly to
- * @param onDrink   (drink) => void, called when a drink lands
- * @param onBusy    () => bool, true while the player is too blacked-out to catch anything
+ * @param onFlag    () => void, you flagged him down: the drinks menu
  */
-export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, getTarget, onDrink, onBusy = () => false }) {
+export function startWaiter({ stage, canWalk = () => true, onClink, onFlag }) {
   const el = document.createElement('div');
   el.className = 'waiter';
   el.hidden = true;
-  el.title = 'Free drinks! Click to snatch one.';
+  el.title = 'The waiter. Click for the drinks menu.';
   el.innerHTML = `<div class="waiter-bubble"></div><div class="waiter-body">${WAITER_SVG}</div>`;
   stage.appendChild(el);
   const bubble = el.querySelector('.waiter-bubble');
@@ -138,8 +123,6 @@ export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, g
 
   let anim = null;
   let passes = 0;
-  let served = 0;
-  let tray = 3;
   const timers = [];
   const later = (ms, fn) => timers.push(setTimeout(fn, ms));
 
@@ -150,27 +133,10 @@ export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, g
     bubble.classList.add('pop');
   };
 
-  /** Take a glass off the tray and throw it to the player. */
-  function hand() {
-    if (!tray || onBusy()) return false;
-    tray--;
-    trayGlasses[tray]?.classList.add('gone');
-    served++;
-    const drink = pickDrink();
-    const r = el.getBoundingClientRect();
-    const facingRight = el.style.getPropertyValue('--face') !== '-1';
-    const from = { x: r.left + r.width * (facingRight ? 0.8 : 0.2), y: r.top + r.height * 0.12 };
-    throwDrink(drink, from, getTarget(), () => onDrink(drink));
-    onClink?.();
-    return true;
-  }
-
   el.addEventListener('click', () => {
-    if (!anim) return;
-    if (hand()) say(pick(SNATCH_LINES));
-    else say(tray ? pick(CLICK_LINES) : pick(EMPTY_LINES));
-    anim.playbackRate = Math.min(4, anim.playbackRate * 1.6);
-    el.classList.add('hurry');
+    if (!anim || fired) return;
+    say(pick(CLICK_LINES));
+    onFlag?.();
   });
 
   // 🏛️ the new owner can fire him: one last lap carrying a cardboard box, then no more laps
@@ -188,7 +154,6 @@ export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, g
     const leaving = boxLap;
     boxLap = false;
     passes++;
-    tray = leaving ? 0 : 3;
     trayGlasses.forEach((g) => g.classList.toggle('gone', leaving));
     const mode = leaving ? { dur: 12000, cls: 'fired', line: () => pick(['I quit! (I was fired.)', 'Thirty seconds, every day. For YEARS.', 'Get your own drinks. 📦']) } : pickMode();
     const w = stage.clientWidth;
@@ -201,29 +166,10 @@ export function startWaiter({ stage, canWalk = () => true, onClink, pickDrink, g
     el.hidden = false;
     el.className = `waiter ${mode.cls}`;
     el.style.setProperty('--face', facingRight ? 1 : -1);
-    say(!leaving && passes % 5 === 0 ? `Lap ${passes}! Drinks served: ${served} (mostly stolen)` : mode.line());
+    say(!leaving && passes % 5 === 0 ? `Lap ${passes}! My feet hurt.` : mode.line());
 
-    let frames;
-    if (mode.stop) {
-      // the fake-out: he stops right in front of you… and (usually) leaves
-      const mid = w / 2 - size / 2;
-      frames = [
-        { transform: `translateX(${start}px)`, offset: 0 },
-        { transform: `translateX(${mid}px)`, offset: 0.38 },
-        { transform: `translateX(${mid}px)`, offset: 0.64 },
-        { transform: `translateX(${end}px)`, offset: 1 },
-      ];
-      const generous = Math.random() < 0.5;
-      later(mode.dur * 0.38, () => { el.classList.add('standing'); say('Can I get you anything? 🥂'); onClink?.(); });
-      later(mode.dur * 0.5, () => say('…just kidding 😂'));
-      if (generous) later(mode.dur * 0.58, () => hand() && say('…fine, here 🙄'));
-      later(mode.dur * 0.64, () => el.classList.remove('standing'));
-    } else {
-      frames = [{ transform: `translateX(${start}px)` }, { transform: `translateX(${end}px)` }];
-      // sometimes he just lobs one at you on the way past
-      if (Math.random() < 0.35) later(mode.dur * 0.45, () => anim && hand() && say(pick(['Catch! 🍹', 'Heads up! 🍸', 'Think fast! 🥃'])));
-      else if (mode.dur > 6000) later(mode.dur * 0.5, () => anim && say(leaving ? mode.line() : pick(LINES)));
-    }
+    const frames = [{ transform: `translateX(${start}px)` }, { transform: `translateX(${end}px)` }];
+    if (mode.dur > 6000) later(mode.dur * 0.5, () => anim && say(leaving ? mode.line() : pick(LINES)));
 
     anim = el.animate(frames, { duration: mode.dur, easing: 'linear' });
     onClink?.();
@@ -268,4 +214,4 @@ export function throwDrink(drink, a, b, onLand) {
 }
 
 // the waiter's material, for the 3D one in the casino (waiter3d.js)
-export const WAITER_TALK = { LINES, CLICK_LINES, SNATCH_LINES, EMPTY_LINES, pickMode };
+export const WAITER_TALK = { LINES, CLICK_LINES, pickMode };

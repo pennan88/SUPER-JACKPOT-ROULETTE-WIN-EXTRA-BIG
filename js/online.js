@@ -25,11 +25,11 @@ const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), (b) 
 const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 /**
- * @param bar      the strip over the betting table (hidden until you're in a room)
+ * @param board    the LED board by the wheel (props3d.js): who's winning in your room goes up on it
  * @param phone    () => the phone
  * @param look     () => your character's look (people in the room see it, in the list and walking round the 3D casino)
  * @param state    () => { chips, wallet, place, here (at the roulette table, looking at it), bets: [[key, amount]],
- *                  pos (in the 3D casino: others3d.js whereAmI()), gun, down, swing (💥 brawl.js),
+ *                  pos (in the 3D casino: others3d.js whereAmI()), gun, down, swing, block (💥 brawl.js), drunk (🥴 0–4, booze.js),
  *                  game (🎲 what you're playing, for friends' screens: blackjack.js, slots.js, rodeo.js shared()) }
  * @param onRound  (n, { late, ride }) => the shared wheel is spinning, and it lands on n. late: ms since the
  *                 ball went (catch up); ride: you were in the room before it went (your chips can be on it)
@@ -39,7 +39,7 @@ const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b
  * @param onDerby  (derby, id) => the room's 🏁 goat derby (as sent: check it), and which entrant is you; null: no room
  * @param onBj     (bj, id) => the room's 🃏 blackjack table (the server deals: blackjack.js sync), and which player is you; null: no room
  */
-export function createOnline({ bar, store, sound, toast, phone, look: myLook, state, onRound, onTick, cellOf, onDerby, onGhosts, onBj }) {
+export function createOnline({ board, store, sound, toast, phone, look: myLook, state, onRound, onTick, cellOf, onDerby, onGhosts, onBj }) {
   const me = { name: '', secret: '', token: newToken(), room: null, won: 0, ...store.get('fr.online', {}) };
   delete me.shared; // (there used to be a private-wheel switch: one wheel, one ball, now)
   const save = () => store.set('fr.online', me);
@@ -190,10 +190,10 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
   async function tick() {
     if (!inRoom()) return;
     onTick();
-    paintBar();
+    paintBoard();
     if (posting || performance.now() < holdUntil) return;
     const s = state();
-    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: !!s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, down: !!s.down, swing: s.swing | 0, game: s.game ?? null };
+    const body = { name: me.name, chips: s.chips, wallet: s.wallet, won: me.won, place: s.place, seat: !!s.here, bets: s.bets, goat: !!s.goat, look: publicLook(myLook()), pos: s.pos ?? null, gun: !!s.gun, down: !!s.down, swing: s.swing | 0, block: !!s.block, drunk: s.drunk | 0, game: s.game ?? null };
     const now = JSON.stringify(body);
     if (now === sent && !news.length) return;
     const telling = news.splice(0, 5);
@@ -340,16 +340,14 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     view.querySelector('.on-feed').innerHTML = (room?.feed || []).map((f) => `<li>${newsText(f)}</li>`).join('');
   }
 
-  let barDrawn = '';
-  function paintBar() {
-    bar.hidden = !me.room;
-    if (!me.room) return;
-    const waiting = room?.phase === 'bets' ? `<b class="on-clock">🎡 ${left()}s</b>` : room?.phase === 'spin' ? '<b class="on-clock">🎡 rolling</b>' : '';
-    const last = room?.feed[0];
-    const out = room
-      ? `${waiting}<span class="on-top">${ranked().map((p, i) => `<span class="${p.id === id ? 'me' : ''}">${['🥇', '🥈', '🥉'][i] || ''}${dot(p)}${esc(p.name)} <b>${money(p.chips)}</b>${p.ready ? ' ✓' : ''}</span>`).join('')}</span>${last ? `<small>${newsText(last)}</small>` : ''}`
-      : '📡 Connecting…';
-    if (out !== barDrawn) bar.innerHTML = barDrawn = out;
+  // who's winning, up on the board by the wheel for the whole room to see (the countdown's on SPIN)
+  let boardSays = '';
+  function paintBoard() {
+    const top = room && me.room ? ranked().slice(0, 3).map((p, i) => `${['🥇', '🥈', '🥉'][i]} ${p.name} ${money(p.chips)}`) : [];
+    const says = top.join(' · ');
+    if (says === boardSays) return;
+    boardSays = says;
+    says ? board?.show('room', { top: `👯 ROOM ${me.room}`, big: top[0], sub: top.slice(1).join(' · ') || 'nobody else yet: tell them the code', color: '#ffd36b' }, 0.5) : board?.hide('room');
   }
 
   // everybody else's chips on the felt, as little coloured markers
@@ -375,12 +373,10 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
 
   function paint() {
     paintApp();
-    paintBar();
+    paintBoard();
     paintGhosts();
     onTick();
   }
-
-  bar.addEventListener('click', () => phone().open('online'));
 
   function submit(code) {
     const name = view.querySelector('[name=who]').value.trim();
@@ -509,9 +505,11 @@ export function createOnline({ bar, store, sound, toast, phone, look: myLook, st
     /** 🃏 a move at the room's blackjack table: act 'sit' | 'leave' | 'bet' | 'hit' | 'stand' | 'double' | 'split' | 'kick'
      *  (extra: { seat } or { amount }). Resolves true if the dealer took it */
     bj: (act, extra = {}) => (inRoom() ? post('bj', { act, ...extra }) : Promise.resolve(false)),
-    /** news for the room (the derby's result, from one browser) */
+    /** something the room should see right now, not at the next look: your arms going up (🛡️ no item), or
+     *  a bit of news (item: the derby's result, from one browser) */
     tell(item) {
-      news = [...news, item].slice(-5);
+      if (item) news = [...news, item].slice(-5);
+      tick();
     },
     /** everybody else in your room, 🤖 regulars and all (others3d.js walks them round the casino), and their colour */
     others: () => (inRoom() ? room.players.filter((p) => p.id !== id) : []),

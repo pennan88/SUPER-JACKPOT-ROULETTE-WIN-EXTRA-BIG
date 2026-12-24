@@ -17,6 +17,26 @@ export const DMIN = 0.85; // shortest aim (lands mid-table, usually a bounce sho
 export const DMAX = 1.75; // longest aim (sails past the back row)
 export const AIM_X = 0.32; // widest aim either side
 const TOP = TABLE.H + CUP.H; // cup rim height
+export const STAND_Z = TABLE.L / 2 + 0.36; // where you stand to play: your eyes, a hand's width off the end of the table
+
+// ---------- the back room, as far as your shins are concerned ----------
+// what stands about in it: kegs in the corner, a bench along the wall, a high table by the door
+// (here and not with the rest of the room, so check-walks.mjs can walk you round it all)
+export const KEGS = [[2.44, -1.96], [1.96, -1.99], [2.45, -1.48]];
+export const KEG = { r: 0.2, h: 0.58 };
+export const BENCH = { x: -2.42, z: 0.1, w: 0.38, len: 1.7, h: 0.46 };
+export const HIGH = { x: -1.9, z: 3.05, r: 0.34, h: 1.06 };
+export const STOOLS = [0.6, 2.7, 4.8].map((a) => [HIGH.x + Math.sin(a) * 0.62, HIGH.z + Math.cos(a) * 0.62]);
+export const STUFF = [
+  ...KEGS.map(([x, z]) => ({ circle: [x, z, KEG.r + 0.02] })),
+  { rect: [BENCH.x - BENCH.w / 2, BENCH.z - BENCH.len / 2, BENCH.x + BENCH.w / 2, BENCH.z + BENCH.len / 2] },
+  { circle: [HIGH.x, HIGH.z, HIGH.r] },
+  ...STOOLS.map(([x, z]) => ({ circle: [x, z, 0.17] })),
+];
+/** The chalkboard you bet on, on its stand at your left hand, just off the corner of the table: [x, z]. */
+export const BOARD_AT = [-0.47, STAND_Z - 0.95];
+/** Everything you walk round in there: the table, Dave, the chalkboard, and all that (pong.js). */
+export const IN_THE_WAY = [{ rect: [-0.36, -1.27, 0.36, 1.27] }, { circle: [0, -1.64, 0.3] }, { circle: [...BOARD_AT, 0.12] }, ...STUFF];
 const DT = 1 / 240;
 const SAMPLE = 4; // keep every 4th step: a 60 fps path to play back
 

@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { PhoneOverlay, SelfieCam, SCREEN_PX } from './phone3d.js';
 import { screens, snapshotAsync, idleSlot } from './screen3d.js';
-import { getRenderer, roomEnv } from './world.js';
+import { getRenderer, roomEnv, world } from './world.js';
 import { rig } from './bake3d.js';
 import { REPLIES, buildDave } from './dave.js';
 import { DATES, GIFTS, RING, PROPOSE_AT } from './girlfriend.js';
@@ -15,6 +15,10 @@ import { WALLPAPERS, playRingtone } from './skins.js';
 import { CATALOG } from './avatar.js';
 import { emit } from './events.js';
 import { throwDrink } from './drinks.js';
+import { flyToYou } from './waiter3d.js';
+import { hands } from './hands3d.js';
+import { surge } from './worldcards.js';
+import { acted } from './cardfx3d.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (arr) => arr[(Math.random() * arr.length) | 0];
@@ -23,6 +27,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const CAB = { base: 10, surge: 4.8 };
 const FOOD = [
   { id: 'kebab', emoji: '🥙', name: 'Kebab', desc: 'Sobers you up a bit. Mostly garlic.', price: 15, sober: 2 },
+  { id: 'coffee', emoji: '☕', name: 'Black Coffee', desc: 'Tar, but motivational. Your eyelids sign for it.', price: 6, sober: 2 },
   { id: 'pizza', emoji: '🍕', name: 'Pizza Slice', desc: 'One slice. Cold. Perfect.', price: 8, sober: 1 },
   { id: 'wrap', emoji: '🌯', name: 'Mystery Wrap', desc: 'Could be anything. Could be vodka.', price: 4, sober: 'mystery' },
 ];
@@ -191,6 +196,8 @@ function renderDaveWallpaper(then) {
  * @param canOpen       () => bool, nothing else is taking over the screen
  * @param roomVisible   () => bool, the roulette room is showing (the courier walks in there)
  * @param bannersOn     () => bool, show Dave's text banners (a setting)
+ * @param fight         { able() → bool, punch(), block() }: your fists (V, the right button) with the phone
+ *                      in your hand. It's put away first
  *
  * Plug-in apps (phone.add(app)):
  *   { id, label, emoji, icon?() (html for the icon), dot?() (a badge), dock? (sits in the dock),
@@ -198,7 +205,7 @@ function renderDaveWallpaper(then) {
  *     update?(view) (redraw in place, for apps with a 3D scene in them),
  *     click?(button) → true if it was theirs, input?(el), change?(el) }
  */
-export function createPhone({ button, store, sound, toast, booze, dave, gf, hangover, settings, courier, getBalance, spend, pause3d, resume3d, canOpen, roomVisible, bannersOn = () => true, room = () => null, warmUp = [] }) {
+export function createPhone({ store, sound, toast, booze, dave, gf, hangover, settings, courier, getBalance, spend, pause3d, resume3d, canOpen, roomVisible, bannersOn = () => true, room = () => null, warmUp = [], fight = null }) {
   const apps = new Map(); // the plug-in apps, by id
   let layer = null; // truthy while the phone's out (its 3D layer)
   let grabbed = null; // the canvas that had the mouse when you took the phone out
@@ -218,7 +225,16 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   let gfMenu = null; // 'date' | 'gift' | null: the menu open under their thread
   let gfSure = false; // tapped "break up" once
 
-  // ---------- the button in the top bar ----------
+  // ---------- the button under your thumb ----------
+  // (with a keyboard it's T, and there's nothing on the screen at all: it buzzes in your pocket. On a
+  // touch screen a thumb needs something to press: style.css)
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'phone-btn';
+  button.innerHTML = '📱<b class="ph-badge"></b>';
+  button.setAttribute('aria-label', 'Open your phone');
+  button.addEventListener('click', () => (layer ? close() : open()));
+  document.body.appendChild(button);
   const badge = () => {
     const n = dave.unread() + gf.unread() + (room()?.unread || 0);
     const other = [...apps.values()].some((a) => a.dot?.());
@@ -226,20 +242,82 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     button.classList.toggle('has-unread', n > 0 || other);
   };
   badge();
-  button.addEventListener('click', () => (layer ? close() : open()));
-  // the heist and the bottle party cover the top bar: a spare button floats on top (style.css)
-  const spare = document.createElement('button');
-  spare.type = 'button';
-  spare.className = 'phone-spare';
-  spare.textContent = '📱';
-  spare.setAttribute('aria-label', 'Open your phone');
-  spare.addEventListener('click', () => open());
-  document.body.appendChild(spare);
+  // ⌨️ T, as in telephone (and P, as ever): out it comes, and away it goes. A t in a text is a t, though
+  // (a slider or a tick box you've just touched isn't something you type in)
+  const inField = () => {
+    const el = document.activeElement;
+    return !!el && (el.isContentEditable || /^(TEXTAREA|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|reset|color|file)$/.test(el.type)));
+  };
   addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyP' || e.repeat || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+    if ((e.code !== 'KeyT' && e.code !== 'KeyP') || e.repeat || e.ctrlKey || e.metaKey || e.altKey || inField()) return;
     if (layer) close();
     else open();
   });
+
+  // ---------- the noises it makes ----------
+  /** A bit of hiss through a filter: from is where it starts, to is where it's going (Hz). */
+  function hiss(dur, vol, from, to, delay = 0) {
+    if (sound.muted) return;
+    const c = sound.ensure();
+    const t = c.currentTime + delay;
+    const src = c.createBufferSource();
+    src.buffer = sound.noiseBuf();
+    const f = c.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 0.8;
+    f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(to, t + dur);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.3);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(sound.bus());
+    src.start(t, Math.random(), dur);
+  }
+  const NOISES = {
+    // 👖 a hand in and out of a pocket
+    rustle: () => (hiss(0.13, 0.2, 700, 2400), hiss(0.1, 0.14, 2600, 1100, 0.09)),
+    // the button on the side: the screen's on, or off
+    click: () => (hiss(0.018, 0.3, 5200, 3000), sound.blip(1900, 0.02, 'triangle', 0.08), sound.blip(1250, 0.03, 'triangle', 0.05, 0.03)),
+    // bzz-bzz, through a trouser leg
+    buzz() {
+      if (sound.muted) return;
+      const c = sound.ensure();
+      for (const at of [0, 0.26]) {
+        const t = c.currentTime + at;
+        const o = c.createOscillator();
+        o.type = 'square';
+        o.frequency.value = 148;
+        const f = c.createBiquadFilter();
+        f.type = 'lowpass';
+        f.frequency.value = 380;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.13, t + 0.02);
+        g.gain.setValueAtTime(0.13, t + 0.15);
+        g.gain.linearRampToValueAtTime(0.0001, t + 0.19);
+        o.connect(f).connect(g).connect(sound.bus());
+        o.start(t);
+        o.stop(t + 0.2);
+      }
+    },
+  };
+  const calm = () => document.body.classList.contains('reduce-motion');
+  let noteT = 0;
+  let taught = store.get('fr.phoneKey', false); // you know which key it is
+  const learnt = () => taught || store.set('fr.phoneKey', (taught = true));
+  /** Somebody wants you: it buzzes, in your hand or in your pocket. */
+  function buzz() {
+    if (!calm()) button.animate([{ rotate: '0deg' }, { rotate: '-14deg' }, { rotate: '12deg' }, { rotate: '-9deg' }, { rotate: '0deg' }], 500);
+    if (layer) return overlay.vibrate();
+    NOISES.buzz();
+    // (you feel it: your hands jump a hair. Not in the middle of a fight, they've got enough on)
+    const h = hands();
+    if (h?.auto === 'guard' && !h.asked) h.jolt = Math.max(h.jolt, 0.25);
+    if (taught || !bannersOn()) return;
+    learnt();
+    setTimeout(() => layer || toast(matchMedia('(pointer: coarse)').matches ? "📱 That's your phone, buzzing in your pocket. Tap 📱 to take it out." : "📱 That's your phone, buzzing in your pocket. Press T to take it out."), 1800);
+  }
 
   // ---------- the handset, made once ----------
   // Everything the phone needs is built, its shaders compiled and everything drawn once while the
@@ -271,9 +349,10 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     buildScreen();
     overlay = new PhoneOverlay(screen, {
       skin: settings.look().phoneSkin,
-      look: settings.look(), // your hands, holding it
       drunk: () => Math.min(1, (booze?.level?.() ?? 0) / 4), // and how steady they are
       onOutside: () => close(),
+      onRight: () => fight?.able() && close(true, { hurry: true, then: fight.block }), // 🛡️ arms up (once it's away)
+      cue: (what) => NOISES[what](),
     });
     screens.prefill(3); // the canvases the apps' 3D scenes are copied into
     return overlay.building();
@@ -282,22 +361,25 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   function build() {
     buildPhone();
     overlay?.complete();
-    overlay?.setLook(settings.look());
   }
   let inTheDark = (async () => {
     await slowly(buildScreen);
-    await slowly(buildPhone); // the handset first: P pressed early mustn't have to build it on the spot
-    await slowly(() => overlay?.dress(settings.look())); // (your hands: the biggest bit)
+    await slowly(buildPhone); // the handset first: T pressed early mustn't have to build it on the spot
     await slowly(() => overlay?.warm());
-    // then every app's page, laid out once in the dark: it's quick, and it's what an app opened in
+    // your dressing room right behind it (Style's the first app on the screen, and its shaders were made
+    // on the tap that opened it: a third of a second of nothing moving), and while the GPU's at that…
+    const stages = (async () => {
+      for (const fn of warmUp) await slowly(fn);
+    })();
+    // …every app's page, laid out once in the dark: it's quick, and it's what an app opened in
     // the first half minute tripped over (the 3D below can take that long on a cold GPU)
     for (const [id, a] of apps) await slowly(() => layOut(id, a));
+    await stages;
     await slowly(() => {
       if (getRenderer()) selfie ??= new SelfieCam({ look: settings.look() });
       return selfie?.building(); // (you, Dave, the bills: a piece at a time)
     });
     await slowly(() => selfie?.warm());
-    for (const fn of warmUp) await slowly(fn); // the apps' own scenes (your dressing room…)
     // and all the pages once more: the bits above load fonts of their own, and each font that comes
     // in has the browser forget what it had worked out for every page's text (the Store paid 90 ms
     // for that, opened after another app)
@@ -373,7 +455,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     if (!canOpen()) return toast('📱 Not now, you have your hands full.');
     build(); // (only if you got it out before the browser had a moment to)
     if (!overlay) return toast('📱 One sec, your phone is still in your pocket.');
-    // the mouse is your finger now: let it go first. (Pressing P while walking round, it's grabbed by
+    // the mouse is your finger now: let it go first. (Pressing T while walking round, it's grabbed by
     // the casino: your finger would sit dead still in the middle and every tap go to the casino)
     grabbed = document.pointerLockElement; // (and you'll get it back when you put the phone away)
     if (grabbed) document.exitPointerLock?.();
@@ -381,17 +463,17 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     document.body.classList.add('phone-on');
     screen.className = `ph-screen skin-${settings.look().phoneSkin}`;
     overlay.setSkin(settings.look().phoneSkin);
-    overlay.setLook(settings.look());
     pause3d(); // (the games of skill wait for you; the casino doesn't)
     overlay.open();
     addEventListener('keydown', onKey, true);
     show(app);
-    sound.blip(1200, 0.04, 'triangle', 0.07);
-    sound.blip(1600, 0.05, 'triangle', 0.06, 0.05);
+    learnt();
   }
 
-  function close(regrab = true) {
+  /** hurry: quick about it. then: what you put it away for, once it's in your pocket. */
+  function close(regrab = true, { hurry = false, then = null } = {}) {
     if (!layer) return;
+    if (screen.contains(document.activeElement)) document.activeElement.blur(); // (your keys are your feet again)
     // phone away, eyes up: the mouse is the casino's again, in the same click (no second click to look
     // round). Not after Esc: the browser won't hand the mouse back on that one
     const was = grabbed;
@@ -414,14 +496,17 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
       if (layer) return;
       overlay.hide();
       screen.querySelector('.ph-view').replaceChildren(); // the screen goes dark in your pocket
-    });
-    sound.blip(900, 0.04, 'triangle', 0.06);
+      then?.();
+    }, hurry);
     badge();
   }
 
   const onKey = (e) => {
-    if (e.code === 'Escape') {
-      viewing ? ((viewing = null), render()) : view !== 'home' ? show('home') : close(false);
+    if (e.code === 'Escape') close(false); // (away, whatever's on it: ‹ and the bar at the bottom go back)
+    // 👊 V: somebody's asking for it. The phone goes away first
+    if (e.code === 'KeyV' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !inField() && fight?.able()) {
+      e.stopImmediatePropagation();
+      close(true, { hurry: true, then: fight.punch });
     }
     if (e.code === 'Space' || e.code === 'Escape') {
       e.stopPropagation(); // not a spin, not the slots
@@ -500,12 +585,12 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
         <div class="ph-clock">${clock()}</div>
         <div class="ph-date">${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div>
         <div class="ph-grid">
-          ${all.filter((a) => !a.dock).map(ext).join('')}
+          ${all.filter((a) => !a.dock && !a.hidden).map(ext).join('')}
           ${app('cab', '🚕', 'CabCab')}
           ${app('food', '🛵', 'GrubGrab')}
           ${app('camera', '📸', 'Camera')}
         </div>
-        <p class="ph-tip">Press <kbd>P</kbd> to put your phone away</p>
+        <p class="ph-tip">Press <kbd>T</kbd> to put your phone away</p>
         <div class="ph-dock">
           ${app('messages', '💬', 'Messages', dot(n))}
           ${all.filter((a) => a.dock).map(ext).join('')}
@@ -625,15 +710,16 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   }
 
   function cabHtml() {
-    const fare = CAB.base * CAB.surge;
+    const times = surge(CAB.surge);
+    const fare = CAB.base * times;
     const body = {
       idle: `
         <div class="cab-card">
           <div class="cab-row"><span>📍 From</span><b>Club Jackpot, table 7</b></div>
           <div class="cab-row"><span>🏠 To</span><b>Home</b></div>
-          <div class="cab-row"><span>💸 Fare</span><b>${money(CAB.base)} × <span class="surge">${CAB.surge}× surge</span> = ${money(fare)}</b></div>
+          <div class="cab-row"><span>💸 Fare</span><b>${times > 1 ? `${money(CAB.base)} × <span class="surge">${times}× surge</span> = ` : ''}${money(fare)}</b></div>
           <button type="button" class="btn gold wide" data-cab="book">🚕 Request ride · ${money(fare)}</button>
-          <p class="cab-fine">Surge pricing is in effect because it is always in effect.</p>
+          <p class="cab-fine">${times > 1 ? 'Surge pricing is in effect because it is always in effect.' : 'No surge. Kevin has restarted the app twice. He is confused.'}</p>
         </div>`,
       coming: `<div class="cab-card"><div class="cab-car">🚕</div><b>Kevin (4.9★) is on his way</b><p>Silver Prius · smells like pine</p><div class="cab-bar"><i></i></div></div>`,
     }[cab];
@@ -713,9 +799,11 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
 
   // ---------- the cab home ----------
   function bookCab() {
-    const fare = CAB.base * CAB.surge;
+    const times = surge(CAB.surge);
+    const fare = CAB.base * times;
     if (getBalance() < fare) return toast(`💳 Declined. The ride is ${money(fare)}. You have ${money(getBalance())}. Walking it is.`);
     spend(fare);
+    if (times < CAB.surge) acted('cab', { line: `${money(fare)}, not ${money(CAB.base * CAB.surge)}. Kevin is confused` });
     cab = 'coming';
     render();
     sound.blip(660, 0.1, 'triangle', 0.08);
@@ -727,7 +815,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
       setTimeout(() => {
         if (drunk) {
           booze.sober(99);
-          hangover.wakeUpNow({ drinks, fare }, 'cab');
+          hangover.wakeUpNow({ drinks, fare, surge: times }, 'cab');
         } else {
           toast(`🚕 Kevin drove you round the block and dropped you back at the casino. "You looked lost." (-${money(fare)})`);
         }
@@ -754,11 +842,39 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     }, 1000);
   }
 
+  /** 🥡 What you ordered, in Marco's cardboard box: out of his hands and into yours, then done(). */
+  let box = null;
+  function handOver(item, from, done) {
+    const W = world();
+    if (!W) return throwDrink({ emoji: item.emoji }, from, booze.target(), done);
+    if (!box) {
+      const c = Object.assign(document.createElement('canvas'), { width: 128, height: 128 });
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.46, 0.62), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+      box.name = 'takeaway';
+      box.g = c.getContext('2d');
+    }
+    const { g } = box;
+    g.fillStyle = '#b98d5c';
+    g.fillRect(0, 0, 128, 128);
+    g.fillStyle = '#f3e7cc';
+    g.fillRect(20, 20, 88, 88);
+    g.font = '62px "Segoe UI Emoji", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#21150c';
+    g.fillText(item.emoji, 64, 68);
+    box.material.map.needsUpdate = true;
+    const at = W.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize().multiplyScalar(8).add(W.camera.position);
+    at.y -= 2;
+    flyToYou(box, at, done);
+  }
+
   function arrive(item) {
     const finish = () => (order = null);
     const eat = (from) => {
-      const target = booze.target();
-      throwDrink({ emoji: item.emoji }, from, target, () => {
+      handOver(item, from, () => {
         if (item.sober === 'mystery') {
           if (Math.random() < 0.35) {
             booze.add({ emoji: '🌯', name: 'Mystery Wrap (it was vodka)', abv: 1.5 });
@@ -886,12 +1002,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
   gf.setHooks({
     tone: () => playTone(),
     isReading: () => !!layer && view === 'messages' && chatWith === 'gf',
-    onText: () => {
-      button.classList.remove('buzz');
-      void button.offsetWidth;
-      button.classList.add('buzz');
-      overlay?.vibrate();
-    },
+    onText: buzz,
   });
   dave.setHooks({
     tone: () => playTone(),
@@ -899,14 +1010,10 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     closePhone: close,
     isReading: () => (!!layer && view === 'messages') || !bannersOn(),
     phonePoint: () => {
-      const r = button.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      return { x: innerWidth * 0.62, y: innerHeight * 0.92 }; // (your pocket)
     },
     onText: () => {
-      button.classList.remove('buzz');
-      void button.offsetWidth;
-      button.classList.add('buzz');
-      overlay?.vibrate();
+      buzz();
       badge();
     },
   });
@@ -932,9 +1039,7 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
         const m = theirs[theirs.length - 1];
         if (bannersOn()) toast(`💬 ${m.name}: ${m.text}`);
         playTone();
-        button.classList.remove('buzz');
-        void button.offsetWidth;
-        button.classList.add('buzz');
+        buzz();
         if (layer && view === 'messages') render(); // the tab's count
       }
       badge();
@@ -947,7 +1052,20 @@ export function createPhone({ button, store, sound, toast, booze, dave, gf, hang
     },
     refresh,
     badge,
+    buzz,
+    /** It's in your hand: what the casino has to say comes up on its screen, like any other message. */
+    note(text, ms = 3600) {
+      if (!layer || !screen) return false;
+      const n = screen.querySelector('.ph-note') || screen.appendChild(Object.assign(document.createElement('div'), { className: 'ph-note' }));
+      n.textContent = text;
+      n.classList.add('on');
+      clearTimeout(noteT);
+      noteT = setTimeout(() => n.classList.remove('on'), ms);
+      return true;
+    },
     /** which app is on screen (null when the phone is away) */
     current: () => (layer ? view : null),
+    /** the handset itself (phone3d.js; null till it's made): .u is how far out of your pocket it is, 0 … 1 */
+    handset: () => overlay,
   };
 }

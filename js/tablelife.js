@@ -1,10 +1,14 @@
 // 🧓🔥🛸 Life around the roulette table, in 3D:
 // - Grandma walks over after three losses in a row and minds some of your chips until tomorrow
 // - three wins in a row and you're ON FIRE: the wheel's rim burns and spins earn ×1.5 XP
+//   (two, if you've got the 🔥 Hot Streak card)
 // - once in a blue moon, a UFO beams up a stack of your chips (it's in the terms and conditions)
 
 import * as THREE from 'three';
 import { buildAvatar, disposeAvatar, DEFAULT_LOOK } from './avatar.js';
+import * as powerups from './powerups.js';
+import { acted, paidOut } from './cardfx3d.js';
+import { cookie, often } from './worldcards.js';
 
 const today = () => new Date().toDateString();
 const FRONT_Z = 3.3; // the strip of felt between the wheel and you (the courier walks it too)
@@ -19,6 +23,7 @@ function buildGrandma() {
   const bag = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.16), new THREE.MeshStandardMaterial({ color: 0x7a2a4a, roughness: 0.5 }));
   bag.position.set(0, -1.15, 0.1);
   g.armL.g.add(bag);
+  g.armL.grip = true;
   g.root.scale.setScalar(0.72);
   return g;
 }
@@ -138,12 +143,13 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
 
   let losses = 0;
   let wins = 0;
+  let burning = false; // you're ON FIRE
   let spins = 0;
   let gran = null; // { a, phase, t }
   let ufo = null; // { g, stack, phase, t, amount }
   const fire = buildFire();
   // compiled now, while nobody's on fire, then hidden till somebody is
-  (warm?.(fire) || Promise.resolve()).then(() => (fire.visible = wins >= 3));
+  (warm?.(fire) || Promise.resolve()).then(() => (fire.visible = burning));
   wheel.scene.add(fire);
   let boost = 0;
 
@@ -151,9 +157,14 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
   // midnight if you never went to bed (she checks the clock now and then, and when you come back to the tab)
   function giveBack() {
     const held = store.get('fr.grandma', null);
-    if (!held?.amount || held.date === today()) return;
+    if (!held?.amount || held.date === today() || !powerups.deck()) return;
     store.set('fr.grandma', { amount: 0, date: held.date }); // (before the chips fly: she only pays once)
-    give(held.amount, { x: innerWidth - 80, y: 90 });
+    const more = powerups.money(Math.round(held.amount * (powerups.fx('cookies')?.more ?? 0)), 'cookies');
+    give(held.amount + more, { x: innerWidth - 80, y: 90 });
+    if (powerups.has('cookies')) {
+      paidOut('cookies', more, { line: 'Interest. And a cookie' });
+      cookie();
+    }
     toast(`👵 Grandma kept your ${'$' + held.amount.toLocaleString('en-US')} safe overnight. Here it is. (And a cookie. 🍪)`);
   }
   setTimeout(giveBack, 2500);
@@ -172,12 +183,13 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
   }
 
   // while it lasts, the board keeps count
-  const streak = () => wins >= 3 && board?.show('fire-on', { top: '🔥 ON FIRE', big: `${wins} IN A ROW`, sub: '×1.5 XP on every spin till you lose', color: '#ff8a1c', bg: '#140400' }, 2);
-  function onFire(on) {
+  const streak = () => burning && board?.show('fire-on', { top: '🔥 ON FIRE', big: `${wins} IN A ROW`, sub: '×1.5 XP on every spin till you lose', color: '#ff8a1c', bg: '#140400' }, 2);
+  function onFire(on, early = false) {
     fire.visible = on;
     if (!on) return board?.hide('fire'), board?.hide('fire-on');
     // the rim goes up with a whoosh, and the board by the wheel shouts it
     boost = 1.2;
+    if (early) acted('hotstreak', { line: "Two in a row. You're ON FIRE", from: new THREE.Vector3(0, 1.2, 4.45) });
     toast("🔥 YOU'RE ON FIRE! The wheel's rim is burning. ×1.5 XP while it lasts.");
     board?.show('fire', { top: '🔥🔥🔥 THE ANNOUNCER SAYS 🔥🔥🔥', big: "YOU'RE ON FIRE!", sub: '×1.5 XP while it lasts', color: '#ffb020', bg: '#1a0600', flash: true }, 5, 2600);
     setTimeout(streak, 2600);
@@ -202,17 +214,21 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
     spins++;
     if (net < 0) {
       losses++;
-      if (wins >= 3) setTimeout(() => toast("🧯 …and the fire's out."), 1800);
+      if (burning) setTimeout(() => toast("🧯 …and the fire's out."), 1800);
       wins = 0;
+      burning = false;
       onFire(false);
       if (losses >= 3) setTimeout(grandmaVisit, 2200);
     } else if (net > 0) {
       wins++;
       losses = 0;
-      if (wins === 3) setTimeout(() => onFire(true), 1600);
-      else if (wins > 3) setTimeout(streak, 1600);
+      const early = wins < 3; // (🔥 the card: two will do)
+      if (!burning && wins >= (powerups.fx('hotstreak')?.wins ?? 3)) {
+        burning = true;
+        setTimeout(() => burning && onFire(true, early), 1600);
+      } else if (burning) setTimeout(streak, 1600);
     }
-    if (spins > 5 && Math.random() < UFO_CHANCE) setTimeout(ufoVisit, 2600);
+    if (spins > 5 && Math.random() < UFO_CHANCE * often()) setTimeout(ufoVisit, 2600);
   }
 
   wheel.onFrame((dt, t) => {
@@ -320,6 +336,6 @@ export function createTableLife({ wheel, store, toast, sound, getBalance, take, 
   return {
     onSpin,
     /** ×1.5 XP while you're on fire */
-    xpMult: () => (wins >= 3 ? 1.5 : 1),
+    xpMult: () => (burning ? 1.5 : 1),
   };
 }

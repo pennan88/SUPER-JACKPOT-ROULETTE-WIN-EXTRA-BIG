@@ -1,16 +1,20 @@
 // 🎡 WHEEL OF MISFORTUNE: a TV game show that takes over the casino. About every 15 minutes at a
 // quiet roulette table (if you have chips, and nothing else is happening) the producers pick you from
 // the audience and walk you down to Studio 7, to the contestant's podium. From there, through your own
-// eyes: Chip Chipperson, host and sequin enthusiast, invites you to buy in (10% of your chips) or
-// chicken out in front of everyone (two keys on your podium). Round 1: grab the giant wheel and pull it
-// down (or hold the big red buzzer) and see where it stops: cash, BANKRUPT, or a joke prize like A
-// GOAT. Round 2, DEAL OR DAVE: press DEAL for Chip's cash offer, or pick one of three briefcases held up
-// by three sweating Daves. The maths, and the house's cut, live in gameshow-math.js.
+// eyes, in front of a full house: Chip Chipperson, host and sequin enthusiast, invites you to buy in
+// (10% of your chips) or chicken out in front of everyone (two keys on your podium). Round 1: grab the
+// giant wheel and pull it down (or hold the big red buzzer) and see where it stops: cash, BANKRUPT, or a
+// joke prize like A GOAT. Round 2, DEAL OR DAVE: press DEAL for Chip's cash offer, or pick one of three
+// briefcases held up by three sweating Daves. The maths, and the house's cut, live in gameshow-math.js.
 
 import { Studio } from './gameshow3d.js';
 import { celebrate, winLevel, youDied } from './fx.js';
 import { emit } from './events.js';
-import { pickWedge, wedgeAt, openBox, buyIn, prizeValue, offer, shuffleCases, nextDelay, MIN_BALANCE } from './gameshow-math.js';
+import { toWorld } from './world.js';
+import { acted, paidOut } from './cardfx3d.js';
+import * as powerups from './powerups.js';
+import { often } from './worldcards.js';
+import { WEDGES, pickWedge, wedgeAt, openBox, buyIn, prizeValue, offer, shuffleCases, nextDelay, MIN_BALANCE } from './gameshow-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -31,19 +35,22 @@ const LAND = {
   again: ['SPIN AGAIN! The wheel wants more of you. So do we. Mostly the wheel.'],
   mystery: ["THE MYSTERY BOX! What's inside? Nobody knows. Legally, nobody is allowed to know."],
 };
+// (it's on its way round to its mark. It's early. It's never been late)
+const GOAT_SAY = ["Say hello to the folks at home, buddy! …He's not going to say hello. He never says hello.", "Look at him! He's done four hundred shows. He's the only one here with a dressing room."];
 const CASE_SAY = {
   10: ['×10! Dave is dabbing! Somebody stop Dave!', "×10! I've never seen a Dave this happy. Or this sweaty."],
   1: ['×1! You get exactly what it was worth. Which is… the prize. Congratulations?'],
   0: ['An IOU! Signed by Dave! Redeemable on the twelfth of never!', "An IOU from Dave. Frame it. That's all you can do with it."],
 };
+const INSURED = ["Hang on. Hang on! They're INSURED? Who sells BANKRUPT insurance? …Dave. It was Dave.", 'An UMBRELLA! Our lawyers have read the small print. All of it. We have to pay. Boo!'];
 const WANT = { goat: 'a goat', cookies: "a year of Grandma's cookies", car: "Dave's car", box: 'a slightly smaller box' };
 const PROMPT = ["Grab that wheel and give it a big pull downward! Or slap the big red buzzer. The harder, the more it spins. That's science.", "Give it a good yank, champ! Downward! Like you're starting a lawnmower! Or hold the buzzer, if you're scared of lawnmowers."];
-// what your keys and mouse do right now (the controls card, top right)
+// what your keys and mouse do right now (on the cue card clipped to your podium)
 const ROWS = {
   buyin: [['Click', 'BUY IN or CHICKEN OUT, on your podium'], ['Enter / 1', 'buy in'], ['Esc / 2', 'chicken out']],
   spin: [['Drag ↓', 'grab the wheel and pull it down'], ['Hold', 'the red buzzer (or Space), let go to spin']],
   deal: [['Click', "a Dave's briefcase, or DEAL"], ['1 / 2 / 3', 'Dave 1, 2 or 3'], ['D / Enter', 'DEAL']],
-  wait: [['Mouse', 'look around · Chip is talking'], ['P', 'your phone']],
+  wait: [['Mouse', 'look around · Chip is talking'], ['T', 'your phone']],
 };
 
 /**
@@ -65,6 +72,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
   let asked = []; // their ids, in order
   let phase = 'wait'; // for the controls card: buyin | spin | deal | wait
   let goat = false; // you won a goat tonight (it comes home with you, if you don't have one)
+  let rig = null; // 🧪 where the next spin stops (casino.show('bankrupt'))
 
   const $ = (s) => el.querySelector(s);
   const reduced = () => document.body.classList.contains('reduce-motion');
@@ -75,6 +83,17 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     for (let i = 0; i < secs * 30; i++) sound.blip(1400 + Math.random() * 1600, 0.03, 'triangle', 0.025 + Math.random() * 0.03, Math.random() * secs);
   };
   const boo = () => [150, 135, 120, 160].forEach((f, i) => sound.blip(f, 1.4, 'sawtooth', 0.035, i * 0.12));
+  // (and the audience: fifty-odd people breathing in at once, and fifty-odd people who've seen a goat)
+  const gasp = () => {
+    for (let i = 0; i < 16; i++) sound.blip(300 + i * 34 + Math.random() * 120, 0.12, 'triangle', 0.022, i * 0.022 + Math.random() * 0.03);
+  };
+  const laughter = (secs = 2) => {
+    for (let k = 0; k < 9; k++) {
+      const f = 190 + Math.random() * 260;
+      const at = Math.random() * secs * 0.5;
+      for (let i = 0; i < 6; i++) sound.blip(f * (1.12 - i * 0.035), 0.07, 'triangle', 0.02 * (1 - i * 0.1), at + i * 0.13);
+    }
+  };
   const chicken = () => [[700, 0], [650, 0.18], [700, 0.36], [980, 0.6]].forEach(([f, t]) => sound.blip(f, t > 0.5 ? 0.35 : 0.12, 'square', 0.06, t)); // bawk bawk bawk-AWK
   const bleat = () => [0, 0.09, 0.18, 0.27].forEach((t, i) => sound.blip(520 - i * 30, 0.1, 'sawtooth', 0.05, t));
   const chatter = (text) => {
@@ -132,7 +151,8 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
         if (!studio) return;
         studio.spinReady(false);
         const v0 = Math.max(SPEED[0], Math.min(SPEED[1], v));
-        const w = pickWedge();
+        const w = WEDGES.find((x) => x.id === rig) || pickWedge();
+        rig = null;
         studio.spin(v0, w.start + 0.2 + Math.random() * (w.pegs - 0.4), (k) => sound.tick(k), () => resolve(wedgeAt(-studio.theta)));
         sound.blip(220, 0.25, 'sawtooth', 0.05);
       };
@@ -195,17 +215,38 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
   }
 
   // ---------- 📺 the show ----------
+  /** Somewhere in the studio, as the casino's got it (for a card's own moment, cardfx3d.js). */
+  const inHall = (at) => (studio?.wing ? toWorld(studio.wing, at) : null);
+  /** ☂️ Bankrupt Insurance: the day's first BANKRUPT hands you the buy-in back. What it paid. */
+  async function insured(stake) {
+    if (!powerups.has('insurance')) return 0;
+    const paid = powerups.capLeft() > 0 && powerups.once('insurance') ? powerups.money(stake, 'insurance') : 0;
+    if (!paid) return paidOut('insurance', 0), 0;
+    const at = studio.umbrella();
+    [392, 523, 659, 784, 1047].forEach((f, i) => sound.blip(f, 0.16, 'triangle', 0.09, i * 0.09));
+    for (let i = 0; i < 26; i++) sound.blip(2200 + Math.random() * 1800, 0.02, 'triangle', 0.02, 0.5 + Math.random() * 2); // (rain on an umbrella)
+    pot(`☂️ INSURED ${money(paid)}`);
+    paidOut('insurance', paid, { line: 'Your buy-in back. You were covered', from: inHall(at) });
+    give(paid, { x: innerWidth / 2, y: innerHeight * 0.35 });
+    await say(pick(INSURED), 3600);
+    return paid;
+  }
+
   async function run() {
     cheer(true, 2.5);
+    if (powerups.has('insurance')) studio.props.prep('umbrella');
+    if (powerups.has('favourite')) studio.favourite();
     await say("Welcome back to WHEEL! OF! MISFORTUNE! I'm your host, Chip Chipperson!");
     cheer(false);
-    if (booze.level() >= 2) await say("Our contestant has been enjoying the free drinks. Let's hear it for the free drinks!", 2400);
+    if (booze.level() >= 2) await say("Our contestant has been enjoying the bar. Let's hear it for the bar tab!", 2400);
     const stake = buyIn(getBalance());
     pot(`BUY-IN ${money(stake)}`);
     say(`Tonight's contestant is… YOU! It's ${money(stake)} to play. That's ten percent of everything you own. Our lawyers say that's fine.`, 0);
     const c = await choose([['in', `🎡 BUY IN ${money(stake)}`, 'gold'], ['chicken', '🐔 CHICKEN OUT']], { ms: 30000, timeout: 'chicken', as: 'buyin' });
     if (c === 'chicken' || !take(stake, { x: innerWidth / 2, y: innerHeight * 0.6 })) {
+      studio.audience('laugh', 1.4); // (first they laugh. Then they remember they came to see a wheel)
       studio.crowd = 'boo';
+      laughter(1);
       boo();
       chicken();
       emit('show', { type: 'chicken' });
@@ -228,23 +269,29 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     if (w.id === 'bankrupt') {
       studio.crowd = 'boo';
       studio.react('facepalm');
+      gasp();
       pot('💀 BANKRUPT');
       boo();
       sound.boom?.(0.3);
       await say(pick(LAND.bankrupt), 3200);
-      return finish(stake, 0, true);
+      return finish(stake, 0, true, await insured(stake));
     }
+    const goatOn = () => (studio.goat(bleat), laughter(3), (goat = true));
+    if (w.id === 'goat') goatOn(); // (it trots on while Chip's still announcing it)
+    else if (w.id === 'cookies' || w.id === 'car') (studio.audience('laugh', 3), laughter());
     await say(pick(LAND[w.id]), 2800);
     let prize = w;
     if (w.id === 'mystery') {
+      studio.audience('tense', 1.4);
       for (let i = 0; i < 6; i++) sound.blip(300 + i * 80, 0.12, 'triangle', 0.06, i * 0.15); // drumroll-ish
       await wait(1000);
       prize = openBox();
       banner(`${prize.emoji} ${prize.label}`, prize.cash ? 'win' : '');
       emit('show', { type: prize.id === 'goat' ? 'goat' : 'box' });
+      if (prize.id === 'goat') goatOn();
       await say(prize.cash ? `It's ${prize.label}! The box was full of money! Who packed this box?` : prize.id === 'goat' ? "It's… another goat. How did a goat get in a box? How did a goat get in ANY of this?" : "It's a slightly smaller box! We'll value it for you. Generously-ish.", 3000);
     }
-    if (prize.id === 'goat') (studio.goat(bleat), (goat = true));
+    if (prize.id === 'goat') await say(pick(GOAT_SAY), 3200); // (its moment. Nobody else comes on till it's had it)
     const value = prizeValue(prize, stake);
     if (prize.cash) {
       cheer(true, 3);
@@ -282,6 +329,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
       await say(`The ×10 was with Dave ${best + 1} the whole time. Dave ${best + 1} would like you to know that.`, 2800);
     } else {
       const i = +choice;
+      studio.audience('tense', 3.6);
       await say(`Dave number ${i + 1}! Dave… open… the case!`, 2200);
       for (let k = 0; k < 8; k++) sound.blip(110, 0.08, 'square', 0.05, k * 0.12); // drumroll
       await wait(1100);
@@ -289,7 +337,8 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
       payout = value * cases[i];
       emit('show', { type: cases[i] === 10 ? 'ten' : cases[i] ? 'one' : 'iou' });
       if (cases[i] === 10) (cheer(true, 3), studio.react('flex'));
-      else if (!cases[i]) (studio.crowd = 'boo'), boo(), studio.react('facepalm');
+      else if (!cases[i]) (studio.crowd = 'boo'), gasp(), boo(), studio.react('facepalm');
+      else studio.audience('laugh', 2), laughter();
       await say(pick(CASE_SAY[cases[i]]), 3000);
       cheer(false);
       for (let k = 0; k < 3; k++) if (k !== i) (studio.openCase(k, cases[k]), await wait(600));
@@ -299,7 +348,7 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
   }
 
   /** The end of the show: credits, then the money (and the confetti) on the casino floor. */
-  async function finish(stake, payout, bankrupt = false) {
+  async function finish(stake, payout, bankrupt = false, covered = 0) {
     const played = payout !== null;
     const net = played ? payout - stake : 0;
     await say(played ? "That's our show! Remember, folks: the wheel always wins. Goodnight!" : "We'll be right back after these messages!", 2600);
@@ -316,10 +365,12 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
       const level = winLevel(net, stake);
       sound.win(level);
       celebrate({ net, level, origin: { x: innerWidth / 2, y: innerHeight * 0.4 } });
-    } else if (bankrupt) youDied({ lost: stake });
+    } else if (bankrupt && covered >= stake) toast(`☂️ BANKRUPT, and it didn't cost you a chip. ${money(covered)} back, thanks to your insurance.`);
+    else if (bankrupt) youDied({ lost: stake - covered });
     else if (played) toast(payout ? `📺 You won ${money(payout)} on live TV. Your buy-in was ${money(stake)}. Showbiz!` : "📺 Dave's IOU has been added to your collection.");
     if (goat) setTimeout(() => onGoat?.() || toast('🐐 You already have a goat, so this one stays at the studio. It has a better contract than you.'), 3500);
     live = false;
+    rig = null;
     left = nextDelay();
   }
 
@@ -328,9 +379,10 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     live = true;
     goat = false;
     document.body.classList.add('in-show'); // from now on nobody else drops by the table
-    music.duck(0.2, 300);
+    music.duck(0.2, 3); // (under the fanfare; then the studio's own band has it: songbook.js)
     fanfare();
     toast("📺 You've been picked from the audience! Come on down to Studio 7! (Mind the cables.)");
+    if (powerups.has('favourite')) acted('favourite', { line: 'The producers want you. Again' });
     emit('show', { type: 'picked' });
     setTimeout(() => {
       open();
@@ -345,19 +397,12 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     }, reduced() ? 600 : 1400);
   }
 
-  function fitTop() {
-    // the top bar stays: phone, wallet and drinks still work from the studio
-    if (el) el.style.top = `${Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0)}px`;
-  }
-
   function open() {
     // no screen of its own: a see-through layer that hears your mouse, over the studio
     el = document.createElement('div');
     el.className = 'gs';
     el.innerHTML = '<div class="gs-stage"></div>';
     document.body.appendChild(el);
-    fitTop();
-    addEventListener('resize', fitTop);
     addEventListener('keyup', keyUp);
     onOpen?.();
     phase = 'wait';
@@ -367,7 +412,10 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
     el.classList.toggle('world-event', !!studio.wing); // the studio's a real room now: no backdrop
     studio.onAir(true);
     studio.screen('🎡 ON AIR');
-    studio.controls = () => (el ? ROWS[phase] || null : null);
+    // (nobody's talking till there's a studio to see him in)
+    const rows = () => (el && studio?.primed !== false ? ROWS[phase] || null : null);
+    studio.rows = rows; // on the cue card, on your podium. The page's own card only when that one's not up (a tall thin window)
+    studio.controls = () => (studio?.cued ? null : rows());
     if (studio.wing) studio.wing.title = '🎡 Wheel of Misfortune';
     const st = $('.gs-stage');
     st.addEventListener('pointerdown', onDown);
@@ -401,12 +449,12 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
       s.screen('');
       s.applause = false;
       s.crowd = 'idle';
+      s.audience(null);
+      s.rows = null;
     }
-    removeEventListener('resize', fitTop);
     removeEventListener('keyup', keyUp);
     removeEventListener('pointerup', powerUp);
     removeEventListener('pointercancel', powerUp);
-    music.duck(1, 0);
     dying.classList.remove('on');
     setTimeout(() => {
       if (s && !place?.release(s)) s.dispose();
@@ -446,15 +494,22 @@ export function createGameShow({ sound, toast, music, booze, levels, look, daveM
   const happening = () => document.body.classList.contains('happening-on');
   setInterval(() => {
     if (live || document.hidden || !isIdle(true) || happening()) return;
-    if (--left <= 0 && isIdle() && getBalance() >= MIN_BALANCE) start();
+    left -= clockSpeed();
+    if (left <= 0 && isIdle() && getBalance() >= MIN_BALANCE) start();
   }, 1000);
+  // (📺 Audience Favourite: their clock runs faster for you, from the moment you keep the card)
+  const clockSpeed = () => often() / (powerups.fx('favourite')?.wait ?? 1); // (🌪️ and twice as fast on a wild night)
 
-  (window.casino ??= {}).show = () => {
+  // 🧪 casino.show() puts you on air now; casino.show('bankrupt') (or goat, x5, mystery…) rigs its first
+  // spin; casino.show.next() is how many quiet seconds at the table till they come for you
+  (window.casino ??= {}).show = (wedge = null) => {
     if (live) return 'Already on air.';
     if (!isIdle() || happening()) return 'Not now: something else is going on at the table.';
+    rig = wedge;
     start();
     return '📺 ON AIR';
   };
+  window.casino.show.next = () => Math.ceil(Math.max(0, left) / clockSpeed());
 
   return { key, isOpen: () => live };
 }

@@ -100,7 +100,7 @@ const seed = () => randomInt(2 ** 32);
 // 💬 chat: plain text (the browsers never put it in as markup), one line, 200 characters
 const cleanText = (v) => [...String(v ?? '').replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 200).join('');
 // 🧑 how you look: short ids and colours only; each browser checks them against its own catalog
-const LOOK = ['skin', 'hair', 'hairColor', 'facial', 'face', 'shirt', 'build', 'pants', 'shoes', 'top', 'hat', 'glasses', 'neck', 'held', 'back', 'tattoo'];
+const LOOK = ['sex', 'skin', 'hair', 'hairColor', 'facial', 'face', 'shirt', 'build', 'pants', 'shoes', 'top', 'hat', 'glasses', 'neck', 'held', 'back', 'tattoo'];
 const cleanLook = (v) =>
   v && typeof v === 'object' ? Object.fromEntries(LOOK.map((k) => [k, typeof v[k] === 'string' && /^#?[\w-]{1,24}$/.test(v[k]) ? v[k] : null])) : null;
 
@@ -661,6 +661,8 @@ export function createRooms({ secret = '', betMs = 15000, spinMs = 14000, graceM
       gun: b.gun === true, // 🔫 holding the golden gun (others see it in their hand)
       down: b.down === true, // 💀 lying on the carpet
       swing: Number.isInteger(b.swing) && b.swing >= 0 ? b.swing % 1000 : 0, // 👊 punches thrown (a new one: they swing)
+      block: b.block === true, // 🛡️ their arms are up (it's their own browser that says a punch didn't count)
+      drunk: Number.isInteger(b.drunk) ? Math.min(4, Math.max(0, b.drunk)) : 0, // 🥴 0 sober … 4 wasted (others see them reel)
       game: cleanGame(b.game),
     };
     if (fresh) news(r, p, { type: 'joined' });

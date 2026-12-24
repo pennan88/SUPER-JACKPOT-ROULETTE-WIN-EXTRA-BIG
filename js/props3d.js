@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { allWings, opensTo, walkingIn } from './world.js';
+import { myTurn, roomToMake, leaveLine, handedOver as inHand, notYet } from './compile.js';
 
 // ---------- 👆 clicking things ----------
 const props = new Set();
@@ -42,8 +43,9 @@ export function hitSphere(ray, c, r) {
 // uniforms, checks the link), by then a quick job.
 //
 // Nothing here ever asks the driver how a shader went: asking waits for everything it's been handed
-// so far, and that's a freeze too. A fence (a marker in the GPU's queue: looking at it never waits)
-// says when the last lot's gone through, and only then does the next lot go in.
+// so far, and that's a freeze too. compile.js does the asking, in quiet moments, and nothing's called
+// ready till it has. A fence (a marker in the GPU's queue: looking at it never waits) says when the
+// last lot's gone through, and only then does the next lot go in.
 let W = null; // the roulette wheel: its renderer, camera and the hall's scene
 let gl = null;
 let fences = false; // WebGL2: fences there are
@@ -51,7 +53,9 @@ let parallel = false; // shaders compile in the background (and say when they're
 const NO_PLANES = [];
 const blank = new THREE.Scene();
 const compileQ = []; // { list, i, target, planes, camera, mats, done, first, bulk }
+let steppedAt = 0; // when the casino last drew a frame
 const waiting = []; // compiled: { mats, seq (the fence it waits for), done, until }
+const GIVE_UP = 35000; // ms a made-to-order shader's waited for (compile.js gives up on one before that)
 const BUDGET = 4; // ms a frame for compiling and pictures, at most (give or take one shader)
 const MAPS = ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap', 'bumpMap', 'lightMap', 'specularMap'];
 const sent = new WeakSet(); // textures we've queued for the GPU already
@@ -121,18 +125,23 @@ function upload(o) {
   }
 }
 function step() {
+  steppedAt = performance.now();
   // still busy with the last lot: anything new now would only queue up behind it (or you've just
   // walked in from behind the loading curtain, and the GPU's busy showing you the casino)
   if (!caughtUp() || walkingIn()) return;
   const r = W.renderer;
   const t0 = performance.now();
   settle(r);
+  if (!compileQ.length && !texQ.length) return;
+  const rank = compileQ[0]?.first ? 2 : 1;
+  if (!myTurn(compileQ, rank)) return; // (somebody else is getting something ready: one at a time)
   let gave = false;
   const was = r.clippingPlanes;
   const progs = r.info.programs || [];
   const n0 = progs.length;
-  // (compiling in the foreground, the GPU does nothing else till it's done: one new shader a lot)
-  const full = () => performance.now() - t0 > BUDGET || (!parallel && progs.length > n0);
+  // (compiling in the foreground, the GPU does nothing else till it's done: one new shader a lot. In
+  // the background there's only so many in the making at once, compile.js)
+  const full = () => performance.now() - t0 > BUDGET || !roomToMake(rank) || (!parallel && progs.length > n0);
   let planes = null;
   try {
     while (compileQ.length && !full()) {
@@ -145,14 +154,14 @@ function step() {
         r.render(blank, job.camera);
       }
       while (job.i < job.list.length && !full()) {
-        const batch = job.list.slice(job.i, (job.i += parallel ? 4 : 1));
-        for (const m of r.compile(just(batch), job.camera, job.target)) job.mats.add(m);
-        batch.forEach(upload);
+        const o = job.list[job.i++];
+        for (const m of r.compile(just([o]), job.camera, job.target)) job.mats.add(m);
+        upload(o);
       }
       gave = true;
       if (job.i >= job.list.length) {
         compileQ.shift();
-        waiting.push({ mats: job.mats, seq: asked + 1, done: job.done, until: performance.now() + 10000 });
+        waiting.push({ mats: job.mats, seq: asked + 1, done: job.done, until: performance.now() + GIVE_UP });
       }
     }
   } catch {
@@ -168,10 +177,11 @@ function step() {
     } catch {}
     gave = true;
   }
-  if (gave) handedOver();
+  if (gave) handedOver(), inHand(r);
+  if (!compileQ.length && !texQ.length) leaveLine(compileQ);
 }
-// Ready: the fence after it's come back, and (where shaders link in the background) the browser
-// says they're linked. Nothing's asked about a shader beyond that: its first draw does it.
+// Ready: the fence after it's come back, and (where shaders link in the background) they're made and
+// have been asked about, all of them: a draw now has nothing left to wait for.
 function settle(r) {
   for (let k = 0; k < waiting.length; ) {
     const p = waiting[k];
@@ -182,8 +192,7 @@ function settle(r) {
     let ok = true;
     if (parallel) {
       for (const m of p.mats) {
-        const prog = r.properties.get(m).currentProgram;
-        if (prog?.program && !prog.isReady()) {
+        if (notYet(r, m)) {
           ok = false;
           break;
         }
@@ -246,7 +255,10 @@ export function warm(obj, { target = null, planes = NO_PLANES, camera = null, fi
     const done = (ok) => !over && ((over = true), res(!!ok));
     const job = { list: drawables(obj), i: 0, target: target || W.scene, planes, camera: camera || W.camera, mats: new Set(), done, first, bulk };
     queue(compileQ, job);
-    setTimeout(() => done(false), 120000); // (the casino stopped drawing, say: not forever)
+    // (the casino stopped drawing, say: not for ever. Still in the line, a long night at the heist, isn't
+    // that: called ready now, it'd be drawn with nothing made)
+    const enough = () => ((compileQ.includes(job) || waiting.some((p) => p.done === done)) && performance.now() - steppedAt < 5000 ? setTimeout(enough, 5000) : done(false));
+    setTimeout(enough, 120000);
   });
 }
 
@@ -544,11 +556,13 @@ export function createBoard(scene, { at = [-10.5, -10.5], look = [0, 17.2], floo
 
   // ---------- clicking it (happy hour) ----------
   let click = null; // { label, use }
+  let strips = false; // (there's another one up on a wall)
   addProp({
     pick(ray) {
-      if (!click) return null;
+      const does = shown?.click || click; // (what's on the screen first: an offer you can click)
+      if (!does) return null;
       const h = ray.intersectObject(screen, false)[0];
-      return h ? { distance: h.distance, label: click.label, use: click.use } : null;
+      return h ? { distance: h.distance, label: does.label, use: does.use } : null;
     },
   });
 
@@ -558,7 +572,7 @@ export function createBoard(scene, { at = [-10.5, -10.5], look = [0, 17.2], floo
   return {
     root,
     meshes: [board],
-    /** Put a message up: { top, big, sub, color, bg, flash }; the highest prio shows. ms: then it goes. */
+    /** Put a message up: { top, big, sub, color, bg, flash, click: { label, use } }; the highest prio shows. ms: then it goes. */
     show(id, msg, prio = 1, ms = 0) {
       msgs.set(id, { msg, prio, until: ms ? performance.now() + ms : 0 });
       refresh();
@@ -576,6 +590,12 @@ export function createBoard(scene, { at = [-10.5, -10.5], look = [0, 17.2], floo
       pa = { text, color, until: performance.now() + ms };
       paintTicker();
     },
+    /** The same ticker again, w × h, for a wall somewhere: one picture, one crawl, one more draw. */
+    strip(w, h) {
+      stex.repeat.x = ((w / h) * CH) / CW;
+      strips = true;
+      return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: stex, toneMapped: false, fog: false }));
+    },
     /** The screen does something when clicked: { label, use } (null: it doesn't). */
     clickable(c) {
       click = c;
@@ -590,6 +610,7 @@ export function createBoard(scene, { at = [-10.5, -10.5], look = [0, 17.2], floo
         paintTicker();
       }
       uni.scroll.value = (uni.scroll.value + dt * (pa ? 0.07 : 0.045)) % 1;
+      if (strips) stex.offset.x = uni.scroll.value; // (the board's own shader doesn't look at that)
       // a message that matters blinks
       if (shown?.flash) {
         flashT += dt;

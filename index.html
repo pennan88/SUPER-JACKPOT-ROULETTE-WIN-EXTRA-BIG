@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Cinzel:wght@400;600;800;900&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
   <link rel="preload" as="image" href="assets/banner.jpg">
+  <link rel="preload" as="fetch" href="assets/props/hall-props.glb" crossorigin fetchpriority="low">
   <link rel="stylesheet" href="style.css">
   <style>
     /* 🎰 Loading screen. Inline so it paints before anything else arrives; js/loader.js drives it. */
@@ -179,6 +180,11 @@
   </style>
   <!-- where server/rooms.mjs runs, e.g. https://rooms.example.com (empty: this site itself) -->
   <meta name="sjr-rooms" content="https://sjr-rooms.graywave-0ef37053.swedencentral.azurecontainerapps.io">
+  <!-- everybody in the casino (js/body3d.js): on their way before the scripts that ask for them -->
+  <link rel="preload" href="assets/people/people.json" as="fetch" crossorigin="anonymous">
+  <link rel="preload" href="assets/people/people.bin" as="fetch" crossorigin="anonymous">
+  <link rel="preload" href="assets/props/dragon-rush.bin" as="fetch" crossorigin="anonymous">
+  <link rel="preload" href="assets/people/hands.bin" as="fetch" crossorigin="anonymous">
   <script type="importmap">
     {
       "imports": {
@@ -187,6 +193,8 @@
       }
     }
   </script>
+  <!-- the casino's photographs and its light: started first, so they're in before the game asks for them -->
+  <script type="module" async src="js/scans.js"></script>
 </head>
 <body>
   <div id="loader" class="ld" role="dialog" aria-modal="true" aria-label="Loading Super Jackpot Roulette Win Extra Big">
@@ -210,29 +218,12 @@
   </div>
   <script src="js/loader.js"></script>
 
-  <header class="topbar">
-    <div class="brand"><span class="brand-name">Super Jackpot Roulette <em>Win Extra Big</em></span> <span class="tag">play money only</span></div>
-    <div class="wallet">
-      <div class="stat"><span>Balance</span><strong id="balance">$0</strong></div>
-      <div class="stat"><span>On table</span><strong id="onTable">$0</strong></div>
-      <div class="stat"><span>Session</span><strong id="session">$0</strong></div>
-      <button type="button" id="walletBtn" class="stat wallet-stat" title="Your wallet: the store only takes wallet money. Tap to open the Bank on your phone."><span>👛 Wallet</span><strong id="walletAmt">$0</strong></button>
-      <button type="button" id="lvlChip" class="lvl-chip"><b>1</b></button>
-      <button id="drinksBtn" class="btn drinks-btn" title="Drinks menu &amp; VIP bottle service">🍾 Drinks</button>
-      <button id="adBtn" class="btn ad-btn" hidden title="Broke? Watch a totally real ad for $100">📺 Watch ad: +$100</button>
-      <button id="phoneBtn" class="btn phone-btn" title="Your phone (P): map, bank, store, your style, goals, settings" aria-label="Open your phone">📱 <span>Phone</span><b class="ph-badge"></b></button>
-    </div>
-  </header>
-
   <main>
     <section class="stage">
       <div id="wheel"></div>
-      <div class="history" id="history" aria-label="Recent numbers"></div>
-      <div class="result" id="result" aria-live="polite"></div>
     </section>
 
     <section class="table-area">
-      <button type="button" id="onlineBar" class="on-bar" title="Your room: tap for the leaderboard" hidden></button>
       <div class="table-layout">
         <div class="board-wrap">
           <div class="board" id="board"></div>
@@ -265,7 +256,8 @@
     </section>
   </main>
 
-  <div class="toast" id="toast" role="status" popover="manual"></div>
+  <!-- everything the casino says is on something you can see in it (js/paper3d.js); this is the same, for ears -->
+  <div class="for-ears" id="toast" role="status"></div>
 
   <script type="module" src="js/main.js"></script>
 </body>

@@ -1,14 +1,17 @@
-// ⌨️ The controls card, top right: what your keys and mouse do right now, and nothing else.
-// Walking the floor it's the floor's; sat at a game it's that game's, and it changes as the game
-// does (a game hands over its own rows: room.controls(), see below). The phone, a dialog, the
-// loading screen or an event that has the screen (the show, the heist…) and it steps aside.
+// ⌨️ The controls card: a laminated card at your side with what your keys and mouse do right now, and
+// nothing else (paper3d.js keyCard). Walking the floor it's the floor's; sat at a game it's that game's,
+// and it changes as the game does (a game hands over its own rows: room.controls(), see below). It's only
+// up for your first minutes on the floor, and the first go at each game: then it's yours to call up (?),
+// or to look up on your phone (📱 Settings). The phone, a dialog, the loading screen or an event that has
+// the screen (the show, the heist…) and it steps aside.
 //
 // A game gives its rows by setting, on its room (the Stage3D / machine in the wing):
 //   room.controls = () => [[key, what], …]   key: 'Space', 'H', 'F / Esc' (' / ' = either one)
 // It's asked a few times a second, so it can change by phase. If a game lists its own F or Esc row
 // that's its way out; if not, the card adds the casino's one (stand up / F twice mid-round).
 
-import { here, heldBy, gameOn, stuck, allWings } from './world.js';
+import { here, heldBy, gameOn, stuck, allWings, frameHooks } from './world.js';
+import { keyCard } from './paper3d.js';
 
 const TITLES = {
   blackjack: '🂡 Blackjack',
@@ -17,21 +20,28 @@ const TITLES = {
   pong: '🍺 Beer Pong',
 };
 
+const PHONE = ['T', 'your phone, out or away'];
+const WATCH = ['Tab', 'hold: your watch (chips, level)'];
 // the floor, roulette and all
 const HALL = [
   ['WASD', 'walk · Shift runs'],
   ['Mouse', 'look around'],
-  ['Click', 'bet · use · right-click takes back'],
+  ['Click', 'bet · use · or punch (V too)'],
+  ['Right-click', 'hold to block · on a bet: take back'],
   ['Space', 'spin · 1–6 picks a chip'],
-  ['P', 'your phone'],
+  WATCH,
+  PHONE,
+  ['F', 'sit down · get up'],
   ['B', 'see yourself (third person)'],
-  ['V', 'punch'],
   ['Esc', 'free the mouse'],
 ];
 // walking round a room
 const WALK = [
   ['WASD', 'walk · Shift runs'],
   ['Mouse', 'look around'],
+  ['Click', 'use · or punch · right: block'],
+  WATCH,
+  PHONE,
 ];
 // a game that doesn't say what its controls are: what we know of it
 const DEFAULTS = {
@@ -40,13 +50,6 @@ const DEFAULTS = {
   rodeo: { walk: [['Booth', 'chips, then CLIMB ON']], seat: [['Mouse ← →', 'lean against the bucks'], ['Space', 'jump off']] },
   pong: { walk: [['Click / F', 'step up to the table']], seat: [['Mouse', 'aim your hand'], ['Hold + flick', 'throw']] },
 };
-
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const keyCaps = (k) =>
-  `<span class="ctl-keys">${String(k)
-    .split(' / ')
-    .map((alt) => `<kbd>${esc(alt.trim())}</kbd>`)
-    .join('<i>/</i>')}</span>`;
 
 // a game's own rows (or null)
 function own(w) {
@@ -87,49 +90,56 @@ function current(fp) {
   const mine = own(w);
   const d = DEFAULTS[w.id];
   let rows = mine ?? (sat ? d?.seat : [...WALK, ...(d?.walk || [])]) ?? WALK;
+  // (your phone's there at every game, whatever else its keys are)
+  if (rows.length && !rows.includes(PHONE)) rows = [...rows, WATCH, PHONE];
   // a game that names its own way out (F or Esc) keeps it; otherwise the casino's
   const says = rows.some(([k]) => /^(F|Esc)\b/.test(String(k)));
   const out = held && !says ? wayOut(held) : null;
   return { title: TITLES[w.id] || w.title || '🚶 Walking about', rows, out };
 }
 
+const FIRST = 150; // s the floor's card is up for, all told, before you know it
+const EACH = 45; // …and each game's
+
+/** Everything there is to know, for the phone: [{ title, rows }] (settings.js). */
+export function allControls() {
+  const games = ['blackjack', 'slots', 'rodeo', 'pong'];
+  return [
+    { title: '🎡 The casino floor', rows: [...HALL, ['V', 'punch'], ['G · Z · C · R · X', 'all in · undo · clear · rebet · ×2'], ['?', 'the controls card, up or away']] },
+    ...games.map((id) => ({ title: TITLES[id], rows: [...DEFAULTS[id].walk, ...DEFAULTS[id].seat] })),
+    { title: '👆 On a touch screen', rows: [['Drag', 'look around'], ['Stick', 'walk'], ['Tap', 'bet · use'], ['⌚', 'your watch'], ['📱', 'your phone']] },
+  ];
+}
+
 /** Put the card up and keep it current. fp: the first-person controller (fpcontrols.js). */
 export function initControls(fp) {
   // (no keyboard on a touch screen: the card would be a lie)
   if (matchMedia('(pointer: coarse)').matches) return;
-  const card = document.createElement('aside');
-  card.className = 'ctl-card';
-  card.setAttribute('aria-label', 'Controls');
-  card.innerHTML = `<div class="ctl-head"><b></b><button type="button" class="ctl-min" title="Hide / show the controls (?)" aria-label="Hide or show the controls"></button></div><ul></ul><div class="ctl-out"></div>`;
-  document.body.appendChild(card);
-  const title = card.querySelector('.ctl-head b');
-  const list = card.querySelector('ul');
-  const out = card.querySelector('.ctl-out');
-  const btn = card.querySelector('.ctl-min');
-  let min = false;
+  let seen = {}; // title → s it's been up
   try {
-    min = localStorage.getItem('fr.ctlMin') === '1';
+    seen = JSON.parse(localStorage.getItem('fr.ctlSeen')) || {};
   } catch {}
-  const setMin = (m) => {
-    min = m;
-    card.classList.toggle('min', min);
-    btn.textContent = min ? '⌨️ ▴' : '▾';
-    try {
-      localStorage.setItem('fr.ctlMin', min ? '1' : '0');
-    } catch {}
-  };
-  setMin(min);
-  btn.addEventListener('click', () => setMin(!min));
-  // ? folds it away (H is blackjack's hit)
+  let called = null; // ?: true (up, whatever), false (away), null (as it comes)
+  let up = null; // the title that's up
+  // (H is blackjack's hit)
   addEventListener('keydown', (e) => {
     if (e.key !== '?' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
-    setMin(!min);
+    called = !up;
+    if (!called) forget();
   });
+  const save = () => {
+    try {
+      localStorage.setItem('fr.ctlSeen', JSON.stringify(seen));
+    } catch {}
+  };
+  /** Put away by hand: you know this one. */
+  const forget = () => up && ((seen[up] = 1e6), save());
 
-  // a few times a second, and the DOM's only touched when what it says has changed
-  let last = '';
-  const update = () => {
+  // a few times a second; it's only painted again when what it says has changed
+  let wait = 0;
+  let was = ''; // the title last time round
+  const update = (dt) => {
     let now = null;
     try {
       now = current(fp);
@@ -138,18 +148,25 @@ export function initControls(fp) {
     }
     // somebody's asking you something (people3d.js): wherever you are, 1–4 answers them
     if (now && document.body.classList.contains('people-asking')) now = { ...now, rows: [['1–4', 'answer them · or click it'], ...now.rows] };
-    const sig = now ? JSON.stringify(now) : '';
-    if (sig === last) return;
-    last = sig;
-    card.classList.toggle('on', !!now);
-    card.classList.toggle('keep', !!now?.keep); // (an event that has the screen, and says its controls)
-    if (!now) return;
-    title.textContent = now.title;
-    list.innerHTML = now.rows.map(([k, what]) => `<li>${keyCaps(k)}<span>${esc(what)}</span></li>`).join('');
-    out.innerHTML = now.out ? `${keyCaps(now.out[0])}<span>${esc(now.out[1])}</span>` : '';
-    out.hidden = !now.out;
+    // 🃏 three power-ups in front of you (powerups.js)
+    if (now && document.body.classList.contains('cards-up')) now = { title: '🃏 Pick a card', rows: [['1–3', 'keep that one'], ['Mouse', 'look at one'], ['Click', 'keep it']], out: null };
+    if (now && now.title !== was) (was = now.title), (called = null); // (somewhere else: as it comes again)
+    const floor = now && !heldBy() && !here();
+    const fresh = now && (seen[now.title] || 0) < (floor ? FIRST : EACH);
+    // (an event that has you says its keys the whole way through: you only do it once a night. In a
+    // window that's taller than it's wide there's no side to hold it at: only if you ask)
+    const show = now && (called ?? ((now.keep || fresh) && innerWidth > innerHeight * 1.15)) && !document.body.classList.contains('fp-hand');
+    if (show && !called && fp.locked) {
+      const t = (seen[now.title] = (seen[now.title] || 0) + dt);
+      if (t % 5 < dt) save();
+    }
+    up = show ? now.title : null;
+    keyCard(show ? { title: now.title, rows: now.rows, out: now.out } : null);
   };
-  update();
-  setInterval(update, 200);
+  frameHooks.push((dt) => {
+    if ((wait += dt) < 0.2) return;
+    update(wait);
+    wait = 0;
+  });
   return { update };
 }

@@ -12,6 +12,7 @@ export const PLACES = [
   { id: 'blackjack', emoji: '🃏', name: 'Blackjack', color: '#3fa9ff', desc: 'Pays 3 to 2. A very smug dealer, and regulars with opinions.' },
   { id: 'pong', emoji: '🍺', name: 'Beer Pong', color: '#ffd23f', desc: 'You against Dave, in the back bar. He has been practising.' },
   { id: 'rodeo', emoji: '🐂', name: "Ol' Payout", color: '#ffa040', desc: 'A mechanical bull welded out of a slot machine. Jump off before it throws you.' },
+  { id: 'style', emoji: '👗', name: 'Style', color: '#ff7ac8', desc: 'The boutique, by the way in. You came dressed like that?' },
   { id: 'studio', emoji: '📺', name: 'The Studio', color: '#b04dff', desc: 'Wheel of Misfortune. The producers come and find you.' },
   { id: 'hotel', emoji: '🛎️', name: 'Hotel', color: '#ffc233', desc: "Guests only. You'll get a room eventually, whether you want one or not." },
   { id: 'heist', emoji: '🚫', name: 'Staff Only', color: '#ff3040', desc: 'Dave says he "knows a guy". Wait for his text.' },

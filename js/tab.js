@@ -26,21 +26,11 @@ const CHEF_LINES = [
  * @param earn     (v) => void, the chef's tip
  */
 // place: the casino's kitchen, a room off the hall (main.js venues): the till and the sink are in it
-export function createTab({ store, sound, music, toast, booze, getBalance, spend, earn, pause3d, resume3d, isBusy, place = null }) {
+export function createTab({ store, sound, toast, booze, getBalance, spend, earn, pause3d, resume3d, isBusy, place = null }) {
   let state = store.get('fr.tab', { items: [], banUntil: 0 });
   const save = () => store.set('fr.tab', state);
   let open = false;
   let settleTimer = null;
-
-  // ---------- the little receipt chip on the drink stack ----------
-  const chip = document.createElement('button');
-  chip.type = 'button';
-  chip.className = 'tab-chip';
-  chip.title = 'Your bar tab. Click to settle up.';
-  const mountChip = () => {
-    const hud = document.querySelector('.bar-hud');
-    if (hud && chip.parentNode !== hud) hud.prepend(chip);
-  };
 
   function bill() {
     const groups = new Map();
@@ -85,20 +75,13 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
 
   const banLeft = () => Math.max(0, Math.ceil((state.banUntil - Date.now()) / 1000));
 
-  function render() {
-    mountChip();
-    const ban = banLeft();
-    chip.hidden = !state.items.length && !ban;
-    chip.classList.toggle('banned', !!ban && !state.items.length);
-    chip.innerHTML = ban && !state.items.length ? `🚫 Bar ban <b>${ban}s</b>` : `🧾 Tab <b>${money(bill().total)}</b>`;
-  }
-  setInterval(() => banLeft() || chip.classList.contains('banned') ? render() : null, 1000);
-  chip.addEventListener('click', () => {
-    if (!state.items.length) return toast(`🚫 Banned from the bar for ${banLeft()}s. The chef says hi.`);
+  /** 🧾 Settle up: a tap on your coaster, or in the 🍸 app. */
+  function pay() {
+    if (!state.items.length) return toast(banLeft() ? `🚫 Banned from the bar for ${banLeft()}s. The chef says hi.` : '🧾 Nothing on your tab. The bar is concerned.');
     if (open) return;
     if (eventOn()) return toast("🧾 The waiter will bring it round once you're done here.");
     settle();
-  });
+  }
 
   // something's got you (the morning after, the heist, the show, a dream…): the bill waits till it's
   // over. Two of them at once was you in two rooms at once, and that went about as well as it sounds
@@ -119,10 +102,6 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
   function add(it) {
     state.items.push({ id: it.id, name: it.name, emoji: it.emoji, price: it.price });
     save();
-    render();
-    chip.classList.remove('bump');
-    void chip.offsetWidth;
-    chip.classList.add('bump');
     if (bill().total >= TAB_LIMIT) {
       clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
@@ -178,8 +157,7 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
       document.body.classList.remove('kitchen-on');
       resume3d();
       open = false;
-      render();
-    }, 450);
+      }, 450);
   }
 
   // ---------- 1. the receipt, at the till ----------
@@ -314,7 +292,6 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
     shout('Tab too big? Plates too dirty. Get scrubbing!');
     // (in the casino you scrub on the casino's own canvas: the kitchen's drawn there)
     (scene.wing ? scene.renderer.domElement : el.querySelector('.k-stage')).addEventListener('pointerdown', () => board.querySelector('.k-hint')?.remove(), { once: true });
-    music.duck?.(0.4, SHIFT + 2);
 
     // the clock starts once your eyes are down in the sink
     setTimeout(() => el === me && shift(), 1100);
@@ -362,11 +339,19 @@ export function createTab({ store, sound, music, toast, booze, getBalance, spend
         </div>`
       );
       const card = ui.querySelector('.k-result-card');
-      scene?.pinTickets(card);
+      scene?.pinVerdict(card);
       card.querySelector('.k-done').addEventListener('click', closeOverlay);
     }
   }
 
-  render();
-  return { add, canOrder, settle, isOpen: () => open, total: () => bill().total };
+  return {
+    add,
+    canOrder,
+    settle,
+    pay,
+    isOpen: () => open,
+    total: () => bill().total,
+    /** What's on it, in a word ('' if there's nothing): for the coaster and the 🍸 app. */
+    says: () => (state.items.length ? money(bill().total) : banLeft() ? `ban ${banLeft()}s` : ''),
+  };
 }

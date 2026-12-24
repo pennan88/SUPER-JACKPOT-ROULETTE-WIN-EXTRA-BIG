@@ -49,11 +49,13 @@ export function itemLevel(item) {
 }
 
 /**
+ * @param more()                    how much of it again you get on top right now (0.15: +15%; ⭐ and 🥃, worldcards.js)
  * @param onGain(amount, progress)  after any XP lands
  * @param onLevelUp(level)          once per level gained
  */
-export function createLevels({ store, onGain, onLevelUp }) {
+export function createLevels({ store, more = () => 0, onGain, onLevelUp }) {
   let xp = store.get('fr.xp', 0);
+  let crumbs = 0; // (15% of 5 is 0.75 of an XP: it's kept till there's a whole one)
 
   function progress() {
     let level = 1;
@@ -64,6 +66,9 @@ export function createLevels({ store, onGain, onLevelUp }) {
 
   function add(amount) {
     const before = progress().level;
+    const extra = amount * more() + crumbs;
+    crumbs = Math.max(0, extra - Math.floor(extra + 1e-9));
+    amount += Math.floor(extra + 1e-9);
     xp += amount;
     store.set('fr.xp', xp);
     const now = progress();

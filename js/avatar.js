@@ -1,11 +1,13 @@
-// 🧑 YOU, in 3D: a character built exactly like Dave (same chunky shapes, same materials),
+// 🧑 YOU, in 3D: a real person (body3d.js: the bodies, the clothes, how they move),
 // customisable in Settings, with a store full of hats and bling to spend your winnings on.
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { getRenderer, roomEnv } from './world.js';
-import { screens, compileQuietly, prime, snapshot, snapshotAsync, idleSlot } from './screen3d.js';
+import { screens, compileQuietly, prime, snapshot, snapshotAsync, idleSlot, SOON } from './screen3d.js';
 import { rig } from './bake3d.js';
+import { whenCompiled } from './compile.js';
+import { ready, buildPerson, personBits } from './body3d.js';
 import { caseMaterial, wallpaperTexture } from './skins.js';
 import { shelfSteps, disposeTree } from './trophies3d.js';
 
@@ -44,6 +46,12 @@ export const BASE = {
     ['slim', 'Slim'],
     ['regular', 'Regular'],
     ['big', 'Big'],
+  ],
+  // (auto: whichever goes with the rest of you)
+  sex: [
+    ['auto', 'Auto'],
+    ['m', 'Him'],
+    ['f', 'Her'],
   ],
   pants: ['#2f4a78', '#1f1f24', '#7a5a3a', '#c9b28a', '#8b1c2c', '#2e6b3e'],
   shoes: ['#f4f4f4', '#0a0a0a', '#8a5a2b', '#c0182a', '#e8c35a'],
@@ -199,6 +207,7 @@ export const DEFAULT_LOOK = {
   glasses: null,
   neck: null,
   build: 'regular',
+  sex: 'auto',
   pants: '#2f4a78',
   shoes: '#f4f4f4',
   held: null,
@@ -211,7 +220,8 @@ export const DEFAULT_LOOK = {
   hotel: 'motel',
 };
 
-// ---------- the model (same build as Dave: root at the waist, feet on the floor at -1.46) ----------
+// ---------- the chunky model (root at the waist, feet on the floor at -1.46): what everybody looks
+// like if the real people never turn up (body3d.js). Their hats, glasses and drinks are made here for both ----------
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...extra });
 
 // Build scales (width, depth) and where the torso's surface is, so things sit ON the body.
@@ -528,6 +538,7 @@ function buildHat(id, head) {
         }
       });
       const cone = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.55, 20), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7 }));
+      cone.userData.decal = [0.878, 0.004, 0.088, 0.116]; // (the same stripes, on everybody's one page: body3d.js)
       cone.position.y = 0.3;
       cone.rotation.z = 0.2;
       g.add(cone);
@@ -556,6 +567,7 @@ function buildHat(id, head) {
       const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.04, 24, 1, false, -Math.PI / 2, Math.PI), red);
       brim.position.set(0, 0.02, 0.32);
       brim.scale.z = 1.2;
+      if (ready()) (brim.rotation.x = 0.2), (brim.scale.z = 1.45);
       g.add(brim);
       break;
     }
@@ -774,6 +786,24 @@ function buildGlasses(id, head) {
   }
 }
 
+/**
+ * 🕶️ Everything see-through somebody can turn up in, one material of each kind (each kind's a shader of
+ * its own, and nobody in the room may have it on yet): a room makes these with its own, so the first
+ * shutter shades through the door don't freeze it (blackjack3d.js buildCloset). A real person has most
+ * of it sewn in, and one shader does for the rest: the shades' frame, a martini glass. The old round
+ * ones have pictures you can see through as well: stubble, a tattoo.
+ * Something see-through that's new, and isn't a plain one or a picture? It wants a line here.
+ */
+export function seeThrough() {
+  const kinds = [mat(0xffffff, { transparent: true, opacity: 0.15 })];
+  if (!ready()) {
+    const dot = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+    dot.needsUpdate = true;
+    kinds.push(mat(0xffffff, { map: dot, transparent: true, depthWrite: false }));
+  }
+  return kinds;
+}
+
 function heartGeo() {
   const s = new THREE.Shape();
   s.moveTo(0, -0.1);
@@ -985,6 +1015,7 @@ function buildHeld(id, arm) {
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       const label = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+      label.userData.decal = [0.752, 0.002, 0.121, 0.121];
       label.position.set(0, -0.15, 0.215);
       g.add(label);
       break;
@@ -1099,10 +1130,6 @@ function buildBack(id, body, bx, bz) {
   }
 }
 
-/**
- * Build your character. Same skeleton as Dave: { root, body, head, armL, armR, legs }.
- * The root sits at the waist; feet are 1.46 below it (times the scale).
- */
 /** A little phone in your character's hand, to show off a case and wallpaper on the turntable. */
 function buildHandPhone(look, arm) {
   const g = new THREE.Group();
@@ -1152,12 +1179,240 @@ function buildTattoo(id, arm) {
   arm.add(m);
 }
 
+// ---------- what real people wear on top: laid on their actual clothes (fit: body3d.js shape()) ----------
+const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+/** Round the neck, over the shoulders and down the chest, touching all the way. */
+function loopOn(fit, drop, w = 0.2, out = 0.03, n = 40) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2; // 0 = back of the neck, PI = front
+    const front = (1 - Math.cos(a)) / 2;
+    const dx = Math.sin(a);
+    const dz = -Math.cos(a);
+    const y = fit.collar - Math.pow(front, 2.2) * drop;
+    const up = 1.6 * (1 - front); // (down onto the shoulders, straight back onto the chest)
+    pts.push(fit.on(dx * w, y, fit.neckZ + dz * w * 0.8, dx * 0.25 * (1 - front), up, dz, out) || V3(dx * w, y, fit.neckZ + dz * w));
+  }
+  // (cloth has folds in it, chains don't)
+  const smooth = pts.map((p, i) => p.clone().multiplyScalar(2).add(pts[(i + 1) % n]).add(pts[(i + n - 1) % n]).multiplyScalar(0.25));
+  return new THREE.CatmullRomCurve3(smooth, true);
+}
+/** A flat strip lying on their front, from one height to another. */
+function stripOn(fit, pts, wide, thick, m, tip) {
+  const pos = [];
+  const ix = [];
+  pts.forEach(([x, y, k = 1], i) => {
+    const z = fit.front(y, thick, x);
+    const w = (wide / 2) * k;
+    pos.push(x - w, y, z - 0.004, x, y, z + 0.012, x + w, y, z - 0.004);
+    if (i) for (const o of [0, 1]) ix.push(i * 3 - 3 + o, i * 3 + o, i * 3 - 2 + o, i * 3 - 2 + o, i * 3 + o, i * 3 + 1 + o);
+  });
+  if (tip) {
+    const [x, y] = tip;
+    pos.push(x, y, fit.front(y, thick, x));
+    const l = (pts.length - 1) * 3;
+    ix.push(l, l + 3, l + 1, l + 1, l + 3, l + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(ix);
+  g.computeVertexNormals();
+  return new THREE.Mesh(g, m);
+}
+const steps = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n));
+
+function neckOn(id, g, fit) {
+  const gold = new THREE.MeshStandardMaterial({ color: 0xe8c35a, metalness: 1, roughness: 0.2 });
+  const c = fit.collar;
+  const disc = (y, r, m, out) => {
+    const d = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.025, 24), m);
+    d.rotation.x = Math.PI / 2 - 0.12;
+    d.position.set(0, y, fit.front(y, out));
+    g.add(d);
+  };
+  switch (id) {
+    case 'chain': {
+      const loop = loopOn(fit, 0.4, 0.19, 0.022);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(loop, 64, 0.021, 6, true), gold));
+      disc(c - 0.48, 0.08, gold, 0.035);
+      break;
+    }
+    case 'lei': {
+      const cols = [0xff5fa2, 0xffd23f, 0xff7a1a, 0xffffff, 0xb066ff];
+      loopOn(fit, 0.42, 0.21, 0.04).getSpacedPoints(26).slice(0, 26).forEach((p, i) => {
+        const f = new THREE.Mesh(new THREE.IcosahedronGeometry(0.062, 1), mat(cols[i % cols.length]));
+        f.position.copy(p);
+        f.rotation.set(i, i * 2, 0);
+        f.scale.y = 0.75;
+        g.add(f);
+      });
+      break;
+    }
+    case 'blackbow':
+    case 'bowtie': {
+      const m = id === 'bowtie' ? mat(0xc0182a, { roughness: 0.5 }) : mat(0x0c0c0e, { roughness: 0.35 });
+      const y = c - 0.035;
+      const z = fit.front(y, 0.035);
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.12, 6), m);
+        wing.rotation.z = (side * Math.PI) / 2;
+        wing.scale.z = 0.5;
+        wing.position.set(side * 0.062, y, z);
+        g.add(wing);
+      }
+      const knot = new THREE.Mesh(new THREE.SphereGeometry(0.03, 10, 8), m);
+      knot.position.set(0, y, z + 0.008);
+      g.add(knot);
+      break;
+    }
+    case 'necktie': {
+      // red with gold stripes, so it shows up on any shirt
+      const silk = mat(0xc0182a, { roughness: 0.4 });
+      const y = c - 0.05;
+      const knot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.03, 0.08, 6), silk);
+      knot.scale.z = 0.7;
+      knot.position.set(0, y, fit.front(y, 0.035));
+      g.add(knot);
+      g.add(stripOn(fit, steps(8, (t) => [0, y - 0.03 - t * 0.6, 0.45 + 0.55 * t]), 0.15, 0.045, silk, [0, y - 0.71]));
+      for (const d of [0.18, 0.34, 0.5]) {
+        const s = new THREE.Mesh(new THREE.BoxGeometry(0.055 + d * 0.1, 0.022, 0.01), mat(0xe8c35a));
+        s.position.set(0, y - d, fit.front(y - d, 0.058));
+        s.rotation.z = -0.5;
+        g.add(s);
+      }
+      break;
+    }
+    case 'medal': {
+      // participation medal on a red-and-white ribbon
+      for (const side of [-1, 1])
+        g.add(stripOn(fit, steps(6, (t) => [side * (0.16 - 0.145 * t), c - 0.02 - t * 0.42]), 0.055, 0.02, mat(side < 0 ? 0xc0182a : 0xffffff, { roughness: 0.7 })));
+      disc(c - 0.51, 0.085, new THREE.MeshStandardMaterial({ color: 0xc98a3a, metalness: 0.9, roughness: 0.35 }), 0.03);
+      break;
+    }
+    case 'scarf': {
+      const wool = mat(0xc0182a, { roughness: 1 });
+      const wrap = new THREE.Mesh(new THREE.TubeGeometry(loopOn(fit, 0.1, 0.17, 0.045), 40, 0.075, 8, true), wool);
+      g.add(wrap);
+      g.add(stripOn(fit, steps(7, (t) => [0.1 + t * 0.04, c - 0.08 - t * 0.55]), 0.17, 0.045, wool));
+      break;
+    }
+  }
+}
+
+function backOn(id, g, fit) {
+  const c = fit.collar;
+  if (id === 'backpack') {
+    const green = mat(0x1aa37a, { roughness: 0.6 });
+    const y = c - 0.5;
+    const z = Math.min(fit.behind(y + 0.25), fit.behind(y), fit.behind(y - 0.2));
+    const box = (w, h, d, x, yy, zz, m) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+      b.position.set(x, yy, zz);
+      g.add(b);
+      return b;
+    };
+    box(0.72, 0.8, 0.34, 0, y, z - 0.17, green);
+    box(0.52, 0.34, 0.08, 0, y - 0.18, z - 0.37, mat(0x158a67, { roughness: 0.6 })); // (a pocket, for the sauces)
+    box(0.74, 0.05, 0.36, 0, y + 0.4, z - 0.17, mat(0x0e6b4f, { roughness: 0.7 }));
+    const logo = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), green);
+    logo.userData.decal = [0.627, 0.002, 0.121, 0.121];
+    logo.rotation.y = Math.PI;
+    logo.position.set(0, y + 0.18, z - 0.345);
+    g.add(logo);
+    // straps over the shoulders, down the front, back round under the arms
+    const strapMat = mat(0x0e6b4f, { roughness: 0.7 });
+    for (const side of [-1, 1]) {
+      const x = side * 0.27;
+      const pts = [V3(x, c - 0.2, z), fit.on(x, c, fit.neckZ - 0.1, 0, 1, -0.6, 0.02), fit.on(x, c, fit.neckZ + 0.05, 0, 1, 0.3, 0.02), ...[0.2, 0.35, 0.5].map((d) => V3(x, c - d, fit.front(c - d, 0.012, x))), fit.on(side * 0.3, c - 0.72, 0, side, 0, 0.5, 0.015), V3(side * 0.3, c - 0.78, z)].filter(Boolean);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.032, 6), strapMat));
+    }
+  } else if (id === 'cape') {
+    const red = new THREE.MeshStandardMaterial({ color: 0xc0182a, roughness: 0.6, side: THREE.DoubleSide });
+    const h = 2.25;
+    const top = c - 0.02;
+    const back = steps(16, (t) => fit.behind(top - t * h, 0.06));
+    for (let i = 1; i < back.length; i++) back[i] = Math.min(back[i], back[i - 1] + 0.02); // hangs from the widest bit down
+    const geo = new THREE.PlaneGeometry(1, h, 14, 16);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const u = pos.getX(i) * 2; // -1 … 1 across
+      const k = Math.floor(i / 15); // which row down
+      const down = k / 16;
+      const fold = Math.cos(u * 9) * 0.05 * down;
+      const w = 0.33 + Math.min(1, down * 2.5) * 0.2 + down * 0.22;
+      pos.setXYZ(i, u * w, top - down * h - (k ? 0 : Math.abs(u) * 0.03), back[k] - down * down * 0.22 - fold + (1 - down) * u * u * 0.05);
+    }
+    geo.computeVertexNormals();
+    g.add(new THREE.Mesh(geo, red));
+    const gold = new THREE.MeshStandardMaterial({ color: 0xe8c35a, metalness: 1, roughness: 0.25 });
+    for (const side of [-1, 1]) {
+      const p = fit.on(side * 0.26, c - 0.12, 0, side * 0.2, 0.4, 1, 0.015);
+      const over = fit.on(side * 0.33, c, fit.neckZ, 0, 1, 0, 0.02);
+      if (!p || !over) continue;
+      const clasp = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), gold);
+      clasp.position.copy(p);
+      g.add(clasp);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V3(side * 0.36, top - 0.02, back[0] + 0.12), over, p]), 10, 0.035, 5), red));
+    }
+  } else if (id === 'wings') {
+    const feather = mat(0xffffff, { roughness: 0.6 });
+    const tip = mat(0xf1ece0, { roughness: 0.6 });
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Group();
+      wing.position.set(side * 0.14, c - 0.3, fit.behind(c - 0.3, 0.02, side * 0.14));
+      wing.rotation.set(0.15, side * 0.55, 0); // swept back, not forward
+      for (let row = 0; row < 3; row++)
+        for (let i = 0; i < 6 - row; i++) {
+          const len = 0.55 + i * 0.12 - row * 0.12;
+          const f = new THREE.Mesh(new THREE.CapsuleGeometry(0.055 - row * 0.008, len, 2, 6), row ? tip : feather);
+          const a = -0.4 + i * 0.22; // fan from a little below horizontal to about 45 degrees up
+          f.position.set(side * (Math.cos(a) * (0.2 + len / 2)), Math.sin(a) * (0.2 + len / 2) + 0.2 - row * 0.08, -row * 0.03);
+          f.rotation.z = side * (Math.PI / 2 - a);
+          f.scale.z = 0.35;
+          wing.add(f);
+        }
+      g.add(wing);
+    }
+  }
+}
+
+const INKS = ['tatdave', 'tatmom', 'tatwheel', 'tatragrets', 'tatred']; // (their order along the bottom of assets/people/*.webp)
+const KIT = {
+  covers: HAT_COVERS,
+  hat: buildHat,
+  glasses: buildGlasses,
+  held(id, g) {
+    buildHeld(id, g);
+    g.children[0]?.position.set(0, 0, 0);
+    g.children[0]?.scale.setScalar(1);
+  },
+  neck: neckOn,
+  back: backOn,
+  phone(look, arm) {
+    const p = buildHandPhone(look, arm);
+    p.position.set(0, -1.0, 0.07);
+    p.scale.setScalar(0.8);
+  },
+  ink: (id) => (INKS.includes(id) ? INKS.indexOf(id) : null),
+};
+
+/** How hats, glasses, drinks and the like are made, for whoever sells them (the boutique: style3d.js). */
+export { KIT as wares, INKS };
+
+/** buildAvatar(), a bit at a time: next() it when there's a moment, till it's done and there you are. */
+export function* avatarBits(look = DEFAULT_LOOK, opts = {}) {
+  return ready() ? yield* personBits({ ...DEFAULT_LOOK, ...look }, opts, KIT) : buildAvatar(look, opts);
+}
+
 /**
- * Build your character.
+ * Build your character: { root, body, head, armL, armR, legs }, simple things to turn (body3d.js makes
+ * a person out of it). The root sits at the waist, the soles 1.53 below it (times the scale).
  * opts.phoneInHand: hold your phone up (the store's phone-case preview)
+ * opts.looseHat: the hat can come off (a.hat). opts.dress: a bottle girl's (vip.js)
  */
 export function buildAvatar(look = DEFAULT_LOOK, opts = {}) {
   look = { ...DEFAULT_LOOK, ...look }; // older saves (and couriers) may not have every field
+  if (ready()) return buildPerson(look, opts, KIT);
   const skin = mat(look.skin, { roughness: 0.65 });
   const top = topMaterial(look);
   // some outfits come with their own trousers (and the bathrobe comes with none)
@@ -1321,17 +1576,20 @@ export function buildAvatar(look = DEFAULT_LOOK, opts = {}) {
   return { root, body, head, armL, armR, legs, holding: !!look.held, phoneInHand: !!opts.phoneInHand, props: { peace, thumb } };
 }
 
-/** Throw a character away (geometries, materials, textures). */
+/** Throw a character away (geometries, materials, textures): out of sight now, gone once their shaders are done. */
 export function disposeAvatar(a) {
-  a?.root.traverse((o) => {
-    o.skeleton?.dispose(); // (merged into a few meshes: bake3d.js)
-    o.geometry?.dispose();
-    [].concat(o.material || []).forEach((m) => {
-      m.map?.dispose();
-      m.dispose();
-    });
-  });
-  a?.root.removeFromParent();
+  if (!a) return;
+  whenCompiled(a.root, () =>
+    a.root.traverse((o) => {
+      o.skeleton?.dispose(); // (merged into a few meshes: bake3d.js)
+      o.geometry?.dispose();
+      [].concat(o.material || []).forEach((m) => {
+        m.map?.dispose();
+        m.dispose();
+      });
+    })
+  );
+  a.root.removeFromParent();
 }
 
 /** Strike a pose with the left arm (and head). The right arm is busy with the phone in selfies. */
@@ -1339,6 +1597,24 @@ function applyEmote(a, t, id) {
   a.props.peace.visible = id === 'peace';
   a.props.thumb.visible = id === 'thumbsup';
   const L = a.armL.g.rotation;
+  if (a.person) {
+    // (real elbows: a couple of them need saying where)
+    const arm = a.armL;
+    arm.hand2 = { facepalm: 'flat', flex: 'fist', dab: 'flat', peace: 'peace', thumbsup: 'thumb' }[id] || 'flat';
+    arm.reach = id === 'facepalm' ? 0.6 : null;
+    arm.elbow = { flex: [1, -0.35, 0], thumbsup: [0.6, -1, -0.2], facepalm: [0.4, -1, 0.35], dab: [1, 0.5, 0.5] }[id] || [0.7, -1, 0];
+    // where that hand goes, which way its fingers point and which way the palm: up by the face, in the picture
+    const w = Math.sin(t * 7);
+    const [at, point, palm] = {
+      thumbsup: [[-0.24, 1.6 + Math.sin(t * 4) * 0.03, 0.55], [0.6, 0.45, 0.6], [0.66, 0, -0.75]],
+      flex: [[-0.6, 1.95 + Math.sin(t * 5) * 0.03, 0.12], [0.15, 1, 0], [1, 0, -0.3]],
+      peace: [[-0.46, 1.86, 0.4], [-0.1, 1, 0], [0.15, 0, 1]],
+      facepalm: [],
+      dab: [],
+    }[id] || [[-0.5 + w * 0.06, 1.9, 0.35], [w * 0.4, 1, 0], [0.15, 0, 1]]; // a proper wave
+    (arm.at = at || null), (arm.point = point || null), (arm.palm = palm || null);
+    arm.touch = { facepalm: [-0.07, 0.1, 0.34], dab: [-0.12, 0.2, 0.36] }[id] || null; // (a wrist to the face)
+  }
   switch (id) {
     case 'peace':
       L.set(-2.5, 0, -0.35);
@@ -1373,6 +1649,7 @@ export function animateAvatar(a, t, { pose = 'idle', emote = null } = {}) {
   a.body.position.y = Math.sin(t * 2) * 0.02;
   a.body.rotation.z = Math.sin(t * 0.9) * 0.03;
   a.head.rotation.set(Math.sin(t * 0.8) * 0.05, Math.sin(t * 0.6) * 0.25, 0);
+  if (a.person && !emote && pose !== 'selfie') a.armL.hand2 = a.armL.reach = a.armL.elbow = a.armL.touch = a.armL.at = a.armL.point = a.armL.palm = null;
   if (a.phoneInHand) a.armR.g.rotation.set(-1.1, 0, 0.15); // showing off the phone
   if (pose === 'selfie') {
     a.armR.g.rotation.set(-1.35, 0, 0.85); // arm out to the side, holding the phone (out of shot)
@@ -1515,9 +1792,21 @@ class DressingRoom {
   setLook(look, opts = {}) {
     const key = JSON.stringify([look, !!opts.phoneInHand]);
     if (key === this.lookKey) return; // (it's you already: nothing to build)
+    this.putOn(buildAvatar(look, opts), key);
+  }
+  /** The same, a bit at a time (for the browser's spare moments). */
+  *lookFor(look) {
+    const key = JSON.stringify([look, false]);
+    const was = this.lookKey;
+    if (key === was) return;
+    const you = yield* avatarBits(look);
+    if (this.lookKey === was) this.putOn(you, key);
+    else disposeAvatar(you); // (you opened Style meanwhile: you're up there already)
+  }
+  putOn(you, key) {
     this.lookKey = key;
     disposeAvatar(this.avatar);
-    this.avatar = buildAvatar(look, opts);
+    this.avatar = you;
     // stand exactly on the disc: measure how far below the waist the lowest point (the soles) is
     this.avatar.root.position.y = 0;
     this.avatar.root.updateMatrixWorld(true);
@@ -1526,6 +1815,11 @@ class DressingRoom {
     rig(this.avatar.root);
     this.table.add(this.avatar.root);
     if (this.canvas) this.pop = 0.35; // a little hop when something changes
+  }
+
+  /** What can turn up a moment after you do (screen3d.js): the shelves and the sparkles. */
+  later() {
+    return [this.shelf, this.sparkles];
   }
 
   /** Your trophies, on shelves behind the turntable. list: [{ kind, tier, earned }] (put up a few at
@@ -1624,16 +1918,17 @@ const cancelIdle = (id) => (window.cancelIdleCallback ? cancelIdleCallback(id) :
 let room = null;
 /**
  * Build the dressing room (you, and your trophies on the shelves) a piece at a time while the
- * browser's idle, then get its shaders compiled and everything drawn once in the background.
+ * browser's idle, then get its shaders compiled and everything drawn once in the background: you first,
+ * and ahead of the other apps (Style's the first one on the screen, and has the biggest shaders).
  */
 export function* warmDressingRoom(look, trophies = []) {
   if (!getRenderer()) return;
   room ??= new DressingRoom();
   yield;
-  room.setLook(look);
+  yield* room.lookFor(look);
   yield;
   yield* room.shelfFor(trophies);
-  yield compileQuietly(room.scene, room.camera).then(() => prime(room.scene, room.camera));
+  yield compileQuietly(room.scene, room.camera, { rank: SOON, later: room.later() }).then(() => prime(room.scene, room.camera, SOON));
 }
 
 /** Your character on the turntable, in `container` (on your phone's screen). */
@@ -1721,7 +2016,13 @@ function portraitSet(look) {
   a.head.rotation.y = 0.25;
   const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
   const hasHat = !!look.hat;
-  cam.position.set(0.4, 2.1 + (hasHat ? 0.2 : 0), 3.6 + (hasHat ? 0.4 : 0));
-  cam.lookAt(0, 1.98 + (hasHat ? 0.15 : 0), 0);
+  if (a.person) {
+    // head and shoulders (people's heads are smaller than they used to be)
+    cam.position.set(0.3, 2.02 + (hasHat ? 0.1 : 0), 2.5 + (hasHat ? 0.4 : 0));
+    cam.lookAt(0, 1.9 + (hasHat ? 0.12 : 0), 0);
+  } else {
+    cam.position.set(0.4, 2.1 + (hasHat ? 0.2 : 0), 3.6 + (hasHat ? 0.4 : 0));
+    cam.lookAt(0, 1.98 + (hasHat ? 0.15 : 0), 0);
+  }
   return { scene, cam, a };
 }

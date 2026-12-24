@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import { buildAvatar } from './avatar.js';
 import { colorOf } from './wheel.js';
 import { here } from './world.js';
+import { often } from './worldcards.js';
+import { CAGE_SPOT } from './floorplan.js';
 import { on, emit } from './events.js';
 import { HUMBLED, fresh, stake, duelStake, hisColour, outcome, feud } from './rival-feud.js';
 
@@ -20,7 +22,6 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const today = () => new Date().toDateString();
 
-const CAGE = [-6, -50]; // where he comes from: the cashier's cage (counting his money, presumably)
 const GAMES = new Set(['roulette', 'blackjack', 'slots', 'rodeo', 'pong']); // the spins he counts
 const SPINS_BEFORE = 10; // spins into a session before he notices you
 const OFFERS_PER_VISIT = 3;
@@ -87,7 +88,7 @@ export function createRival({ people, store, sound, toast, gf, dave, look, getBa
       dressedAs = JSON.stringify(lk);
       return buildAvatar(lk);
     },
-    from: () => CAGE,
+    from: () => CAGE_SPOT, // (the cashier's cage: counting his money, presumably)
     speed: 10, // he has never had to hurry
     top: 2.75, // (just over the top hat)
     follow: () => visiting && !me.leaving(),
@@ -129,7 +130,7 @@ export function createRival({ people, store, sound, toast, gf, dave, look, getBa
     nextOffer = setTimeout(function go() {
       if (!visiting) return;
       // (he waits till he's stood with you, you're free, and nobody else is talking to you)
-      if (!me.arrived() || !isIdle() || people.asking() || document.querySelector('.house-talk')) return (nextOffer = setTimeout(go, 2000));
+      if (!me.arrived() || !isIdle() || people.asking()) return (nextOffer = setTimeout(go, 2000));
       offer();
     }, ms);
   }
@@ -389,7 +390,7 @@ export function createRival({ people, store, sound, toast, gf, dave, look, getBa
       const { w, l } = state.record;
       const pool = state.act === HUMBLED ? BUSBOY_TEXTS : [...TEXTS, `${l}–${w} to me, old sport. having it engraved. on something cheap, for you`];
       text(pick(pool));
-    }, rand(240000, 480000));
+    }, rand(240000, 480000) / often());
   }
 
   const app = {

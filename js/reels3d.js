@@ -17,7 +17,7 @@ const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const ease = (v) => 1 - (1 - clamp01(v)) ** 3;
 const lerp = (a, b, k) => a + (b - a) * k;
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...extra });
-const FEET = 1.46; // a character's hips sit this high (the root is at the waist)
+const FEET = 1.53; // a character's hips sit this high (the root is at the waist)
 const FOV = 46;
 
 function drop(o) {

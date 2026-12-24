@@ -1,12 +1,12 @@
-// 📱 The phone, in 3D: a proper handset in your left hand, your right index finger tapping it, the
-// casino carrying on behind it. It's drawn by the casino's own renderer (world.js), like everything
+// 📱 The phone, in 3D: out of your pocket and up in your left hand, your right index finger tapping it,
+// the casino carrying on behind it. It's drawn by the casino's own renderer (world.js), like everything
 // else: no canvas or WebGL context of its own. Its screen is real HTML (pinned on the glass with
 // CSS3DRenderer, which is just CSS transforms), so the apps are clickable; the glass over it is a
 // hole cut in the picture, and your right hand's drawn over the lot. Plus the selfie camera scene.
 //
 // It's built once, while the browser's idle, and its shaders are compiled (and everything drawn once)
 // in the background then (screen3d.js): taking it out never builds or compiles anything on the spot.
-// Each hand is a couple of meshes, not thirty (bake3d.js: the knuckles are its bones).
+// The hands are your own (hands3d.js, sculpted: hand-rig.js), one draw each.
 
 import * as THREE from 'three';
 import { CSS3DRenderer, CSS3DObject } from 'three/addons/renderers/CSS3DRenderer.js';
@@ -18,6 +18,9 @@ import { caseMaterial, caseExtras } from './skins.js';
 import { getRenderer, roomEnv, frameHooks, setCover, setStill } from './world.js';
 import { screens, compileQuietly, prime, stillMaking } from './screen3d.js';
 import { rig, unrig } from './bake3d.js';
+import { Arms, hands } from './hands3d.js';
+import { pull } from './body3d.js';
+import { FINGERS, half, whole } from './hand-rig.js';
 
 const PHONE_W = 2.1;
 const PHONE_H = 4.3;
@@ -26,224 +29,137 @@ const SCREEN_W = 1.92; // world units the HTML screen covers
 const PX = SCREEN_W / SCREEN_PX.w;
 const SCREEN_H = SCREEN_PX.h * PX;
 const GLASS = 0.13; // the screen's surface, in front of the phone's middle
-const ease = (t) => 1 - (1 - t) ** 3;
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const HAND = 1; // the camera layer your right hand's on (it's drawn last, over everything)
 
-// ---------- 🤚 your hands: the left one holds the phone, the right one's index finger taps ----------
-// Both are built in centimetres. The left one's life size (it wraps round a 7 cm phone); the right
-// one's smaller, so it doesn't hide half the screen it's tapping.
-const LS = PHONE_W / 7.1;
-const RS = 0.12;
-const SLEEVES = { tux: 0x16161a, goldsuit: 0xe8c35a, sequin: 0x241034, tracksuit: 0xc0182a, leather: 0x1c1a1a, bathrobe: 0xf4efe6 };
-const SHORT_SLEEVES = new Set(['tshirt', 'hawaiian', 'tank']);
-function handMats(look = {}) {
-  const tone = new THREE.Color(look.skin || '#f1c27d');
-  // skin: soft, with a warm sheen at the edges (a cheap stand-in for light through skin)
-  const skin = new THREE.MeshPhysicalMaterial({
-    color: tone,
-    roughness: 0.55,
-    sheen: 0.7,
-    sheenRoughness: 0.45,
-    sheenColor: tone.clone().lerp(new THREE.Color(0xff7a5c), 0.55),
-    clearcoat: 0.06,
-    clearcoatRoughness: 0.6,
-    emissive: tone.clone().multiplyScalar(0.025),
-    envMapIntensity: 0.45, // less flat fill from the room: the key light models the knuckles
-  });
-  const nail = new THREE.MeshPhysicalMaterial({ color: tone.clone().lerp(new THREE.Color(0xf2b4a8), 0.35), roughness: 0.4, clearcoat: 0.4, clearcoatRoughness: 0.3, envMapIntensity: 0.4 });
-  const top = look.top || 'tshirt';
-  const shine = top === 'goldsuit' ? 0.7 : top === 'sequin' ? 0.55 : 0;
-  const sleeve = new THREE.MeshStandardMaterial({ color: SLEEVES[top] ?? (look.shirt || '#2d5aa8'), roughness: top === 'leather' ? 0.42 : 0.82, metalness: shine, side: THREE.DoubleSide });
-  const band = new THREE.MeshStandardMaterial({ color: sleeve.color.clone().multiplyScalar(0.78), roughness: 0.8, metalness: shine });
-  const shirtCuff = top === 'tux' ? new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.7 }) : null;
-  return { skin, nail, sleeve, band, shirtCuff, short: SHORT_SLEEVES.has(top) };
-}
+// ---------- 🤲 your hands: the left one holds the phone, the right one's index finger taps ----------
+// They're your own (hands3d.js, body3d.js: your skin, your sleeves, your ink), an arm for each,
+// sewn from the very same numbers as the ones out in the casino: nothing new goes to the GPU. The left
+// one's life size (it wraps round a 7 cm phone); the right one's smaller, so it doesn't hide half the
+// screen it's tapping. Ways and spots are in the phone's own frame: x across it, y up it, z out of the glass.
+const LIFE = (PHONE_W / 7.1) * 43; // an avatar's unit is about 43 cm of you
+const TAPPER = LIFE * 0.67;
+const TURN = new THREE.Quaternion(0, 1, 0, 0); // (an avatar faces +z, you look down -z. Its own way back, too)
+// How it's held, by whose hand (fingers: how shut each one is, index to little, then the thumb), with a
+// case on it and without. Measured against the real hand, not guessed: every finger's on it and none's
+// in it. thumb: how far that swings over from where the fist has it, to lie along the edge of the glass
+// (axis × angle, the hand's own); off: the same before it's come to rest, clear of the edge.
+const HOLD = {
+  m: {
+    cased: { at: V(-0.057, -0.897, -0.428), point: V(0.604, 0.786, -0.13), palm: V(0.451, 0.252, 0.856), fingers: [0.251, 0.447, 0.663, 0.75, 0.277], thumb: V(-0.269, -0.424, 0.181), off: V(-0.5, -0.2, -0.1) },
+    bare: { at: V(-0.082, -0.865, -0.382), point: V(0.588, 0.79, -0.173), palm: V(0.467, 0.249, 0.849), fingers: [0.283, 0.492, 0.705, 0.788, 0.243], thumb: V(-0.248, -0.347, 0.164), off: V(-0.5, 0, -0.2) },
+  },
+  f: {
+    cased: { at: V(0.139, -0.757, -0.53), point: V(0.652, 0.755, -0.073), palm: V(-0.048, -0.256, 0.965), fingers: [0.272, 0.499, 0.705, 0.737, 0.24], thumb: V(-0.385, -0.381, -0.039), off: V(-0.6, 0, -0.5) },
+    bare: { at: V(0.094, -0.717, -0.493), point: V(0.61, 0.783, -0.124), palm: V(-0.085, -0.328, 0.941), fingers: [0.316, 0.511, 0.712, 0.77, 0.202], thumb: V(-0.316, -0.413, 0.001), off: V(-0.5, -0.5, -0.1) },
+  },
+};
+const HOLD_ELBOW = [0.15, -1, 0.1];
+// …and how you tap: reaching in from the right, low and from the side, back of the hand up to you (the
+// other knuckles clear of the glass)
+const TAP = { point: V(-0.64, 0.5, -0.62), palm: V(-0.15, -0.3, -1), elbow: [0.6, -1, 0], fingers: [0.12, 1.05, 1.2, 1.25, 0.6] };
+const SHOULDER = V(0, -2, 0.6); // the feet of that arm, from its fingertip (in avatars): its shoulder's well below the picture
+const PAD = 0.0055; // how far the soft end of your finger is out from the bone in it (in avatars)
 
-/** A tapered capsule up +y, from radius r0 at 0 to r1 at len (rounded ends: neat joints). */
-function taper(r0, r1, len, seg = 16) {
-  const pts = [];
-  for (let i = 0; i <= 5; i++) {
-    const a = -Math.PI / 2 + (i / 5) * (Math.PI / 2);
-    pts.push(new THREE.Vector2(Math.max(0, Math.cos(a) * r0), Math.sin(a) * r0));
+const skins = new Map(); // your own skin and sleeves (body3d.js) → the same, under the phone's own lights
+function skinOf(m) {
+  let s = skins.get(m);
+  if (!s) {
+    s = m.clone();
+    s.onBeforeCompile = m.onBeforeCompile;
+    s.customProgramCacheKey = m.customProgramCacheKey;
+    s.dispose = () => {}; // (kept, whatever you change into)
+    s.envMapIntensity = 0.55; // less flat fill from the room: the key light models the knuckles
+    skins.set(m, s);
   }
-  for (let i = 0; i <= 5; i++) {
-    const a = (i / 5) * (Math.PI / 2);
-    pts.push(new THREE.Vector2(Math.max(0, Math.cos(a) * r1), len + Math.sin(a) * r1));
+  return s;
+}
+/** Only the one arm of a pair (0 the right, 1 the left): the other one would hang about in the picture. */
+function oneArm({ mesh: { geometry: g }, person }, i) {
+  const ix = g.index.array, { start, count } = g.drawRange, P = g.attributes.position.array, side = person.B.skeleton.arms[i].wr[0];
+  const keep = new Uint32Array(count);
+  let n = 0;
+  for (let t = start; t < start + count; t += 3) {
+    if (P[ix[t] * 3] * side > 0) (keep[n++] = ix[t]), (keep[n++] = ix[t + 1]), (keep[n++] = ix[t + 2]);
   }
-  return new THREE.LatheGeometry(pts, seg);
+  g.setIndex(new THREE.BufferAttribute(keep.slice(0, n), 1));
+  g.setDrawRange(0, n);
 }
-/** A rotation whose +y is `y` and whose +z is as near `zHint` as it can be, then rolled about y. */
-function basisQ(y, zHint, roll = 0) {
-  const Y = y.clone().normalize();
-  const Z = zHint.clone().addScaledVector(Y, -zHint.dot(Y)).normalize();
-  const X = new THREE.Vector3().crossVectors(Y, Z);
-  const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
-  if (roll) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), roll));
-  return q;
+/** One of your arms to put in the picture (null: you're one of the old round people, who never had fingers). */
+function sleeves(who, i, layer, size) {
+  const r = Arms.of(who);
+  if (!r) return null;
+  const { B, yours } = r.person;
+  // (B.own, not the one they're in out there: that's drawn in front of everything, and the fingers round
+  // the back of the phone would be too)
+  r.mesh.material = skinOf(B.own);
+  r.mesh.layers.set(layer);
+  r.root.scale.setScalar(size);
+  r.root.quaternion.copy(TURN);
+  oneArm(r, i);
+  Object.assign(i ? r.armR : r.armL, { at: [0, 0, 0], point: [0, 0, 0], palm: [0, 0, 0] });
+  r.first = yours.arms[i].first; // (its bones: hand-rig.js, from here on)
+  // the end of its index finger, on the last bone of it: as far on again as that one's long
+  const k1 = V().fromArray(yours.rest, (r.first + whole(0, 1)) * 3), k2 = V().fromArray(yours.rest, (r.first + whole(0, 2)) * 3);
+  r.tip = k2.clone().addScaledVector(k2.clone().sub(k1), FINGERS[0].long[2] / FINGERS[0].long[1]);
+  return r;
 }
-/**
- * A finger (or a thumb): a chain of joints, each bent `flex[i]` toward the palm. Segments run up +y,
- * the nail's on +z, the palm side is -z. userData: joints, end (the middle of the fingertip's
- * rounded end), tip (the last segment's mesh), r (the fingertip's radius).
- */
-function finger(mats, segs, flex) {
-  const root = new THREE.Group();
-  const joints = [];
-  let parent = root;
-  let y = 0;
-  segs.forEach(([len, r0, r1], i) => {
-    const j = new THREE.Group();
-    j.position.y = y;
-    j.rotation.x = -flex[i];
-    parent.add(j);
-    const m = new THREE.Mesh(taper(r0, r1, len), mats.skin);
-    m.scale.z = 0.86; // a finger's a bit flatter than it is wide
-    j.add(m);
-    if (i === segs.length - 1) {
-      const nail = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 8), mats.nail);
-      nail.scale.set(r1 * 0.72, len * 0.46, r1 * 0.2);
-      nail.position.set(0, len * 0.66, r1 * 0.76);
-      nail.rotation.x = -0.12;
-      j.add(nail);
-      const end = new THREE.Object3D();
-      end.position.y = len;
-      j.add(end);
-      Object.assign(root.userData, { end, tip: m, r: r1 });
-    }
-    joints.push(j);
-    parent = j;
-    y = len;
-  });
-  root.userData.joints = joints;
-  return root;
+/** That bone of the arm's matrix, put on a spot of the hand as it was sculpted. */
+function onBone(r, bone, v) {
+  const M = r.person.skel.boneMatrices, b = (r.first + bone) * 16, { x, y, z } = v;
+  return v.set(M[b] * x + M[b + 4] * y + M[b + 8] * z + M[b + 12], M[b + 1] * x + M[b + 5] * y + M[b + 9] * z + M[b + 13], M[b + 2] * x + M[b + 6] * y + M[b + 10] * z + M[b + 14]);
 }
-/** Wrist, forearm and (if your top has them) a sleeve with a cuff, down -y from a group at the wrist. */
-function forearm(mats, { r0, r1, len, sleeveAt }) {
-  const g = new THREE.Group();
-  const arm = new THREE.Mesh(taper(r0, r1, len), mats.skin);
-  arm.rotation.x = Math.PI;
-  arm.scale.z = 0.72;
-  g.add(arm);
-  if (!mats.short) {
-    const sr0 = r0 + 1.0;
-    const sr1 = r1 + 1.3;
-    const sl = new THREE.Mesh(new THREE.CylinderGeometry(sr0, sr1, len, 28, 1, true), mats.sleeve);
-    sl.position.y = -sleeveAt - len / 2;
-    sl.scale.z = 0.82;
-    g.add(sl);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(sr0 + 0.15, sr0 + 0.2, 1.5, 28, 1, true), mats.band);
-    cuff.position.y = -sleeveAt - 0.7;
-    cuff.scale.z = 0.82;
-    g.add(cuff);
-    if (mats.shirtCuff) {
-      const sc = new THREE.Mesh(new THREE.CylinderGeometry(r0 + 0.45, r0 + 0.55, 1.6, 24, 1, true), mats.shirtCuff);
-      sc.position.y = -sleeveAt + 0.6;
-      sc.scale.z = 0.78;
-      g.add(sc);
+/** 👍 The thumb, swung v (axis × angle, the hand's own) about the root of it, once the strings are pulled. */
+function swingThumb(r, v) {
+  const M = r.person.skel.boneMatrices, a = v.length(), h = (r.first + 6) * 16;
+  if (a < 1e-4) return;
+  const at = onBone(r, whole(4, 0), _c.fromArray(r.person.yours.rest, (r.first + whole(4, 0)) * 3));
+  _w.set(M[h] * v.x + M[h + 4] * v.y + M[h + 8] * v.z, M[h + 1] * v.x + M[h + 5] * v.y + M[h + 9] * v.z, M[h + 2] * v.x + M[h + 6] * v.y + M[h + 10] * v.z).divideScalar(a);
+  // (the skin at the root of it goes half the way, and so on up: see hand-rig.js)
+  for (let b = half(4, 0); b <= whole(4, 2); b++) {
+    _q.setFromAxisAngle(_w, b === half(4, 0) ? a / 2 : a);
+    for (let k = 0, o = (r.first + b) * 16; k < 4; k++, o += 4) {
+      _v.fromArray(M, o);
+      if (k === 3) _v.sub(at).applyQuaternion(_q).add(at);
+      else _v.applyQuaternion(_q);
+      _v.toArray(M, o);
     }
   }
-  return g;
 }
+/** Put a hand (0 the right, 1 the left) at `at` in the scene, held like `how` (ways turned by q). */
+function reach(r, i, at, q, how, fingers) {
+  const arm = i ? r.armR : r.armL;
+  _w.copy(at).sub(r.root.position).applyQuaternion(TURN).divideScalar(r.root.scale.x).toArray(arm.at);
+  _w.copy(how.point).applyQuaternion(q).applyQuaternion(TURN).toArray(arm.point);
+  _w.copy(how.palm).applyQuaternion(q).applyQuaternion(TURN).toArray(arm.palm);
+  arm.elbow = how.elbow ?? HOLD_ELBOW;
+  arm.fingers = fingers;
+}
+/** Where its index finger ends, in the scene (once its strings are pulled). */
+const tipOf = (r, out) => onBone(r, whole(0, 2), out.copy(r.tip)).multiplyScalar(r.root.scale.x).applyQuaternion(TURN).add(r.root.position);
 
-/** The left hand, round the back of the phone (it's a child of the handset; phone units). */
-function leftHand(mats) {
-  const g = new THREE.Group();
-  g.scale.setScalar(LS);
-  const palm = new THREE.Mesh(new RoundedBoxGeometry(7.0, 8.0, 2.4, 3, 1.0), mats.skin);
-  palm.position.set(0.3, -5.4, -1.95);
-  g.add(palm);
-  // four fingers: behind the phone, round its right-hand edge, the tips just over the bezel
-  const fq = basisQ(V(1, 0, 0), V(0, 0, -1));
-  const fingers = [];
-  for (const [y, l0, r] of [[-0.7, 4.6, 0.98], [-2.65, 4.9, 1.0], [-4.6, 4.7, 0.95], [-6.45, 4.0, 0.84]]) {
-    const f = finger(mats, [[l0, r, r * 0.95], [1.7, r * 0.95, r * 0.88], [1.7, r * 0.88, r * 0.8]], [0, Math.PI / 2, 0.75]);
-    f.quaternion.copy(fq);
-    f.position.set(4.4 - l0, y, -1.35);
-    g.add(f);
-    fingers.push(f);
-  }
-  // the thumb, up the left-hand edge, its tip just over the edge of the glass (not over the apps)
-  const thumb = finger(mats, [[3.8, 1.08, 0.98], [2.9, 0.98, 0.9], [2.4, 0.9, 0.82]], [0, 0.06, 0.12]);
-  thumb.position.set(-4.45, -10.8, -1.5);
-  thumb.quaternion.copy(basisQ(V(-0.04, 1, 0.26), V(-1, 0, -0.4)));
-  g.add(thumb);
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), mats.skin); // the ball of the thumb
-  ball.scale.set(1.9, 3.0, 1.45);
-  ball.position.set(-2.9, -7.4, -1.6);
-  g.add(ball);
-  // wrist and arm, down and away out of shot
-  const arm = forearm(mats, { r0: 2.5, r1: 3.3, len: 26, sleeveAt: 4 });
-  arm.position.set(0.2, -9.0, -2.0);
-  arm.rotation.set(0.25, 0, -0.3);
-  g.add(arm);
-  g.userData = { fingers, thumb };
-  return g;
-}
-
-/**
- * The right hand: index finger out, the others curled, the thumb tucked over the middle finger, the
- * back of the hand toward you. The overlay keeps the pad of the fingertip at the group's origin.
- * In the hand's own frame the fingers point up +y, the back of the hand is +z and the thumb is -x.
- */
-function rightHand(mats) {
-  const root = new THREE.Group();
-  const hand = new THREE.Group();
-  hand.scale.setScalar(RS);
-  root.add(hand);
-  // the palm, a little narrower and thinner toward the wrist
-  const pg = new RoundedBoxGeometry(8, 9.4, 2.7, 3, 1.2);
-  const pos = pg.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const f = (4.7 - pos.getY(i)) / 9.4;
-    pos.setX(i, pos.getX(i) * (1 - 0.16 * f));
-    pos.setZ(i, pos.getZ(i) * (1 - 0.1 * f));
-  }
-  const palm = new THREE.Mesh(pg, mats.skin);
-  palm.position.set(0, -4.7, -0.1);
-  hand.add(palm);
-  // the pointing finger: three knuckles, relaxed
-  const index = finger(mats, [[4.0, 1.0, 0.93], [2.4, 0.93, 0.85], [1.9, 0.85, 0.78]], [0.14, 0.3, 0.2]);
-  index.position.set(-2.85, -0.2, 0.15);
-  index.rotation.z = 0.04;
-  hand.add(index);
-  // the rest, curled into a fist (their first knuckles are the bumps on the back of the hand)
-  const curled = [];
-  for (const [x, y, l0, l1, l2, r] of [[-0.95, 0.1, 4.3, 2.7, 2.0, 0.95], [0.95, -0.2, 4.0, 2.5, 1.9, 0.9], [2.75, -0.9, 3.3, 2.0, 1.7, 0.8]]) {
-    const f = finger(mats, [[l0, r, r * 0.94], [l1, r * 0.94, r * 0.88], [l2, r * 0.88, r * 0.82]], [1.45, 1.65, 1.05]);
-    f.position.set(x, y, 0.1);
-    f.rotation.z = x * -0.02;
-    hand.add(f);
-    curled.push(f);
-  }
-  // the thumb, tucked across the middle finger; the ball of it fills out the palm
-  const thumb = finger(mats, [[3.6, 1.25, 1.08], [2.9, 1.08, 1.0], [2.4, 1.0, 0.9]], [0, 0.3, 0.4]);
-  thumb.position.set(-3.5, -7.2, -0.9);
-  thumb.quaternion.copy(basisQ(V(0.22, 0.8, -0.55), V(-1, 0, 0.3)));
-  hand.add(thumb);
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), mats.skin);
-  ball.scale.set(2.3, 3.6, 1.7);
-  ball.position.set(-2.6, -6.0, -1.0);
-  hand.add(ball);
-  // wrist, forearm, sleeve: bent down a little at the wrist, off out of the bottom right
-  const arm = forearm(mats, { r0: 2.7, r1: 3.7, len: 30, sleeveAt: 4.2 });
-  arm.position.set(0.2, -9.0, -0.2);
-  arm.rotation.x = 0.32;
-  hand.add(arm);
-  root.userData = { hand, index, curled, thumb };
-  return root;
-}
-// how the right hand's held, in the phone's frame: reaching in from the right, pointing up-left
-// and in at the glass, back of the hand up toward you, turned a little so you see the thumb side
-// (low and from the side: it hides as little of the screen as it can)
-const HAND_Q = basisQ(V(-0.7, 0.42, -0.5), V(0, 0.3, 1), 0.25);
+// ---------- 👖 in and out of your pocket ----------
+// One clock, 0 (in your pocket) to 1 (up), and it runs either way: change your mind halfway and the phone
+// turns round where it is. Putting it away is getting it out, backwards.
+const UP_S = 0.45;
+const DOWN_S = 0.38;
+const HURRY_S = 0.2; // (there's somebody to hit)
+const CALM_S = 0.16; // reduced motion: it doesn't travel at all, it's just there
+const REACH = 0.2; // your hand's in your pocket till here…
+const WAKE = [0.6, 0.9]; // …and the screen comes on from here to here
+const POCKET = 0.35; // on the way down: it's going in
+const calm = () => document.body.classList.contains('reduce-motion') || !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const eased = (t) => ((t = clamp01(t)), t * t * (3 - 2 * t));
+/** Up, a finger's breadth too far, and settled. */
+const lift = (t) => 1 + 1.9 * (t - 1) ** 3 + 0.9 * (t - 1) ** 2;
 
 // ---------- what a tap looks like on the screen: a shadow under the finger, a ripple, a press ----------
 const FX_CSS = `
 .ph-fx{position:absolute;inset:0;pointer-events:none;z-index:60;overflow:hidden;border-radius:inherit}
 .ph-fx i{position:absolute;left:0;top:0;border-radius:50%;pointer-events:none;opacity:0;will-change:transform,opacity}
 .ph-fx .fx-sh{width:70px;height:70px;margin:-35px 0 0 -35px;background:radial-gradient(closest-side,rgba(0,0,0,.72),rgba(0,0,0,.34) 55%,rgba(0,0,0,0))}
+.ph-fx .fx-off{position:absolute;inset:0;background:#040406}
 .ph-fx .fx-hand{width:250px;height:156px;margin:-78px 0 0 -125px;background:radial-gradient(closest-side,rgba(0,0,0,.3),rgba(0,0,0,.12) 60%,rgba(0,0,0,0))}
 .ph-fx .fx-rip{width:84px;height:84px;margin:-42px 0 0 -42px;background:radial-gradient(closest-side,rgba(255,255,255,.65),rgba(255,255,255,.22) 62%,rgba(255,255,255,0));box-shadow:0 0 0 2px rgba(255,255,255,.6),0 0 0 3px rgba(0,0,0,.12)}
 .ph-fx .fx-rip.miss{background:radial-gradient(closest-side,rgba(255,120,110,.6),rgba(255,120,110,.2) 62%,rgba(255,120,110,0));box-shadow:0 0 0 2px rgba(255,150,140,.65),0 0 0 3px rgba(0,0,0,.12)}
@@ -266,13 +182,15 @@ const _n = new THREE.Vector3();
 const _o = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _c = new THREE.Vector3();
+const _w = new THREE.Vector3();
+const _s = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
 const _plane = new THREE.Plane();
 const _ray = new THREE.Raycaster();
 const _q = new THREE.Quaternion();
 const _Z = new THREE.Vector3(0, 0, 1);
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-const SWAY_DEG = [0, 0.35, 0.9, 1.6, 2.6]; // how far the room sways at each level of drunk (style.css)
+const DOUBLE = 0.08; // how far apart you see double at the worst of it, of half the view (drunk3d.js)
 const HIT_MS = 24; // the quickest we look up what's under your finger again (about 40 times a second)
 const HIT_STALE_MS = 250; // ...and the longest we trust the last answer while nothing seems to change
 
@@ -317,18 +235,23 @@ function disposeTree(o) {
 
 export class PhoneOverlay {
   /**
-   * screenEl: the phone's HTML screen (380×800 px). skin: the case you bought. look: your style (your
-   * hands match it). drunk(): 0..1, how hard the phone is to use. onOutside(): you tapped past it.
+   * screenEl: the phone's HTML screen (380×800 px). skin: the case you bought. drunk(): 0..1, how hard
+   * the phone is to use. onOutside(): you tapped past it. onRight(): the right button, anywhere.
+   * cue(what): it's time for a noise ('rustle': your pocket, 'click': the screen, on or off).
    * Made once (it lives as long as the casino); show() and hide() take it out and put it away.
    * It's put together a piece at a time in the browser's spare moments (building()), or all that's
    * left of it at once if you get it out first (complete()): all in one go was a 54 ms hitch.
    */
-  constructor(screenEl, { skin = 'graphite', look = null, drunk = () => 0, onOutside = null } = {}) {
+  constructor(screenEl, { skin = 'graphite', drunk = () => 0, onOutside = null, onRight = null, cue = () => {} } = {}) {
     this.drunk = drunk;
-    this.look = look || {};
+    this.cue = cue;
     this.on = false;
     this.buzz = 0;
-    this.steps = this.build(screenEl, skin, onOutside);
+    this.u = 0; // 0 in your pocket .. 1 up in front of you
+    this.v = 0; // …and how fast that's going
+    this.way = 0; // 1 coming out, -1 going back, 0 neither
+    this.tucked = false; // your hands out in the casino are down at your pocket (hands3d.js)
+    this.steps = this.build(screenEl, skin, onOutside, onRight);
   }
 
   /** The rest of it, a piece at a time (for the browser's spare moments). */
@@ -342,7 +265,7 @@ export class PhoneOverlay {
     return this;
   }
 
-  *build(screenEl, skin, onOutside) {
+  *build(screenEl, skin, onOutside, onRight) {
     const r = getRenderer();
     // the layer: exactly over the casino's canvas. The screen's HTML underneath, the picture (the
     // phone and your hands, with the hole where the screen shows through) on top
@@ -363,7 +286,10 @@ export class PhoneOverlay {
     document.body.appendChild(layer);
     // a tap past the phone puts it away (a tap on it is the screen's, and so is a drag that started on it)
     let downOut = false;
-    layer.addEventListener('pointerdown', (e) => (downOut = !screenEl.contains(e.target)));
+    layer.addEventListener('pointerdown', (e) => {
+      downOut = e.button === 0 && !screenEl.contains(e.target);
+      if (e.button === 2) onRight?.();
+    });
     layer.addEventListener('click', (e) => downOut && !screenEl.contains(e.target) && onOutside?.());
     layer.addEventListener('wheel', (e) => e.preventDefault(), { passive: false }); // the page stays put behind the phone
     yield;
@@ -411,11 +337,16 @@ export class PhoneOverlay {
     this.screen.position.z = GLASS;
     phone.add(this.screen);
     scene.add(phone);
+    // on the page from the start (it's three that puts it there, the first time it's drawn): brought out
+    // straight on an app, the app's 3D found its canvas nowhere, and gave up on it for good
+    css.setSize(1, 1);
+    css.render(scene, this.camera);
     this.setSkin(skin);
     yield;
-    // 🤚 your hands (setLook, a moment later: they're the biggest bit). The left holds the phone
-    // (it's drawn with it); the right one's drawn after everything, so its finger's always in front
-    // of the apps it's pressing
+    // 🤲 your hands (dress()). The left holds the phone (it's drawn with it); the right one's drawn
+    // after everything, so its finger's always in front of the apps it's pressing
+    this.dress();
+    yield;
 
     // where the fingertip is, in the phone's frame (x, y on the glass; z is how high above it)
     this.tipL = new THREE.Vector3(0.6, -1.2, GLASS + 0.4);
@@ -450,9 +381,10 @@ export class PhoneOverlay {
     yield;
     const fx = (this.fx = document.createElement('div'));
     fx.className = 'ph-fx';
-    fx.innerHTML = '<i class="fx-hand"></i><i class="fx-sh"></i>';
+    fx.innerHTML = '<i class="fx-hand"></i><i class="fx-sh"></i><b class="fx-off"></b>';
     screenEl.appendChild(fx);
-    [this.fxHand, this.fxSh] = fx.children;
+    [this.fxHand, this.fxSh, this.fxOff] = fx.children;
+    this.offAt = 1; // (how dark the screen is)
 
     this.pointer = { x: 0, y: 0 };
     this.rect = { left: 0, top: 0, width: 1, height: 1 };
@@ -470,11 +402,7 @@ export class PhoneOverlay {
     this.ro = new ResizeObserver(() => (this.sized = false));
     this.ro.observe(r.domElement);
     addEventListener('resize', () => (this.sized = false));
-    this.anim = null;
-    this.shown = 0;
-    this.buzz = 0;
     this.t = 0;
-    this.on = false;
     this.worldAt = -1e9;
     // drawn with the casino, just before it (that's what the hook's for: its canvas is free then).
     // When the casino isn't drawing (a screen of its own is up), the phone keeps itself going
@@ -486,9 +414,10 @@ export class PhoneOverlay {
 
   /** Compile everything in the background, then draw it all once (the casino does this while it's idle). */
   warm() {
-    if (!this.leftHand) this.setLook(this.look);
-    return compileQuietly(this.scene, this.camera)
-      .then(() => prime(this.scene, this.camera))
+    this.dress();
+    // (ahead of the apps, and of whatever else is for later: it's what you reach for first)
+    return compileQuietly(this.scene, this.camera, { rank: 2 })
+      .then(() => prime(this.scene, this.camera, 2))
       .then(() => (this.warmed = true));
   }
 
@@ -515,39 +444,37 @@ export class PhoneOverlay {
       disposeTree(this.caseG);
       g.visible = true;
       this.caseG = g;
+      this.hug = cm ? 'cased' : 'bare'; // (your fingers close that bit further round it without one)
     };
-    if (this.warmed) compileQuietly(this.scene, this.camera).then(() => prime(this.scene, this.camera)).then(swap);
+    if (this.warmed) compileQuietly(this.scene, this.camera, { rank: 2 }).then(() => prime(this.scene, this.camera, 2)).then(swap);
     else swap();
   }
 
-  /** Your hands, in your skin tone and your sleeves. */
-  setLook(look = {}) {
-    for (const _ of this.dress(look));
-  }
-  /** The same, one hand at a time (for the browser's spare moments); they go on together. */
-  *dress(look = {}) {
-    this.look = look;
-    const key = [look.skin, look.top, look.shirt].join('|');
-    if (key === this.lookKey) return;
-    const mats = handMats(look);
-    const left = leftHand(mats);
-    rig(left);
-    yield;
-    if (key === this.lookKey) return disposeTree(left); // (they went on meanwhile)
-    const right = rightHand(mats);
-    rig(right);
-    right.traverse((o) => o.layers.set(HAND));
-    right.visible = this.on && this.shown > 0.02;
-    this.lookKey = key;
-    const old = [this.leftHand, this.rightHand];
-    const oldMats = this.handMats;
-    this.handMats = mats;
-    this.leftHand = left;
-    this.rightHand = right;
-    this.phone.add(left);
-    this.scene.add(right);
-    for (const g of old) disposeTree(g);
-    if (oldMats) Object.values(oldMats).forEach((m) => m?.isMaterial && m.dispose());
+  /** 🤲 Your hands, off whatever you're wearing out there right now (you3d.js): new clothes, new sleeves,
+   *  on the very frame the rest of you changes (the old ones' numbers are gone from the GPU by then). */
+  dress() {
+    const who = hands()?.also?.a ?? null;
+    if (who === this.who) return;
+    this.who = who;
+    for (const r of [this.left, this.right]) {
+      if (!r) continue;
+      r.root.removeFromParent();
+      Arms.drop(r);
+    }
+    this.left = who && sleeves(who, 1, 0, LIFE);
+    this.right = who && sleeves(who, 0, HAND, TAPPER);
+    for (const r of [this.left, this.right]) r && this.scene.add(r.root);
+    // (hands that only turned up after everything was warmed up: their shader's made in the background
+    // first, once. Everybody after that has the same one)
+    if (this.warmed && this.left && !this.gloved) {
+      const both = [this.left.mesh, this.right.mesh];
+      for (const m of both) m.visible = false;
+      compileQuietly(this.scene, this.camera, { rank: 2 }).then(() => both.forEach((m) => (m.visible = true)));
+    }
+    this.gloved ||= !!this.left;
+    this.grip = this.left && HOLD[this.left.person.sex]; // (cased, or bare)
+    this.curl = [0, 0, 0, 0, 0]; // (the left one's fingers, right now)
+    this.poke = [...TAP.fingers];
   }
 
   /** Out it comes (open() animates it). */
@@ -557,6 +484,7 @@ export class PhoneOverlay {
     setStill(true); // (the casino's shadows hold still while you look at your phone: far fewer draws)
     this.layer.hidden = false;
     this.sized = false;
+    this.u = 0;
     this.last = performance.now();
     this.tipsy = !this.tipsy; // (so the screen gets told, first frame)
     this.hit.x = NaN; // (and what's under your finger gets looked up afresh)
@@ -576,6 +504,8 @@ export class PhoneOverlay {
   hide() {
     if (!this.on) return;
     this.on = false;
+    this.u = this.v = this.way = 0;
+    this.tuck(false);
     setCover(null);
     setStill(false);
     this.layer.hidden = true;
@@ -600,7 +530,7 @@ export class PhoneOverlay {
     const h = c.clientHeight;
     if (!w || !h) return;
     this.sized = true;
-    // (drunk, the room sways: the box round it is bigger than it is)
+    // (if the page has it tilted or scaled, the box round it isn't its own size: go by the middle)
     const b = c.getBoundingClientRect();
     const left = b.left + (b.width - w) / 2;
     const top = b.top + (b.height - h) / 2;
@@ -611,7 +541,7 @@ export class PhoneOverlay {
     this.camera.updateProjectionMatrix();
     // distance so the phone fills ~88% of the height, or the width on narrow screens
     const f = h / 2 / Math.tan((this.camera.fov * Math.PI) / 360);
-    this.dist = Math.max((PHONE_H * f) / (h * 0.88), (PHONE_W * f) / (w * 0.9));
+    this.dist = Math.max((PHONE_H * f) / (h * 0.88), (PHONE_W * f) / (w * 0.8)); // (room for your fingers round it)
     this.camera.position.set(0, 0, this.dist);
     this.camera.lookAt(0, 0, 0);
     // in your left hand: on wide screens, left of the middle (your right hand comes in from the right)
@@ -626,13 +556,14 @@ export class PhoneOverlay {
     const now = performance.now();
     const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
     this.last = now;
+    screens.outAt = now;
     this.t += dt;
     if (!this.sized) this.resize();
     if (!this.sized) return;
     this.frame(dt, this.t);
     // (a shader the GPU's still making, on a cold start: the last picture stays up a frame or two
     // rather than the whole casino waiting for it)
-    if (this.shown > 0 && stillMaking(this.scene)) return;
+    if (stillMaking(this.scene)) return;
     const main = r.domElement;
     r.getSize(this.size);
     const exp = r.toneMappingExposure;
@@ -644,7 +575,7 @@ export class PhoneOverlay {
       r.setViewport(0, 0, this.size.x, this.size.y);
       r.setClearColor(0x000000, 0);
       r.clear(true, true, true);
-      if (this.shown > 0) {
+      if (this.u > 0) {
         this.camera.layers.set(0);
         r.toneMappingExposure = 1;
         r.render(this.scene, this.camera);
@@ -678,17 +609,11 @@ export class PhoneOverlay {
   }
 
   frame(dt, t) {
-    if (this.anim) {
-      this.anim.t = Math.min(1, this.anim.t + dt / this.anim.dur);
-      this.shown = this.anim.to ? ease(this.anim.t) : 1 - ease(this.anim.t);
-      if (this.anim.t >= 1) {
-        const done = this.anim.done;
-        this.anim = null;
-        done?.();
-        if (!this.on) return;
-      }
-    }
-    const k = this.shown;
+    this.dress(); // (changed clothes?)
+    const still = calm();
+    if (this.way && !this.travel(dt, still)) return;
+    const u = this.u;
+    const low = still ? 0 : 1 - lift(clamp01((u - REACH) / (1 - REACH))); // how far it is from up
     const p = this.phone;
     const d = this.drunk?.() || 0;
 
@@ -701,9 +626,9 @@ export class PhoneOverlay {
     if (!held && this.pressAnim) this.unpress();
     this.kick = Math.max(0, this.kick - dt * 8);
 
-    // rises from below, turning to face you; tilts a little with the mouse
-    p.position.set(this.restX + (1 - k) * 0.6, -(1 - k) * 9 + Math.sin(t * 1.3) * 0.02, 0);
-    p.rotation.set((1 - k) * 0.9 + this.pointer.y * 0.06, (1 - k) * -0.5 + this.pointer.x * 0.08, (1 - k) * 0.25);
+    // up from your left pocket, lying in your hand, then turned to face you; tilts a little with the mouse
+    p.position.set(this.restX - low * 1.4, -low * 6.8 + (still ? 0 : Math.sin(t * 1.3) * 0.02), -low * 0.6);
+    p.rotation.set(low * -0.95 + this.pointer.y * 0.06, low * 0.6 + this.pointer.x * 0.08, low * 0.4);
     // the Dave keychain swings
     const dangle = this.caseG?.userData.dangle;
     if (dangle) dangle.rotation.z = Math.sin(t * 2.2) * 0.35 + (this.buzz > 0 ? Math.sin(t * 40) * 0.3 : 0);
@@ -730,26 +655,59 @@ export class PhoneOverlay {
       p.rotation.z += Math.sin(t * 97) * 0.004 * this.kick;
     }
     p.updateMatrixWorld();
-    this.holdHand(t, pr);
+    this.holdHand(t, pr, u);
 
-    this.pointFinger(dt, t, d, k);
+    this.pointFinger(dt, t, d, still ? 1 : eased((u - 0.45) / 0.55));
     if (d >= 0.2 !== this.tipsy) {
       this.tipsy = d >= 0.2;
       this.screen.element.classList.toggle('ph-tipsy', this.tipsy);
     }
     this.fc++;
-    if (!this.down) this.hover(k);
-    this.updateFx(k);
-    this.cover(k, d);
+    if (!this.down) this.hover(u);
+    this.updateFx(u);
+    this.cover(u, d);
+  }
+
+  /** On its way out of your pocket, or back in. false: it's in there. */
+  travel(dt, still) {
+    const from = this.u;
+    const want = this.way / (still ? CALM_S : this.way > 0 ? UP_S : this.hurry ? HURRY_S : DOWN_S);
+    this.v += (want - this.v) * (1 - Math.exp(-dt * 35)); // (turned round halfway: it swings round, it doesn't jerk)
+    const u = (this.u = clamp01(from + this.v * dt));
+    if (from < WAKE[0] && u >= WAKE[0]) this.cue('click');
+    if (this.way < 0) {
+      if (from > WAKE[1] && u <= WAKE[1]) this.cue('click');
+      if (from > POCKET && u <= POCKET) this.cue('rustle');
+      if (u < POCKET) this.tuck(false); // (that's one hand free: up they come again)
+    }
+    // (reduced motion: it fades in where it is)
+    this.layer.style.opacity = still && u < 1 ? u.toFixed(3) : '';
+    const off = still ? 0 : 1 - eased((u - WAKE[0]) / (WAKE[1] - WAKE[0]));
+    if (off !== this.offAt) this.fxOff.style.opacity = (this.offAt = off).toFixed(3);
+    if (u !== (this.way > 0 ? 1 : 0)) return true;
+    this.way = this.v = 0;
+    this.tuck(false);
+    const done = this.done;
+    this.done = null;
+    done?.();
+    return this.on;
+  }
+  /** Your hands out there in the casino (hands3d.js) go down to your pocket for it, or they're yours again. */
+  tuck(on) {
+    const h = hands();
+    if (on === this.tucked || !h || (on && h.asked)) return; // (somebody else has got them: they're busy)
+    this.tucked = on;
+    if (on) h.pose('down');
+    else if (h.asked === 'down') h.pose(null);
   }
 
   /**
    * Tell the casino where the phone is on the screen, all the way up and held steady: whatever's
-   * wholly behind it needn't be drawn. (Drunk, the room sways under it, a degree or two round the
-   * middle of the screen: the box is that much smaller.)
+   * wholly behind it needn't be drawn. (Drunk, you see the casino double, and the other one peeps out
+   * from behind it: the box is that much smaller.)
    */
-  cover(k, d) {
-    if (k < 0.999 || this.anim || !this.rect) return setCover(null);
+  cover(u, d) {
+    if (u < 1 || this.way || !this.rect) return setCover(null);
     const w = PHONE_W / 2 - 0.12; // (inside the rounded corners)
     const h = PHONE_H / 2 - 0.3;
     let x0 = -Infinity;
@@ -764,24 +722,26 @@ export class PhoneOverlay {
       else y1 = Math.min(y1, _v.y);
     }
     // a little in from its edges (things move between frames, and you bob as you walk), and further
-    // in the drunker you are: the room rotates up to SWAY_DEG under it (style.css, "Being drunk")
-    const { width: pw, height: ph } = this.rect;
-    const swing = ((SWAY_DEG[Math.ceil(d * 4 - 0.001)] ?? SWAY_DEG[4]) * Math.PI) / 180 * Math.hypot(pw, ph) * 0.5;
-    const mx = 0.03 + swing / (pw * 0.5);
-    const my = 0.03 + swing / (ph * 0.5);
+    // in the drunker you are (DOUBLE)
+    const mx = 0.03 + d * DOUBLE;
+    const my = 0.03 + d * DOUBLE * 0.4;
     setCover(x1 - x0 > 4 * mx && y1 - y0 > 4 * my ? { x0: x0 + mx, y0: y0 + my, x1: x1 - mx, y1: y1 - my } : null);
   }
 
-  /** The left hand grips a bit when you tap, and its thumb shifts about now and then. */
-  holdHand(t, pr) {
-    const { fingers, thumb } = this.leftHand.userData;
-    for (const f of fingers) f.userData.joints[2].rotation.x = -(0.75 + 0.12 * pr);
-    const shift = Math.sin(t * 0.41) * Math.sin(t * 0.23 + 1);
-    const tj = thumb.userData.joints;
-    tj[0].rotation.z = shift * 0.06;
-    tj[1].rotation.x = -(0.06 + 0.08 * pr + shift * 0.05);
-    tj[2].rotation.x = -(0.12 + 0.1 * pr);
-    this.leftHand.position.z = -0.015 * pr;
+  /** The left hand goes wherever the phone goes, grips a bit when you tap, and its thumb shifts about now
+   *  and then (it only comes to rest on the edge once the phone's up). */
+  holdHand(t, pr, u) {
+    const r = this.left;
+    if (!r) return;
+    const p = this.phone, how = this.grip[this.hug], c = this.curl;
+    for (let i = 0; i < 4; i++) c[i] = how.fingers[i] + 0.04 * pr;
+    c[4] = how.fingers[4] + 0.04 * pr;
+    // your shoulder's under your eyes, and comes along some of the way
+    r.root.position.set(this.restX * 0.5 + (p.position.x - this.restX) * 0.6, -2 * LIFE + p.position.y * 0.6, this.dist - 0.72 * LIFE + p.position.z);
+    reach(r, 1, p.localToWorld(_c.copy(how.at)), p.quaternion, how, c);
+    pull(r, performance.now() / 1000);
+    const rest = eased((u - 0.7) / 0.3) - Math.max(0, Math.sin(t * 0.41) * Math.sin(t * 0.23 + 1)) * 0.12;
+    swingThumb(r, _s.copy(how.off).lerp(how.thumb, rest));
   }
 
   /** Where the mouse points, on the glass, in the phone's frame. */
@@ -823,31 +783,31 @@ export class PhoneOverlay {
     this.tipX = tip.x + sx;
     this.tipY = tip.y + sy;
 
-    const r = this.rightHand;
-    const { hand, index } = r.userData;
-    r.position.set(this.tipX, this.tipY, tip.z);
-    p.localToWorld(r.position);
-    // lined up with the phone, reaching up-left; it turns a bit to reach across, and dips as it presses
-    _q.setFromAxisAngle(_Z, THREE.MathUtils.clamp(-this.tipX * 0.14, -0.2, 0.2) + Math.sin(t * 0.8) * 0.05 * d);
-    r.quaternion.copy(p.quaternion).multiply(_q).multiply(HAND_Q);
-    // the finger: the knuckles give a little as it presses and the tip flattens on the glass
-    const pr = this.press;
-    const j = index.userData.joints;
-    j[0].rotation.x = -(0.14 - 0.05 * pr);
-    j[1].rotation.x = -(0.3 + 0.08 * pr);
-    j[2].rotation.x = -(0.2 - 0.34 * pr);
-    const tipMesh = index.userData.tip;
-    tipMesh.scale.set(1 + 0.1 * pr, 1 - 0.04 * pr, 0.86 * (1 - 0.16 * pr));
-    // put the pad of the fingertip (the bit nearest the glass) exactly on the tip point
-    r.updateMatrixWorld(true);
-    _n.set(0, 0, 1).transformDirection(p.matrixWorld);
-    _c.setFromMatrixPosition(index.userData.end.matrixWorld).addScaledVector(_n, -index.userData.r * RS);
-    r.worldToLocal(_c);
-    hand.position.sub(_c);
-    // it comes up with the phone (from the bottom right), and goes away with it
-    r.position.x += (1 - k) * 3;
-    r.position.y -= (1 - k) * 7;
-    r.visible = k > 0.02;
+    const r = this.right;
+    if (!r) return;
+    r.root.visible = k > 0.02;
+    if (!r.root.visible) return;
+    // where the end of your finger goes (it comes up a moment after the phone, from the bottom right, and
+    // goes away with it): the pad of it on the glass, so the bone's a bit off it
+    const to = p.localToWorld(_c.set(this.tipX, this.tipY, tip.z));
+    to.addScaledVector(_n.set(0, 0, 1).transformDirection(p.matrixWorld), PAD * TAPPER);
+    to.x += (1 - k) * 3;
+    to.y -= (1 - k) * 6;
+    // lined up with the phone, reaching up-left; it turns a bit to reach across
+    _q.setFromAxisAngle(_Z, THREE.MathUtils.clamp(-this.tipX * 0.14, -0.2, 0.2) + Math.sin(t * 0.8) * 0.05 * d).premultiply(p.quaternion);
+    this.poke[0] = TAP.fingers[0] - 0.1 * this.press; // (the knuckles give a little as it presses)
+    // the shoulder it's on: half as far as the finger goes, till that's as far as an arm is long
+    const cx = THREE.MathUtils.clamp(to.x - this.restX, -1.4, 1.4) * 0.5, cy = THREE.MathUtils.clamp(to.y, -2, 2) * 0.5;
+    r.root.position.set(to.x - cx, to.y - cy, to.z).addScaledVector(SHOULDER, TAPPER);
+    // the hand there, see where the finger ends up, and the hand over by as much as it's out
+    reach(r, 0, to, _q, TAP, this.poke);
+    const now = performance.now() / 1000;
+    pull(r, now);
+    const at = r.armL.at, off = to.sub(tipOf(r, _v)).divideScalar(TAPPER);
+    at[0] -= off.x; // (it faces the other way: x and z are)
+    at[1] += off.y;
+    at[2] -= off.z;
+    pull(r, now);
   }
 
   // where your finger actually is, on the page
@@ -1014,15 +974,26 @@ export class PhoneOverlay {
     hit?.click(); // ...or on nothing at all: a miss
   }
 
-  open(done) {
+  open(done = null) {
+    if (!this.on) this.v = 1 / UP_S; // (your hand's on its way there already)
     this.show();
-    this.anim = { t: 0, dur: 0.55, to: 1, done };
+    this.layer.classList.remove('away');
+    this.way = 1;
+    this.done = done;
+    this.tuck(true);
+    this.cue('rustle');
   }
-  close(done) {
-    this.anim = { t: 0, dur: 0.4, to: 0, done };
+  /** hurry: there's somebody to hit. */
+  close(done = null, hurry = false) {
+    if (this.way >= 0 && this.u === 1) this.v = -1 / DOWN_S;
+    this.layer.classList.add('away'); // (the casino gets its clicks back straight away)
+    this.way = -1;
+    this.hurry = hurry;
+    this.done = done;
+    this.tuck(true);
   }
   vibrate() {
-    this.buzz = 0.4;
+    if (this.on) this.buzz = 0.4;
   }
 }
 
@@ -1103,7 +1074,7 @@ export class SelfieCam {
     // Dave, photobombing (he's always there; he only shows up sometimes)
     this.dave = buildDave();
     rig(this.dave.root);
-    this.dave.root.position.set(-1.25, -0.25, -1.3);
+    this.dave.root.position.set(...(this.dave.person ? [-1.15, 0.15, -1.05] : [-1.25, -0.25, -1.3]));
     this.dave.root.rotation.y = 0.5;
     this.dave.root.visible = false;
     s.add(this.dave.root);
@@ -1204,8 +1175,10 @@ export class SelfieCam {
       c.aspect = aspect;
       c.updateProjectionMatrix();
     }
-    c.position.set(0.35 + Math.sin(t * 1.1) * 0.05 * d, 2.15 + Math.sin(t * 0.9) * 0.04 * d, 2.35);
-    c.lookAt(0, 1.85, 0);
+    // (a real person's head is half the size of the old ones: the lens comes in for it)
+    const near = !!this.me.person;
+    c.position.set((near ? 0.3 : 0.35) + Math.sin(t * 1.1) * 0.05 * d, (near ? 2.12 : 2.15) + Math.sin(t * 0.9) * 0.04 * d, near ? 1.95 : 2.35);
+    c.lookAt(0, near ? 1.8 : 1.85, 0);
     c.rotateZ(-0.08 + Math.sin(t * 0.7) * 0.05 * d);
   }
 

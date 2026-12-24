@@ -9,6 +9,29 @@ export const GUN_BACK_MS = 15 * 60 * 1000; // after its last bullet the gun's go
 export const DEAD_MS = 4500; // on the carpet, then up again at your spot at the table
 export const SAFE_MS = 3000; // and nobody can touch you for a moment after that
 
+// ---------- 👊 whose turn it is: right, left, right, left ----------
+// One number goes round the room (online.js swing: it only ever goes up, and starts over at 1000), and
+// it says which hand too: odd's a right, even's a left. A shot counts for two, so your fists keep their turn.
+export const PUNCH_S = 0.3; // between one punch and the next (the room server won't take them faster than 0.25)
+export const nextSwing = (n, shot = false) => (n + (shot ? 2 : 1)) % 1000;
+/** Which hand punch number n was: 0 the right, 1 the left. */
+export const sideOf = (n) => (n % 2 ? 0 : 1);
+/** How many punches (or shots) somebody's thrown between two words from them. */
+export function thrown(was, now, shots = false) {
+  const n = (((now - was) % 1000) + 1000) % 1000;
+  return shots ? Math.ceil(n / 2) : n;
+}
+
+// ---------- 🛡️ the block ----------
+export const PARRY_MS = 280; // your arms went up this short a while before it landed: that's timing…
+export const COUNTER_MS = 900; // …and for this long after, the one you throw back is a big one
+/** What a hit does to somebody with their arms up (since `upAt`, or not: null) → 'hit' | 'block' | 'parry'.
+ *  Arms stop a fist. They don't stop a bullet. */
+export function outcome(kind, upAt, now) {
+  if (kind !== 'punch' || upAt == null) return 'hit';
+  return now - upAt <= PARRY_MS ? 'parry' : 'block';
+}
+
 /**
  * The nearest person a shot finds. o: where it's fired from, d: its direction (unit), both {x, y, z}.
  * people: [{ at: {x, y, z} (their hips), k (how big they are: an avatar unit in hall units) }].
@@ -47,19 +70,25 @@ export function punchAt(pos, yaw, people, reach, cone = 0.7) {
 
 // ---------- 🔫 the gun: on its stand, in your hand (with how many bullets), or gone for a while ----------
 /** saved: what's in localStorage ({ ammo } in your hand, { back } gone till then, or nothing). */
-export function gunState(saved, now) {
+export function gunState(saved, now, bullets = BULLETS) {
   if (saved?.back > now) return { where: 'gone', left: saved.back - now };
-  if (saved?.ammo > 0) return { where: 'hand', ammo: Math.min(BULLETS, saved.ammo | 0) };
+  if (saved?.ammo > 0) return { where: 'hand', ammo: Math.min(bullets, saved.ammo | 0) };
   return { where: 'stand' };
 }
-export const takeGun = () => ({ ammo: BULLETS });
+export const takeGun = (bullets = BULLETS) => ({ ammo: bullets });
 /** One bullet fired: the last one sends it back where guns go. */
-export function fired(saved, now) {
+export function fired(saved, now, back = GUN_BACK_MS) {
   const ammo = (saved?.ammo | 0) - 1;
-  return ammo > 0 ? { ammo } : { back: now + GUN_BACK_MS };
+  return ammo > 0 ? { ammo } : { back: now + back };
 }
 /** Dropped it (you died with it): it's gone for the full wait, the same as an empty one. */
-export const dropped = (now) => ({ back: now + GUN_BACK_MS });
+export const dropped = (now, back = GUN_BACK_MS) => ({ back: now + back });
+/** 🔫 Golden Reload, the moment you keep it: the two extra are in the drum already, and half the wait that's left is gone. */
+export function reloaded(saved, now, { bullets, back }) {
+  if (saved?.back > now) return { back: now + ((saved.back - now) * back) / GUN_BACK_MS };
+  if (saved?.ammo > 0) return { ammo: Math.min(bullets, saved.ammo + bullets - BULLETS) };
+  return saved;
+}
 
 /** 14:59 */
 export function clock(ms) {
@@ -70,7 +99,7 @@ export function clock(ms) {
 // ---------- ❤️ you ----------
 export const hurt = (hp, kind) => (kind === 'shot' ? 0 : Math.max(0, hp - 1));
 /** hp after `ms` of nobody hitting you */
-export const healed = (hp, ms) => Math.min(HP, hp + Math.floor(ms / REGEN_MS));
+export const healed = (hp, ms, most = HP) => Math.min(most, hp + Math.floor(ms / REGEN_MS));
 
 // ---------- 💀 what the casino says ----------
 const pick = (a, rnd) => a[Math.floor(rnd() * a.length) % a.length];
@@ -86,13 +115,14 @@ const DEATH = {
   ],
   punch: [
     (n) => `${n} knocked you out. Grandma saw everything.`,
-    (n) => `Out cold. ${n} punched you three times and you just stood there.`,
+    (n, times) => `Out cold. ${n} punched you ${times} times and you just stood there.`,
     (n) => `${n} beat you up. The waiter didn't even look up.`,
     (n) => `K.O.! ${n} wins. Nobody bet on you.`,
     (n) => `You were punched to death by ${n}. That's not how punching works.`,
     (n) => `${n} folded you like a bad hand.`,
   ],
 };
+export const COUNT = { 3: 'three', 4: 'four', 5: 'five', 6: 'six' };
 const UNDER = [
   'Respawning at the roulette table. The casino has a very generous resurrection policy.',
   'Your soul has been comped. Back to the table.',
@@ -101,8 +131,8 @@ const UNDER = [
   'You get one free resurrection per night. This was it. (It was not.)',
 ];
 /** → [the big line, the small one under it] */
-export function deathLines(by, kind, rnd = Math.random) {
-  return [pick(DEATH[kind === 'shot' ? 'shot' : 'punch'], rnd)(by || 'Somebody'), pick(UNDER, rnd)];
+export function deathLines(by, kind, rnd = Math.random, punches = HP) {
+  return [pick(DEATH[kind === 'shot' ? 'shot' : 'punch'], rnd)(by || 'Somebody', COUNT[punches] ?? punches), pick(UNDER, rnd)];
 }
 
 /** What the people you hit say about it (the waiter, the regulars at blackjack). */

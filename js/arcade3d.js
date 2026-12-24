@@ -1,4 +1,4 @@
-// 🕹️ The arcade, in 3D: a little neon room built into the hall, between the studio and the cage,
+// 🕹️ The arcade, in 3D: a neon room off the hall's west wall, past the slots,
 // with two cabinets side by side against its far wall. Walk up to one, step up to it (click it,
 // or F) and play it with your own eyes and the crosshair.
 //   👊 SPOT ME, BRO: a whack-a-mole cabinet. Nine tiny slot machines in three tiers on its top,
@@ -16,17 +16,18 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Stage3D } from './kitchen3d.js';
 import { Kit, materialSet } from './decor3d.js';
+import { bumpy } from './roomkit.js';
+import { blockText, neonLines, neonText, strokes } from './letters3d.js';
+import { bust, reachingArm, warmBusts } from './busts3d.js';
 import { EYE_H, world } from './world.js';
 import { PRIZES, BONK, STACK } from './arcade-math.js';
 import { ARCADE } from './floorplan.js';
 
-/** The room's floor, its units (x across, the far wall at z0, the archway at z1): as big as the
- *  room in the hall (floorplan.js ARCADE: its archway in the middle of its west wall, running east). */
-const HALF = (ARCADE.z1 - ARCADE.z0) / 2;
-export const ARCADE_BOX = [-HALF, -34, HALF, -34 + (ARCADE.x1 - ARCADE.x0)];
+/** The room's floor, its units (x across, the far wall at z0, the archway at z1 in the middle of
+ *  the near wall): floorplan.js ARCADE, off the hall's west wall. Its units are the hall's. */
+export const ARCADE_BOX = ARCADE.box;
 /** The way in (room units, main.js walkIn): five steps in past the archway, both cabinets ahead of
- *  you (not up between them, nose in Stack the House's frame). That far in, the archway's behind
- *  you and the hall's rooms aren't drawn through the arcade's walls (world.js inView: shut). */
+ *  you (not up between them, nose in Stack the House's frame). */
 export const ARCADE_WALK_IN = [[0, ARCADE_BOX[3] - 5]];
 // where the two cabinets stand across the room (a little apart: two machines, not one big one), and
 // how you see each one when you're at it
@@ -50,8 +51,16 @@ const ROWS = [
   { z: -29.6, y: 10.0 }, // back (7 8 9)
 ];
 const MACHINE_H = 1.6;
-const HEAD = 1.35;
+const HEAD = 1.35; // (a face, chin to fringe)
+// who's in them: real heads, in miniature (busts3d.js)
 const FACES = ['dave', 'gold', 'grandma', 'date'];
+const LOOKS = {
+  dave: ['dave'],
+  gold: ['dave', { gilt: true }],
+  grandma: [{ skin: '#f1c27d', hair: 'bun', hairColor: '#d9d9d9', face: 'grin', top: 'bathrobe', shirt: '#b8a0d8', glasses: 'monocle', build: 'slim' }],
+  // (till we know who: date())
+  date: [{ skin: '#e0ac69', hair: 'long', hairColor: '#7a1424', face: 'grin', top: 'sequin', build: 'slim' }],
+};
 
 // 🗼 the chips, the case and the tower (hall units: a jumbo chip, about 17 cm across)
 const CHIP_D = 1.5;
@@ -125,25 +134,40 @@ function roundRect(g, x, y, w, h, r) {
   g.arcTo(x, y, x + w, y, r);
   g.closePath();
 }
-// a neon sign: dark glass, a tube round the edge, the words glowing
-function neonSign(text, color, w = 512, h = 128, size = 58) {
-  const c = canvas(w, h);
-  const g = c.getContext('2d');
-  g.fillStyle = '#0c0614';
-  g.fillRect(0, 0, w, h);
-  g.strokeStyle = color;
-  g.lineWidth = 6;
-  g.shadowColor = color;
-  g.shadowBlur = 16;
-  roundRect(g, 8, 8, w - 16, h - 16, 18);
-  g.stroke();
-  g.font = `900 ${size}px Cinzel, Georgia, ${EMOJI}`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillStyle = '#fff6fb';
-  g.shadowBlur = 22;
-  g.fillText(text, w / 2, h / 2 + 4);
-  return c;
+// 💡 a marquee: fat painted letters with a glass tube bent along the middle of each, and more of it round
+// the edge. Real ones, and sized to fit: `w` is all the room there is, whatever it says.
+function marquee(kit, lines, x, y, z, w, h, color, rim) {
+  const each = (h - 0.7) / lines.length;
+  lines.forEach((text, i) => {
+    const size = Math.min(each * 0.74, (w - 0.9) / strokes(text, 1, 0.34).width);
+    const at = y + ((lines.length - 1) / 2 - i) * each;
+    kit.add('lamp', blockText(text, { size, weight: 0.23, depth: 0.22, gap: 0.34 }).translate(x, at, z + 0.12), color);
+    kit.add('lamp', neonText(text, { size, r: 0.055 * size, gap: 0.34 }).translate(x, at, z + 0.27), 0xfff4fa);
+  });
+  const [a, b, r] = [w / 2 - 0.14, h / 2 - 0.14, 0.35];
+  const edge = [];
+  for (const [sx, sy, from] of [[1, 1, 0], [-1, 1, 90], [-1, -1, 180], [1, -1, 270]])
+    for (let k = 0; k <= 5; k++) {
+      const t = ((from + k * 18) * Math.PI) / 180;
+      edge.push([sx * (a - r) + Math.cos(t) * r, sy * (b - r) + Math.sin(t) * r]);
+    }
+  edge.push(edge[0]);
+  kit.add('lamp', neonLines([edge], 0.055).translate(x, y, z + 0.1), rim);
+}
+// …and more tube, bent into anything, flat against a cabinet's side (at x, facing sx: ±1)
+const sideArt = (kit, lines, x, sx, y, z, color) => kit.add('lamp', neonLines(lines, 0.05).rotateY((sx * Math.PI) / 2).translate(x + sx * 0.06, y, z), color);
+// a cabinet's front, where the money goes: a coin door with its lock and two lit slots
+function coinDoor(kit, x, y, z) {
+  kit.box('gold', 2.5, 2.9, 0.1, x, y, z + 0.05);
+  kit.box('lacquer', 2.26, 2.66, 0.12, x, y, z + 0.09);
+  for (const s of [-1, 1]) {
+    kit.box('gold', 0.72, 0.95, 0.1, x + s * 0.5, y + 0.6, z + 0.17);
+    kit.box('lamp', 0.44, 0.6, 0.06, x + s * 0.5, y + 0.6, z + 0.21, 0xff3a2a);
+    kit.box('lacquer', 0.05, 0.4, 0.04, x + s * 0.5, y + 0.6, z + 0.24);
+  }
+  kit.box('lacquer', 1.5, 0.75, 0.16, x, y - 0.7, z + 0.13);
+  kit.box('gold', 1.6, 0.08, 0.2, x, y - 0.3, z + 0.17);
+  kit.add('gold', new THREE.CylinderGeometry(0.14, 0.14, 0.14, 14).rotateX(Math.PI / 2).translate(x, y + 0.02, z + 0.2));
 }
 // 🌌 the carpet: black, with the neon squiggles every arcade has had since 1991 (they glow)
 function carpetCanvas() {
@@ -214,6 +238,9 @@ function chipGeometry() {
   [side, ...faces].forEach((g) => g.dispose());
   return geo;
 }
+
+/** Everybody in the machines (and the arm in the case) made up ahead of time, one a quiet moment. */
+export const warmHeads = () => warmBusts([...FACES.map((k) => LOOKS[k]), 'arm']);
 
 /**
  * The arcade room. arcade.js plays the games and tells it what to show; it says what you clicked.
@@ -305,7 +332,8 @@ export class ArcadeRoom extends Stage3D {
     carpet.repeat.set((x1 - x0) / 9, (z1 - z0) / 9);
     this.floor = new THREE.Mesh(
       new THREE.PlaneGeometry(x1 - x0 - 2, z1 - z0 - 1).rotateX(-Math.PI / 2).translate(0, 0.08, (z0 + z1) / 2 - 0.5), // (over the hall's carpet and the glows painted on it)
-      new THREE.MeshStandardMaterial({ color: 0x1a1420, roughness: 0.95, emissive: 0xffffff, emissiveMap: carpet, emissiveIntensity: 0.55 })
+      // (the hall's carpet's own pile under the neon)
+      bumpy(new THREE.MeshStandardMaterial({ color: 0x1a1420, roughness: 0.95, emissive: 0xffffff, emissiveMap: carpet, emissiveIntensity: 0.55 }), 'carpet', [(x1 - x0) / 24, (z1 - z0) / 24], 0.7)
     );
     this.scene.add(this.floor);
     // the one bit of wall art: the house's view on skill games, by the way in
@@ -322,7 +350,13 @@ export class ArcadeRoom extends Stage3D {
     g.fillText('🕹️', 128, 86);
     g.font = '700 26px Georgia, serif';
     ['Skill games!', 'The house still', 'has an edge.', "It's called", '"you".'].forEach((t, i) => g.fillText(t, 128, 150 + i * 32));
-    this.pics.push([c, [new THREE.PlaneGeometry(4.4, 5.5).rotateY(Math.PI / 2).translate(x0 + 1.25, 14, z1 - 4.5)]]);
+    this.pics.push([c, [new THREE.PlaneGeometry(4.4, 5.5).rotateY(Math.PI / 2).translate(x0 + 1.42, 14, z1 - 4.5)]]);
+    // (framed: a gold moulding, and a board behind it)
+    kit.box('lacquer', 0.3, 5.7, 4.6, x0 + 1.25, 14, z1 - 4.5);
+    for (const s of [-1, 1]) {
+      kit.box('gold', 0.5, 0.32, 5.0, x0 + 1.32, 14 + s * 2.85, z1 - 4.5);
+      kit.box('gold', 0.5, 5.4, 0.32, x0 + 1.32, 14, z1 - 4.5 + s * 2.34);
+    }
     // light: a dim violet wash, and each cabinet's own glow
     this.scene.add(new THREE.HemisphereLight(0x9a86ff, 0x1a0a20, 1.1));
     const pink = new THREE.PointLight(PINK, 420, 0, 2);
@@ -350,45 +384,41 @@ export class ArcadeRoom extends Stage3D {
     kit.box('lacquer', 7.4, 3.2, 1.6, cx, 21.6, BACK + 0.8);
     kit.box('gold', 7.6, 0.3, 1.8, cx, 20.05, BACK + 0.8);
     kit.box('gold', 7.6, 0.3, 1.8, cx, 23.25, BACK + 0.8);
-    this.pics.push([neonSign('👊 SPOT ME, BRO', '#ff3d9a'), [flat(7, 2.8, cx, 21.6, BACK + 1.62)]]);
+    marquee(kit, ['SPOT ME,', 'BRO'], cx, 21.65, BACK + 1.6, 7.2, 2.9, 0xb81560, PINK);
+    // …on its cheeks, a bolt each; on its front, somewhere to put the $20
+    for (const sx of [-1, 1]) sideArt(kit, [[[-1.2, 2.4], [0.4, 0.5], [-0.5, 0.2], [1.2, -2.4]], [[-2.4, 2.4], [-0.8, 0.5], [-1.7, 0.2], [0, -2.4]]], cx + sx * 3.5, sx, 4.4, BACK + 4, sx > 0 ? PINK : 0xffd23f);
+    coinDoor(kit, cx, 3.6, BACK + 8);
     this.pics.push([prizeBoard(), [flat(6.4, 2.2, cx, 16.6, BACK + 1.02)]]);
     this.bonkScr = screen(512, 256);
     this.scene.add(plane(5.8, 2.9, this.bonkScr.c, cx, 13.55, BACK + 1.03, this.bonkScr.t));
 
-    // the nine machines: gold, a red lamp on top, a "7 7 7" window (one draw for all the windows)
-    const win = canvas(128, 64);
-    const wg = win.getContext('2d');
-    wg.fillStyle = '#160a04';
-    wg.fillRect(0, 0, 128, 64);
-    wg.font = '900 40px Georgia, serif';
-    wg.textAlign = 'center';
-    wg.textBaseline = 'middle';
-    wg.fillStyle = '#ff4d5e';
-    wg.fillText('7 7 7', 64, 34);
-    const wins = [];
+    // the nine machines: gold, a red lamp on top, three sevens in the window, an arm to pull
     this.holes = [];
-    const faceGeo = (k) => {
-      const geo = new THREE.PlaneGeometry(HEAD, HEAD);
-      setFace(geo, k);
-      return geo;
-    };
-    this.faces = faceAtlas();
-    this.faceMat = new THREE.MeshBasicMaterial({ map: this.faces.t, alphaTest: 0.35, toneMapped: false, side: THREE.DoubleSide });
+    this.busts = {};
+    for (const k of FACES) {
+      this.busts[k] = bust(...LOOKS[k]);
+    }
     ROWS.forEach((r, row) => {
       COLS.forEach((dx, col) => {
         const x = cx + dx;
         kit.box('gold', 1.5, MACHINE_H, 0.9, x, r.y + MACHINE_H / 2, r.z);
         kit.box('lacquer', 1.6, 0.12, 1.0, x, r.y + MACHINE_H + 0.06, r.z);
-        kit.add('lamp', new THREE.SphereGeometry(0.17, 10, 8).translate(x, r.y + MACHINE_H + 0.26, r.z), 0xff2a40);
-        wins.push(new THREE.PlaneGeometry(1.1, 0.5).translate(x, r.y + 1.0, r.z + 0.456));
-        // whoever's in it: a face that rises out of the back of the machine (all of them in the
-        // scene from the start, tucked down inside the cabinet; every one of the four faces in use)
-        const head = new THREE.Mesh(faceGeo(FACES[(row * 3 + col) % 4]), this.faceMat);
+        kit.add('lamp', new THREE.SphereGeometry(0.13, 12, 8).translate(x - 0.6, r.y + MACHINE_H + 0.2, r.z + 0.3), 0xff2a40);
+        kit.box('lacquer', 1.2, 0.6, 0.06, x, r.y + 1.0, r.z + 0.45);
+        for (const s of [-1, 0, 1]) kit.add('lamp', blockText('7', { size: 0.36, weight: 0.24, depth: 0.05 }).translate(x + s * 0.36, r.y + 1.0, r.z + 0.5), 0xff4d5e);
+        kit.box('lacquer', 0.9, 0.16, 0.2, x, r.y + 0.42, r.z + 0.5);
+        kit.add('gold', new THREE.CylinderGeometry(0.045, 0.045, 0.7, 8).translate(x + 0.86, r.y + 1.05, r.z));
+        kit.add('lamp', new THREE.SphereGeometry(0.11, 10, 8).translate(x + 0.86, r.y + 1.45, r.z), 0xff2a40);
+        // whoever's in it: a head that rises out of the back of the machine (all of them in the
+        // scene from the start, tucked down inside the cabinet; every one of the four in use)
+        const first = this.busts[FACES[(row * 3 + col) % 4]];
+        const head = new THREE.Mesh(first.geometry, first.material);
+        head.scale.setScalar(HEAD * 1.35);
         const hz = r.z - 0.75;
-        const up = r.y + MACHINE_H + 0.45;
+        const up = r.y + MACHINE_H + 0.8;
         const down = 8.4 - HEAD; // (under the playfield: the cabinet hides it)
         head.position.set(x, down, hz);
-        head.rotation.x = -0.3;
+        head.rotation.x = -0.42; // (looking up at you)
         this.scene.add(head);
         // …and what they say, in a bubble over them
         const b = canvas(256, 80);
@@ -397,23 +427,30 @@ export class ArcadeRoom extends Stage3D {
           new THREE.PlaneGeometry(2.0, 0.625),
           new THREE.MeshBasicMaterial({ map: bt, transparent: true, depthWrite: false, toneMapped: false })
         );
-        bubble.position.set(x, up + HEAD / 2 + 0.32, hz + 0.2);
+        bubble.position.set(x, up + HEAD / 2 + 0.3, hz + 0.3);
         bubble.rotation.x = -0.3;
         bubble.renderOrder = 3;
         this.scene.add(bubble);
         this.holes.push({ head, bubble, b, bt, up, down, k: 0, want: 0, kind: null, until: 0, said: '', blank: true });
       });
     });
-    this.pics.push([win, wins]);
-
     // 💥 one bonk at a time (it's a big hammer)
-    const boomC = canvas(128, 128);
-    const bg = boomC.getContext('2d');
-    bg.font = `100px ${EMOJI}`;
-    bg.textAlign = 'center';
-    bg.textBaseline = 'middle';
-    bg.fillText('💥', 64, 70);
-    this.boom = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), new THREE.MeshBasicMaterial({ map: tex(boomC), transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+    const BOOM = 1.9;
+    const spikes = [];
+    for (let i = 0; i < 26; i++) {
+      // (a burst of points, long and short, all the way round; the middle's white hot)
+      const y = 1 - (2 * (i + 0.5)) / 26;
+      const a = i * 2.39996;
+      const s = Math.sqrt(1 - y * y);
+      const len = i % 2 ? 0.95 : 0.62;
+      const g = new THREE.ConeGeometry(0.26, len, 5).translate(0, len / 2, 0);
+      spikes.push([g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(s * Math.cos(a), y, s * Math.sin(a)))), i % 2 ? 0xff5a1a : 0xffc22e]);
+    }
+    spikes.push([new THREE.SphereGeometry(0.46, 12, 8), 0xfff2b0]);
+    const bk = new Kit();
+    for (const [g, c] of spikes) bk.add('lamp', g.scale(BOOM / 2, BOOM / 2, BOOM / 2), c);
+    this.boom = bk.build(this.scene, { lamp: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, toneMapped: false }) })[0];
+    this.boom.matrixAutoUpdate = true;
     this.boom.rotation.x = -0.3;
     this.boom.renderOrder = 4;
     this.boom.position.set(cx, 8, -27);
@@ -449,12 +486,20 @@ export class ArcadeRoom extends Stage3D {
     this.buttons = [this.playBtn];
   }
 
+  /** Who you're seeing tonight: their head's made up when there's a moment, never as it pops up. */
+  date(look) {
+    const key = JSON.stringify(look);
+    if (key === this.dateKey) return;
+    this.dateKey = key;
+    warmBusts([[look]], () => key === this.dateKey && (this.busts.date = bust(look)));
+  }
   /** Someone pops out of machine i: kind 'dave' | 'gold' | 'grandma' | 'date', saying `say`. */
-  pop(i, kind, say, dateEmoji) {
+  pop(i, kind, say) {
     const h = this.holes[i];
     if (!h) return;
-    if (kind === 'date') this.faces.date(dateEmoji);
-    if (h.kind !== kind) setFace(h.head.geometry, kind);
+    const who = this.busts[kind] ?? this.busts.dave;
+    h.head.geometry = who.geometry; // (all four are at the card already: just which one)
+    h.head.material = who.material;
     h.kind = kind;
     h.want = 1;
     if (this.calm()) h.k = 1;
@@ -565,7 +610,10 @@ export class ArcadeRoom extends Stage3D {
     // the marquee on the roof of the case
     kit.box('lacquer', 7.4, 3.2, cz1 - cz0 + 0.6, cx, CASE.top + 1.6, (cz0 + cz1) / 2);
     kit.box('gold', 7.6, 0.3, cz1 - cz0 + 0.8, cx, CASE.top + 0.05, (cz0 + cz1) / 2);
-    this.pics.push([neonSign('🗼 STACK THE HOUSE', '#3dff8a', 512, 128, 50), [flat(7, 2.8, cx, CASE.top + 1.6, cz1 + 0.32)]]);
+    kit.box('gold', 7.6, 0.3, cz1 - cz0 + 0.8, cx, CASE.top + 3.3, (cz0 + cz1) / 2);
+    marquee(kit, ['STACK', 'THE HOUSE'], cx, CASE.top + 1.68, cz1 + 0.3, 7.2, 2.9, 0x0c8a42, GREEN);
+    for (const sx of [-1, 1]) sideArt(kit, [0, 1, 2, 3, 4].map((i) => [[-1.6 + i * 0.12, i * 0.75 - 1.5], [1.6 + i * 0.12 * (i % 2 ? -1 : 1), i * 0.75 - 1.5]]), cx + sx * 3.5, sx, 4.6, BACK + 4, sx > 0 ? 0xffd23f : GREEN);
+    coinDoor(kit, cx, 3.8, -25.15);
 
     // the deck: sloping down towards you, four bet buttons and the big one
     const deck = new THREE.Matrix4().makeTranslation(cx, 9.85, -25.4).multiply(new THREE.Matrix4().makeRotationX(0.43));
@@ -610,15 +658,11 @@ export class ArcadeRoom extends Stage3D {
     this.readout = screen(256, 72);
     this.readoutM = plane(3.0, 0.84, this.readout.c, CAB.stack, PIVOT_Y + 2.4, TOWER_Z + 0.3, this.readout.t);
     this.scene.add(this.rail, this.carriage, this.readoutM);
-    // 🤚 a familiar hand (it lives in the cabinet, and comes out for chips)
-    const hc = canvas(128, 128);
-    const hg = hc.getContext('2d');
-    hg.font = `96px ${EMOJI}`;
-    hg.textAlign = 'center';
-    hg.textBaseline = 'middle';
-    hg.fillText('🤚', 64, 70);
-    this.hand = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8), new THREE.MeshBasicMaterial({ map: tex(hc), alphaTest: 0.35, toneMapped: false, side: THREE.DoubleSide }));
-    this.handHome = new THREE.Vector3(cx, 5, TOWER_Z); // inside the body, out of sight
+    // 🤚 a familiar hand (it lives in the cabinet, and comes up through the floor of the case for chips)
+    const arm = reachingArm();
+    this.hand = new THREE.Mesh(arm.geometry, arm.material);
+    this.hand.scale.setScalar(4.2); // (as big as he is out in the hall)
+    this.handHome = new THREE.Vector3(cx, 6, TOWER_Z + 0.9); // inside the body, out of sight
     this.hand.position.copy(this.handHome);
     this.scene.add(this.hand);
     this.tw = { xs: [], n: -1, th: 0, slider: -RANGE, live: false, mode: 'stand', t: 0, falls: new Map(), parts: null, grabbed: [], railY: PIVOT_Y + 1.6 };
@@ -946,18 +990,19 @@ export class ArcadeRoom extends Stage3D {
           }
         }
       }
-      // 🤚 in through the side of the case, two chips, and away
+      // 🤚 up through the floor of the case, two chips, and away
       const k = (tw.t - 0.5) / 1.1;
       if (k > 0 && k < 1 && tw.grabbed.length) {
         const g0 = tw.grabbed[0].p;
-        const out = _v.set(CAB.stack + CASE.half + 2.5, g0.y + 0.6, TOWER_Z + 0.4);
-        const at = _d.set(g0.x + 0.5, g0.y + 0.6, TOWER_Z + 0.4);
+        const hx = clamp(g0.x + 0.75, CAB.stack - 2.4, CAB.stack + 2.6);
+        const out = _v.set(hx, CASE.floor - 1.8, TOWER_Z + 0.9);
+        const at = _d.set(hx, Math.min(g0.y - 0.2, CASE.floor + 2.4), TOWER_Z + 0.9);
         const s = k < 0.45 ? ease(k / 0.45) : k < 0.55 ? 1 : 1 - ease((k - 0.55) / 0.45);
         this.hand.position.lerpVectors(out, at, s);
         if (k >= 0.55)
           for (const g of tw.grabbed) {
             g.rest = true;
-            g.p.set(this.hand.position.x - 0.4, this.hand.position.y - 0.6, this.hand.position.z - 0.3);
+            g.p.set(this.hand.position.x - 0.72, this.hand.position.y + 0.55 + (g === tw.grabbed[0] ? 0 : CHIP_H), this.hand.position.z - 0.15);
           }
       } else if (k >= 1 && tw.grabbed.length) {
         tw.grabbed.forEach((g) => (g.gone = true));
@@ -1107,65 +1152,12 @@ function prizeBoard() {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillStyle = '#ffd23f';
-  g.font = '900 26px Georgia, serif';
-  g.fillText(`BONK DAVES, NOT GRANDMA · $${BONK.entry} · ${BONK.secs} SECONDS`, 256, 24);
+  const say = fit(g, `BONK DAVES, NOT GRANDMA · $${BONK.entry} · ${BONK.secs} SECONDS`, 488, 1, 26, (z) => `900 ${z}px Georgia, serif`, 12);
+  g.fillText(say.lines[0], 256, 26);
   g.font = `700 25px system-ui, sans-serif, ${EMOJI}`;
   [...PRIZES].reverse().forEach(([s, p], i) => {
     g.fillStyle = '#fff';
     g.fillText(`${s}+ 👊  $${p}`, 92 + (i % 3) * 164, 78 + Math.floor(i / 3) * 52);
   });
   return c;
-}
-// the four faces, side by side: 🧔 (with a 🍺), golden 🧔 (✨), 👵 (🍪), your date (their emoji)
-function faceAtlas() {
-  const c = canvas(512, 128);
-  const g = c.getContext('2d');
-  const t = tex(c);
-  const cell = (k, face, badge, gold = false) => {
-    g.clearRect(k * 128, 0, 128, 128);
-    g.save();
-    g.beginPath();
-    g.rect(k * 128, 0, 128, 128);
-    g.clip();
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    if (gold) {
-      g.shadowColor = '#ffd34d';
-      g.shadowBlur = 18;
-    }
-    g.font = `92px ${EMOJI}`;
-    g.fillText(face, k * 128 + 60, 72);
-    if (gold) {
-      g.globalCompositeOperation = 'source-atop';
-      g.fillStyle = 'rgba(255, 196, 40, 0.55)';
-      g.fillRect(k * 128, 0, 128, 128);
-      g.globalCompositeOperation = 'source-over';
-    }
-    g.shadowBlur = 0;
-    g.font = `38px ${EMOJI}`;
-    g.fillText(badge, k * 128 + 104, 26);
-    g.restore();
-    t.needsUpdate = true;
-  };
-  cell(0, '🧔', '🍺');
-  cell(1, '🧔', '✨', true);
-  cell(2, '👵', '🍪');
-  let dated = '💋';
-  cell(3, '😘', dated);
-  return {
-    t,
-    /** your date's own emoji on their face's badge (if it's changed) */
-    date(e) {
-      if (!e || e === dated) return;
-      dated = e;
-      cell(3, '😘', e);
-    },
-  };
-}
-// point a face plane's UVs at a face in the atlas
-function setFace(geo, kind) {
-  const k = Math.max(0, FACES.indexOf(kind));
-  const uv = geo.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setX(i, (k + (i % 2)) / 4);
-  uv.needsUpdate = true;
 }

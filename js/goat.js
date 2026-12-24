@@ -36,7 +36,7 @@ const DAVE_ADOPT = ['bro u got a GOAT??', 'can i borrow the goat', 'not for anyt
 /**
  * @param take(amount, point) / give(amount, point)  chips off and onto your rack (false: mid-spin or broke)
  * @param wallet       the wallet: cash(), spend(v)
- * @param onWallet()   the wallet changed: redraw the top bar
+ * @param onWallet()   the wallet changed
  * @param openDerby()  walk out back to the track
  * @param queue()      👯 your room's derby queue: { phase, left, entrants } (null: not in a room)
  */

@@ -19,11 +19,10 @@
 * { box-sizing: border-box; }
 
 /* Scrollbars must never bounce. <html> does the scrolling and <body> clips, so nothing that
-   moves inside the page (screen shake, drunk sway, walking between rooms, anything later) can
+   moves inside the page (screen shake, walking between rooms, anything later) can
    grow the page. Because html isn't overflow: visible, body's overflow no longer controls the
-   viewport: scroll locks go on html (html:has(> body.in-slots) etc.).
-   The gutter stays reserved even when the page can't scroll, so locking never shifts layout. */
-html { margin: 0; height: 100%; overflow: auto; scrollbar-gutter: stable; }
+   viewport: scroll locks go on html (html:has(> body.in-slots) etc.). */
+html { margin: 0; height: 100%; overflow: auto; }
 body { margin: 0; overflow: clip; }
 
 body {
@@ -38,70 +37,7 @@ body {
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 
-/* ---------- top bar ---------- */
-.topbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 24px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 20px;
-  background: linear-gradient(#0b1b12, #07130d);
-  border-bottom: 1px solid rgba(224, 180, 92, 0.25);
-  position: relative;
-  z-index: 3;
-}
-.brand {
-  font-family: Cinzel, serif;
-  font-weight: 800;
-  font-size: 22px;
-  letter-spacing: 0.06em;
-  color: var(--gold);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.brand-name {
-  display: flex;
-  flex-direction: column;
-  line-height: 1;
-  font-weight: 900;
-  text-transform: uppercase;
-  background: linear-gradient(100deg, #b8862f 0%, #ffe9a8 20%, #e0b45c 40%, #b8862f 60%, #fff4c9 80%, #e0b45c 100%);
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shimmer 4s linear infinite;
-}
-.brand-name em {
-  font-style: italic;
-  font-size: 0.62em;
-  letter-spacing: 0.32em;
-  margin-top: 3px;
-  background: linear-gradient(#ff6a78, #c0182a);
-  -webkit-background-clip: text;
-  background-clip: text;
-  filter: drop-shadow(0 0 6px rgba(255, 60, 80, 0.55));
-}
 @keyframes shimmer { to { background-position: -250% 0; } }
-.tag {
-  font-family: Inter, sans-serif;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #0b1b12;
-  background: var(--gold);
-  padding: 3px 7px;
-  border-radius: 999px;
-}
-.wallet { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-.stat { display: flex; flex-direction: column; line-height: 1.1; min-width: 70px; }
-.stat span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); }
-.stat strong { font-size: 20px; font-variant-numeric: tabular-nums; }
-.stat strong.pos { color: var(--pos); }
-.stat strong.neg { color: var(--neg); }
 
 /* ---------- buttons ---------- */
 .btn {
@@ -155,19 +91,16 @@ main { flex: 1; display: flex; flex-direction: column; }
   min-height: 300px;
 }
 #wheel { position: absolute; inset: 0; }
-#wheel canvas { display: block; cursor: grab; }
+#wheel canvas { display: block; cursor: grab; position: relative; } /* (over .vip-tube, which is in here before it) */
+/* 📺 the VIP lounge's big screen (vipscreen.js): the video lies under the casino's canvas, and the
+   screen's a hole in the canvas. Nothing in it is ever clicked, or gets the keys */
+.vip-tube { position: absolute; inset: 0; overflow: hidden; pointer-events: none; visibility: hidden; }
+.vip-tube > div { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #000; }
+.vip-tube iframe { display: block; border: 0; pointer-events: none; }
+/* ✍️ what you write on the DJ's slip goes in here, and is drawn on the page (vip.js): never seen itself */
+.vip-pen { position: fixed; left: 50%; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; pointer-events: none; }
 #wheel canvas:active { cursor: grabbing; }
 
-.history {
-  position: absolute;
-  top: 14px;
-  left: 16px;
-  right: 16px;
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  pointer-events: none;
-}
 .h {
   width: 30px;
   height: 30px;
@@ -180,48 +113,9 @@ main { flex: 1; display: flex; flex-direction: column; }
   opacity: 0.8;
 }
 .h.latest { opacity: 1; transform: scale(1.18); border-color: var(--gold); margin-right: 4px; }
-.h.red, .ball-num.red { background: var(--red); }
-.h.black, .ball-num.black { background: var(--black); }
-.h.green, .ball-num.green { background: var(--green); }
-
-.result {
-  position: absolute;
-  right: 16px;
-  top: 56px;
-  transform: translateX(20px);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 22px 10px 10px;
-  border-radius: 999px;
-  background: var(--panel);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  backdrop-filter: blur(8px);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.35s, transform 0.35s;
-  white-space: nowrap;
-}
-.result.show { opacity: 1; transform: none; }
-/* (it's the roulette table's news: in another room it's not yours to read over their banners) */
-body.world.in-wing .result.show { opacity: 0; transform: translateX(20px); }
-.result.win { border-color: var(--pos); box-shadow: 0 0 30px rgba(94, 224, 143, 0.35); }
-.result.lose { border-color: rgba(255, 107, 107, 0.6); }
-.ball-num {
-  width: 54px;
-  height: 54px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-family: Cinzel, serif;
-  font-size: 24px;
-  font-weight: 800;
-  border: 3px solid var(--gold);
-}
-.result-text { display: flex; flex-direction: column; font-size: 18px; }
-.result-text small { font-size: 11px; letter-spacing: 0.14em; color: var(--muted); }
-.result.win b { color: var(--pos); }
-.result.lose b { color: var(--neg); }
+.h.red { background: var(--red); }
+.h.black { background: var(--black); }
+.h.green { background: var(--green); }
 
 /* ---------- table ---------- */
 .table-area {
@@ -312,8 +206,6 @@ body.world.in-wing .result.show { opacity: 0; transform: translateX(20px); }
 .cell:has(.hot:hover) { background: transparent; }
 .hot .stack { z-index: 1; }
 .won > .stack, .hot.won .stack { filter: drop-shadow(0 0 5px var(--pos)) drop-shadow(0 0 10px var(--pos)); }
-
-
 
 /* ---------- chips (shared look) ---------- */
 .pchip, .schip, .fly-chip {
@@ -594,37 +486,15 @@ input.invalid { border-color: var(--neg); }
   font-weight: 800;
 }
 
-/* ---------- toast ---------- */
-.toast {
-  position: fixed;
-  left: 50%;
-  top: 76px;
-  transform: translate(-50%, -20px);
-  background: #1b2b21;
-  border: 1px solid rgba(224, 180, 92, 0.5);
-  padding: 10px 18px;
-  border-radius: 10px;
-  font-weight: 600;
-  opacity: 0;
-  pointer-events: none;
-  transition: 0.25s;
-  z-index: 60;
-  max-width: calc(100% - 32px);
-  text-align: center;
-}
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
-/* undo the browser's default popover box (centered, bordered, scrollable) */
-.toast[popover] { right: auto; bottom: auto; margin: 0; overflow: visible; color: inherit; }
-
 @media (max-width: 640px) {
-  .topbar { padding: 10px 16px; }
-  .brand { font-size: 18px; }
-  .stat strong { font-size: 16px; }
-  .wallet { gap: 12px; }
+
+  
+
+  
   .stage { height: 42vh; }
   .controls { justify-content: center; }
   .btn.spin { flex: 1; }
-  .result { font-size: 15px; }
+
 }
 
 /* ================= FX ================= */
@@ -977,7 +847,7 @@ input.invalid { border-color: var(--neg); }
   .rm-list li .rm-tag { display: none; }
 }
 
-/* ================= Free drinks waiter ================= */
+/* ================= The waiter, on his rounds ================= */
 .stage { overflow: hidden; }
 .waiter {
   position: absolute;
@@ -1069,139 +939,18 @@ input.invalid { border-color: var(--neg); }
   pointer-events: none;
   filter: drop-shadow(0 6px 6px rgba(0, 0, 0, 0.5));
 }
-.bar-hud {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  z-index: 4;
-  width: 158px;
-  padding: 8px 10px 9px;
-  border-radius: 14px;
-  background: linear-gradient(160deg, rgba(40, 18, 8, 0.9), rgba(12, 6, 3, 0.9));
-  border: 1px solid rgba(224, 180, 92, 0.45);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(4px);
-  transform-origin: 0 100%;
-  transition: opacity 0.3s;
-}
-.bar-hud.empty .bar-glasses::after {
-  content: "no drinks yet… click the waiter!";
-  position: absolute;
-  inset: auto 0 6px 0;
-  font-size: 11px;
-  color: var(--muted);
-  text-align: center;
-  font-style: italic;
-}
-.bar-glasses {
-  position: relative;
-  height: 104px;
-  margin: 0 0 4px;
-  transform: rotate(calc(var(--drunk, 0) * 2.5deg));
-  transform-origin: 50% 100%;
-  transition: transform 0.6s;
-}
-.glass {
-  position: absolute;
-  font-size: 28px;
-  line-height: 1;
-  transform: rotate(var(--tilt));
-  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.6));
-  animation: glassWobble calc(2.4s - var(--drunk, 0) * 0.4s) ease-in-out infinite alternate;
-}
-.glass.drop { animation: glassDrop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
-@keyframes glassDrop { from { transform: translateY(-70px) rotate(-40deg) scale(1.4); opacity: 0; } }
-@keyframes glassWobble { to { transform: rotate(calc(var(--tilt) * -1 + var(--drunk, 0) * 3deg)); } }
-.glass-more {
-  position: absolute;
-  right: 0;
-  top: 0;
-  font-size: 12px;
-  font-weight: 900;
-  color: #2a1a03;
-  background: var(--gold);
-  border-radius: 99px;
-  padding: 2px 7px;
-}
-.bar-info { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-size: 13px; }
-.bar-count { font-size: 15px; white-space: nowrap; }
-.bar-level { font-size: 11px; font-weight: 800; color: var(--gold); text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap; }
-.bar-meter {
-  position: relative;
-  height: 8px;
-  margin: 6px 0 8px;
-  border-radius: 99px;
-  background: linear-gradient(90deg, #22c55e, #facc15 45%, #f97316 70%, #ef4444 90%, #a855f7);
-  opacity: 0.35;
-}
-.bar-meter i {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: inherit;
-  background: inherit;
-  background-size: 138px 100%;
-  opacity: 1;
-  transition: width 0.6s;
-}
-.bar-meter:has(i) { opacity: 1; background: rgba(255, 255, 255, 0.12); }
-.bar-meter i { background: linear-gradient(90deg, #22c55e, #facc15 45%, #f97316 70%, #ef4444 90%, #a855f7); background-size: 138px 100%; }
-.bar-needle {
-  position: absolute;
-  top: -4px;
-  width: 4px;
-  height: 16px;
-  margin-left: -2px;
-  border-radius: 2px;
-  background: #fff;
-  box-shadow: 0 0 6px #fff;
-  transition: left 0.6s;
-}
-.bar-water {
-  width: 100%;
-  padding: 5px 0;
-  border-radius: 8px;
-  border: 1px solid rgba(120, 200, 255, 0.5);
-  background: rgba(60, 150, 255, 0.18);
-  font-size: 12px;
-  font-weight: 700;
-}
-.bar-water:hover { background: rgba(60, 150, 255, 0.32); }
-@media (max-width: 700px) {
-  .bar-hud { transform: scale(0.72); left: 8px; bottom: 8px; }
-}
 
 /* ================= Being drunk ================= */
+/* The page never tilts, blurs or changes colour because you've had a few: it's your eyes, your feet
+   and your hands, in the 3D casino (js/drunk3d.js). All that's here: a room's screens are pinned over
+   the picture, so they go dark with it when your eyelids come down. */
+body.eyes-shut .world-room { opacity: 0; transition: opacity 0.1s; }
+
 /* The rooms (stage, table, slots room) move, never <main> itself: main clips (see the slots
-   section), so nothing tilted or shifted inside it can grow the page and flash scrollbars.
+   section), so nothing shifted inside it can grow the page and flash scrollbars.
    Each motion owns its own property so they stack instead of cancelling each other:
-     slide between rooms = transform · drunk sway = rotate · walking head-bob = translate */
-body.drunk-1 { --sway: 0.35deg; --sway-time: 7s; }
-body.drunk-2 { --sway: 0.9deg; --sway-time: 5s; }
-body.drunk-3 { --sway: 1.6deg; --sway-time: 4s; }
-body.drunk-4 { --sway: 2.6deg; --sway-time: 3s; }
-body:is(.drunk-1, .drunk-2, .drunk-3, .drunk-4) { --room-sway: sway var(--sway-time) ease-in-out infinite; }
-:is(.stage, .table-area, .slots-view) { animation: var(--room-sway, none), var(--room-bob, none); }
-body.drunk-4 main { animation: hueTrip 9s linear infinite; }
-@keyframes sway {
-  0%, 100% { rotate: calc(var(--sway) * -1); }
-  50% { rotate: var(--sway); }
-}
-@keyframes hueTrip { to { filter: hue-rotate(360deg); } }
-
-body.drunk-2 #wheel { animation: blurPulse 3.2s ease-in-out infinite; --blur: 1.6px; }
-body.drunk-3 #wheel { animation: blurPulse 2.6s ease-in-out infinite; --blur: 2.6px; }
-body.drunk-4 #wheel { animation: blurPulse 2s ease-in-out infinite; --blur: 3.6px; }
-@keyframes blurPulse { 0%, 100% { filter: blur(0); } 50% { filter: blur(var(--blur)); } }
-
-/* double vision on the table */
-body.drunk-3 .board .label,
-body.drunk-4 .board .label { animation: ghost 2.4s ease-in-out infinite; }
-body.drunk-4 .board .label { animation-duration: 1.6s; }
-@keyframes ghost {
-  0%, 100% { box-shadow: 0 0 0 transparent; text-shadow: none; }
-  50% { box-shadow: 9px 3px 0 rgba(255, 255, 255, 0.25); text-shadow: 9px 3px 0 rgba(255, 255, 255, 0.45); }
-}
-body.drunk-4 .rack-col { animation: sway 2.2s ease-in-out infinite; --sway: 3deg; }
+     slide between rooms = transform · walking head-bob = translate */
+:is(.stage, .table-area, .slots-view) { animation: var(--room-bob, none); }
 
 /* ================= Blackout ================= */
 .blackout {
@@ -1228,14 +977,6 @@ body.drunk-4 .rack-col { animation: sway 2.2s ease-in-out infinite; --sway: 3deg
 @keyframes boText { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; } }
 
 /* ================= Watch ad ================= */
-.ad-btn {
-  background: linear-gradient(135deg, #22c55e, #15803d);
-  border-color: #86efac;
-  font-weight: 900;
-  white-space: nowrap;
-  animation: pulse 1s ease-in-out infinite;
-}
-.ad-btn[hidden] { display: none; }
 
 /* ================= SLOTS: DRAGON RUSH WIN BIG (3D) ================= */
 main { position: relative; overflow: clip; } /* clip both ways: nothing inside may grow the page */
@@ -1270,272 +1011,10 @@ html:has(> body.in-slots) { overflow: hidden; }
 .slots-view.open { transform: none; visibility: visible; transition: transform 1.6s cubic-bezier(0.6, 0, 0.3, 1); }
 .dr-canvas { position: absolute; inset: 0; }
 .dr-canvas canvas { display: block; }
-.dr-layout {
-  position: relative;
-  z-index: 1;
-  height: 100%;
-  display: grid;
-  grid-template-columns: minmax(170px, 230px) 1fr minmax(190px, 270px);
-  grid-template-rows: 1fr auto;
-  grid-template-areas: 'left slot right' 'bar bar bar';
-  pointer-events: none;
-}
-.dr-layout > * { pointer-events: auto; }
-.dr-slot { grid-area: slot; pointer-events: none; margin: 10px 0 6px; }
-
-/* left: buy / free spins + the win tally */
-.dr-left { grid-area: left; display: flex; flex-direction: column; gap: 14px; padding: 16px 0 12px 16px; min-height: 0; }
-.dr-buy, .dr-fs {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  padding: 14px 10px 12px;
-  border: 4px solid #ffd76a;
-  border-radius: 18px;
-  font-family: Cinzel, Georgia, serif;
-  font-weight: 900;
-  color: #fff;
-  text-align: center;
-  line-height: 1.05;
-  background: linear-gradient(180deg, #e0344f, #9a0f2e 60%, #6a0620);
-  box-shadow: 0 6px 0 #4a0414, 0 0 0 3px #7a1030, 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.35);
-  text-shadow: 0 3px 0 #5a0414;
-}
-.dr-buy { font-size: 22px; cursor: pointer; }
-/* the glow breathes on a layer of its own (opacity: the compositor runs it), not by repainting a blurred box-shadow every frame */
-.dr-buy::after { content: ''; position: absolute; inset: -4px; border-radius: 18px; box-shadow: 0 0 34px rgba(255, 200, 80, 0.8); opacity: 0; pointer-events: none; animation: buyGlowOn 1.8s ease-in-out infinite; }
-@keyframes buyGlowOn { 50% { opacity: 1; } }
-.dr-buy:is(:disabled, .armed)::after { animation: none; }
-.dr-buy small { font-size: 14px; letter-spacing: 0.3em; color: #ffe8a0; }
-.dr-buy b {
-  margin-top: 6px;
-  padding: 4px 14px;
-  border-radius: 99px;
-  font-family: system-ui, sans-serif;
-  font-size: 16px;
-  color: #3a1a00;
-  text-shadow: none;
-  background: linear-gradient(180deg, #fff3b0, #ffc233);
-}
-.dr-buy:hover:not(:disabled) { filter: brightness(1.12); transform: translateY(-2px); }
-.dr-buy.armed { animation: pulse 0.35s ease-in-out infinite; border-color: #fff; }
-.dr-buy.armed b { background: linear-gradient(180deg, #fff, #7dffb0); }
-.dr-buy:disabled { filter: grayscale(0.5) brightness(0.75); animation: none; }
-@keyframes buyGlow { 50% { box-shadow: 0 6px 0 #4a0414, 0 0 0 3px #7a1030, 0 0 34px rgba(255, 200, 80, 0.8), inset 0 2px 0 rgba(255, 255, 255, 0.35); } }
-.dr-fs { display: none; font-size: 20px; }
-.dr-fs small { font-size: 18px; letter-spacing: 0.04em; }
-.dr-fs b {
-  display: block;
-  min-width: 90px;
-  margin: 6px 0 4px;
-  padding: 2px 16px;
-  border-radius: 14px;
-  font-size: 54px;
-  color: #3a1a00;
-  text-shadow: 0 2px 0 #fff3b0;
-  background: linear-gradient(180deg, #fff3b0, #ffb627);
-  box-shadow: inset 0 -4px 0 rgba(160, 80, 0, 0.4);
-}
-.dr-fs em { font-style: normal; font-family: system-ui, sans-serif; font-size: 14px; color: #ffe8a0; }
-.slots-view.freespins .dr-buy { display: none; }
-.slots-view.freespins .dr-fs { display: grid; animation: pulse 1.2s ease-in-out infinite; }
-
-.dr-tally { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; overflow: hidden; }
-.dr-tally li {
-  display: grid;
-  grid-template-columns: 26px 38px auto 1fr;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border-radius: 12px;
-  font-weight: 900;
-  color: #fff;
-  background: linear-gradient(90deg, rgba(120, 20, 90, 0.9), rgba(70, 10, 70, 0.85));
-  border: 2px solid rgba(255, 200, 240, 0.5);
-  animation: tallyIn 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
-}
-.dr-tally .dr-ico { font-size: 24px; }
-.dr-tally em { font-style: normal; color: #ffd23f; font-size: 14px; }
-.dr-tally b { justify-self: end; color: #fff3b0; }
-@keyframes tallyIn { from { transform: translateX(-40px) scale(0.6); opacity: 0; } }
-
-/* right: the logo */
-.dr-right { grid-area: right; display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 22px 16px 12px 0; }
-.dr-logo {
-  margin: 0;
-  display: grid;
-  justify-items: center;
-  font-family: Cinzel, Georgia, serif;
-  font-weight: 900;
-  line-height: 0.86;
-  transform: rotate(-4deg);
-  filter: drop-shadow(0 8px 0 #4a0a3a) drop-shadow(0 0 24px rgba(255, 120, 200, 0.6));
-  animation: logoBob 3.2s ease-in-out infinite;
-}
-.dr-logo span {
-  background: linear-gradient(180deg, #fff 0%, #ffe07a 35%, #ff9a1a 70%, #d0421a 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-stroke: 3px #7a0a2a;
-  paint-order: stroke fill;
-}
-.dr-logo .l1 { font-size: clamp(30px, 3.4vw, 50px); }
-.dr-logo .l2 { font-size: clamp(46px, 5.4vw, 82px); background: linear-gradient(180deg, #fff 0%, #ffd0ea 30%, #ff4fa0 70%, #b0106a 100%); -webkit-background-clip: text; background-clip: text; }
-.dr-logo .l3 {
-  margin-top: 6px;
-  font-size: clamp(26px, 3vw, 44px);
-  letter-spacing: 0.04em;
-  animation: winBigFlash 0.9s steps(2) infinite;
-}
-@keyframes logoBob { 50% { transform: rotate(-2deg) translateY(-6px) scale(1.03); } }
-@keyframes winBigFlash { 50% { filter: brightness(1.5) hue-rotate(-20deg); } }
-.dr-feature {
-  padding: 10px 14px;
-  border-radius: 14px;
-  font-size: 13px;
-  font-weight: 800;
-  line-height: 1.7;
-  color: #fff;
-  text-align: center;
-  background: rgba(60, 6, 50, 0.72);
-  border: 2px solid rgba(255, 210, 120, 0.6);
-}
-.dr-feature b { color: #ffd23f; }
-
-/* bottom bar */
-.dr-bar {
-  grid-area: bar;
-  display: grid;
-  grid-template-columns: auto auto auto 1fr auto auto;
-  align-items: center;
-  gap: 18px;
-  padding: 8px 20px 10px;
-  background: linear-gradient(180deg, rgba(30, 4, 30, 0.55), rgba(20, 2, 20, 0.92));
-  border-top: 2px solid rgba(255, 200, 240, 0.35);
-}
-.dr-info {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.7);
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font: italic 900 20px Georgia, serif;
-}
-.dr-stat span, .dr-msg { display: block; font-size: 11px; font-weight: 900; letter-spacing: 0.18em; color: #ffb0e0; }
-.dr-stat b { font-size: 20px; color: #ffe07a; font-variant-numeric: tabular-nums; }
-.dr-winbox { text-align: center; }
-.dr-msg { font-size: 12px; color: #fff; }
-.dr-win {
-  display: block;
-  font-family: Cinzel, Georgia, serif;
-  font-size: clamp(24px, 3vw, 38px);
-  font-weight: 900;
-  color: #fff3b0;
-  text-shadow: 0 3px 0 #7a0a2a, 0 0 18px rgba(255, 180, 60, 0.7);
-  font-variant-numeric: tabular-nums;
-}
-.dr-spinwrap { display: flex; align-items: center; gap: 12px; }
-.dr-round {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.7);
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font-size: 26px;
-  font-weight: 900;
-  line-height: 1;
-}
-.dr-round:hover:not(:disabled), .dr-info:hover { background: rgba(255, 255, 255, 0.2); }
-.dr-round:disabled { opacity: 0.35; }
-.dr-spin {
-  width: 92px;
-  height: 92px;
-  margin: -34px 0 -6px;
-  border-radius: 50%;
-  border: 5px solid #fff;
-  padding: 16px;
-  background: radial-gradient(circle at 35% 30%, #ff9ad0, #e0206e 55%, #8a0a40);
-  box-shadow: 0 6px 0 #5a0428, 0 0 0 4px rgba(255, 120, 200, 0.45), 0 10px 30px rgba(0, 0, 0, 0.5);
-  animation: smashPulse 1.4s ease-in-out infinite;
-}
-.dr-spin svg { width: 100%; height: 100%; fill: #fff; filter: drop-shadow(0 2px 0 #5a0428); }
-.dr-spin:hover:not(:disabled) { filter: brightness(1.12); }
-.dr-spin:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 2px 0 #5a0428, 0 0 0 4px rgba(255, 120, 200, 0.45); }
-.dr-spin:disabled { filter: grayscale(0.4) brightness(0.8); animation: none; }
-.slots-view.busy .dr-spin svg, .slots-view.freespins .dr-spin svg { animation: spinArrows 0.7s linear infinite; }
-@keyframes spinArrows { to { transform: rotate(360deg); } }
-@keyframes smashPulse { 50% { box-shadow: 0 6px 0 #5a0428, 0 0 0 10px rgba(255, 120, 200, 0.35), 0 0 40px rgba(255, 80, 180, 0.8); } }
-.dr-toggles { display: grid; gap: 6px; }
-.dr-toggles button {
-  padding: 5px 12px;
-  border-radius: 99px;
-  border: 2px solid rgba(255, 255, 255, 0.55);
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-}
-.dr-toggles button.on { background: linear-gradient(180deg, #fff3b0, #ffb627); color: #3a1a00; border-color: #fff; }
-/* BUY BONUS on the deck too, under your hands (its menu comes up on the reel glass) */
-.dr-toggles .dr-buyd { border-color: #ffd76a; background: linear-gradient(180deg, #e0344f, #9a0f2e); }
-.dr-toggles button:disabled { opacity: 0.4; }
-
-/* drunk slots */
-body.drunk-2 .dr-canvas, body.drunk-3 .dr-canvas, body.drunk-4 .dr-canvas { animation: blurPulse 2.6s ease-in-out infinite; --blur: 2px; }
-/* the slots room only starts swaying once you are properly drunk, and gentler */
-body:is(.drunk-1, .drunk-2) .slots-view { --room-sway: none; }
-body:is(.drunk-3, .drunk-4) .slots-view { --sway: 1.2deg; --room-sway: sway 3.5s ease-in-out infinite; }
-
-@media (max-width: 900px) {
-  .dr-layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto auto;
-    grid-template-areas: 'right' 'slot' 'left' 'bar';
-  }
-  .dr-right { flex-direction: row; justify-content: center; padding: 10px 12px 0; }
-  .dr-logo { grid-auto-flow: column; gap: 8px; align-items: end; transform: rotate(-2deg); }
-  .dr-logo .l1, .dr-logo .l3 { font-size: 22px; }
-  .dr-logo .l2 { font-size: 34px; }
-  .dr-feature { display: none; }
-  .dr-left { flex-direction: row; align-items: center; padding: 0 12px 6px; gap: 10px; }
-  .dr-buy, .dr-fs { flex: 0 0 auto; padding: 6px 12px; font-size: 14px; border-width: 3px; }
-  .dr-buy small { font-size: 10px; }
-  .dr-buy b { font-size: 12px; margin-top: 2px; }
-  .dr-fs b { font-size: 26px; min-width: 50px; margin: 2px 0; }
-  .dr-fs small { font-size: 11px; }
-  .dr-tally { flex: 1; grid-auto-flow: column; justify-content: start; overflow: hidden; }
-  .dr-tally li { grid-template-columns: auto 26px auto auto; padding: 2px 8px; font-size: 12px; }
-  .dr-tally .dr-ico { font-size: 18px; }
-  .dr-tally li:nth-child(n + 3) { display: none; }
-}
-@media (max-width: 700px) {
-  .dr-right { justify-content: center; padding: 14px 12px 0; }
-  .dr-logo { gap: 5px; filter: drop-shadow(0 3px 0 #4a0a3a); animation: none; }
-  .dr-logo .l1, .dr-logo .l3 { font-size: 13px; -webkit-text-stroke-width: 2px; }
-  .dr-logo .l2 { font-size: 22px; -webkit-text-stroke-width: 2px; }
-  .dr-bar { grid-template-columns: auto 1fr auto; grid-template-areas: 'credit win bet' 'info spin toggles'; gap: 6px 10px; padding: 6px 10px 10px; }
-  .dr-cb { grid-area: credit; }
-  .dr-bb { grid-area: bet; text-align: right; }
-  .dr-winbox { grid-area: win; }
-  .dr-info { grid-area: info; }
-  .dr-spinwrap { grid-area: spin; justify-self: center; }
-  .dr-toggles { grid-area: toggles; }
-  .dr-spin { width: 76px; height: 76px; margin: 0; padding: 13px; }
-  .dr-stat b { font-size: 15px; }
-  .dr-win { font-size: 22px; }
-}
+/* (where the machine goes: everything on it is in the 3D) */
+.dr-slot { position: absolute; inset: 0; pointer-events: none; }
 
 /* ================= 🍾 Drinks menu + VIP bottle service ================= */
-.drinks-btn {
-  background: linear-gradient(135deg, rgba(255, 45, 154, 0.35), rgba(224, 180, 92, 0.3)) !important;
-  border-color: rgba(255, 120, 190, 0.5) !important;
-}
-.drinks-btn:hover { background: linear-gradient(135deg, rgba(255, 45, 154, 0.55), rgba(224, 180, 92, 0.45)) !important; }
 
 /* ---- the paper menu: slides up closed, the leather cover swings open ---- */
 .modal.vip-menu { max-width: none; width: fit-content; overflow: visible; }
@@ -2217,40 +1696,6 @@ html:has(> body.vip-party-on) { overflow: hidden; }
   .vp-lights i, .vp-floor, .vp-ball, .bgirl.dancing .bg-spin { animation: none; }
 }
 
-/* 🐉 Dragon Rush's side screens, either side of the reels: BUY BONUS and this spin's wins on the
-   left, the logo and what's on offer on the right. A fixed size, filled edge to edge (so their 3D
-   frames never have to be rebuilt); the buy menu and the paytable come up big on the reel glass */
-.slots-view.fp3d .dr-left, .slots-view.fp3d .dr-right { height: 470px; box-sizing: border-box; overflow: hidden; }
-/* (the same in a narrow window: they're screens in the room, not a phone layout) */
-.slots-view.fp3d .dr-left { flex-direction: column; align-items: stretch; }
-.slots-view.fp3d .dr-right { flex-direction: column; align-items: center; }
-.slots-view.fp3d .dr-logo { grid-auto-flow: row; }
-.slots-view.fp3d .dr-feature { display: block; }
-.slots-view.fp3d .dr-fs { padding: 14px 10px 12px; font-size: 20px; }
-.slots-view.fp3d .dr-tally { grid-auto-flow: row; }
-.slots-view.fp3d .dr-tally li:nth-child(n + 3) { display: grid; }
-.slots-view.fp3d .dr-left { padding: 14px; gap: 12px; }
-.slots-view.fp3d .dr-buy { padding: 18px 10px 16px; font-size: 30px; }
-.slots-view.fp3d .dr-buy small { font-size: 16px; }
-.slots-view.fp3d .dr-buy b { font-size: 18px; }
-.slots-view.fp3d .dr-right { padding: 20px 14px 16px; justify-content: space-between; }
-.slots-view.fp3d .dr-logo .l1 { font-size: 40px; }
-.slots-view.fp3d .dr-logo .l2 { font-size: 62px; }
-.slots-view.fp3d .dr-logo .l3 { font-size: 34px; }
-.slots-view.fp3d .dr-feature { font-size: 16px; line-height: 1.75; }
-.dr-wins { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px; border-radius: 16px; background: rgba(40, 4, 34, 0.75); border: 2px solid rgba(255, 176, 224, 0.4); }
-.dr-wins > small { font-family: Cinzel, Georgia, serif; font-weight: 900; font-size: 15px; letter-spacing: 0.12em; text-align: center; color: #ffd23f; }
-.slots-view.fp3d .dr-tally li { font-size: 17px; }
-/* (nothing won yet: what wins look like) */
-.dr-tally:empty::before { content: 'Clusters of 5+ touching symbols pay. Your wins land here.'; display: block; padding: 18px 8px; font-size: 15px; font-weight: 700; line-height: 1.5; text-align: center; color: rgba(255, 220, 240, 0.7); }
-.dr-hint { margin: 0; font-size: 14px; font-weight: 800; letter-spacing: 0.04em; line-height: 1.4; text-align: center; color: #ffb0e0; }
-.slots-view:not(.fp3d) .dr-hint { display: none; }
-.slots-view.lever-turbo .dr-canvas { filter: saturate(1.3) contrast(1.05); }
-/* the bonus screen's up on the reel glass: SPIN is its START button, and says so */
-.slots-view.epic .dr-spin { animation: smashPulse 0.9s ease-in-out infinite; }
-/* the symbols on the side screens: their emoji, big and glowing */
-.dr-ico { display: inline-block; width: 1.5em; font-style: normal; font-size: 22px; line-height: 1; text-align: center; filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.4)); }
-
 /* Add funds, in the Bank app: the (fake) Swish approval */
 .amounts.amounts-4 { grid-template-columns: repeat(4, 1fr); }
 .swish-go { padding: 14px; border: 0; border-radius: 12px; font-weight: 900; font-size: 16px; color: #fff; background: linear-gradient(135deg, #ff5a8a, #f7a23a); box-shadow: 0 6px 18px rgba(255, 90, 138, 0.4); }
@@ -2265,36 +1710,6 @@ html:has(> body.vip-party-on) { overflow: hidden; }
 .sp-approve { padding: 12px; border: 0; border-radius: 99px; font-weight: 900; color: #fff; background: linear-gradient(135deg, #ff5a8a, #f7a23a); animation: pulse 1s ease-in-out infinite; }
 
 /* ================= 🧾 Bar tab + 🧽 kitchen duty ================= */
-.tab-chip {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: calc(100% + 6px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 0;
-  border-radius: 4px 4px 10px 10px;
-  background:
-    repeating-linear-gradient(180deg, transparent 0 13px, rgba(0, 0, 0, 0.05) 13px 14px),
-    #fbf8ef;
-  color: #2a1a0c;
-  font-family: "Courier New", monospace;
-  font-size: 13px;
-  font-weight: 700;
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.45);
-  transform: rotate(-2deg);
-  transition: transform 0.15s;
-}
-.tab-chip[hidden] { display: none; }
-.tab-chip b { color: #b3122a; }
-.tab-chip:hover { transform: rotate(0) translateY(-2px); }
-.tab-chip.bump { animation: tabBump 0.4s cubic-bezier(0.2, 1.8, 0.4, 1); }
-@keyframes tabBump { 40% { transform: rotate(-6deg) scale(1.12); } }
-.tab-chip.banned { background: #2a0a0e; color: #ff9ab8; box-shadow: inset 0 0 0 1px #b3122a, 0 6px 14px rgba(0, 0, 0, 0.45); }
-.tab-chip.banned b { color: #fff; }
 
 html:has(> body.kitchen-on) { overflow: hidden; }
 .kitchen {
@@ -2464,29 +1879,9 @@ html:has(> body.kitchen-on) { overflow: hidden; }
 }
 .dave-bubble.pop { opacity: 1; transform: translate(-50%, calc(-100% - 10px)) scale(1); }
 
-/* Dave's texts: a phone notification that slides in from the top right */
-.dave-text {
-  position: fixed;
-  top: 14px;
-  right: 14px;
-  z-index: 59;
-  width: min(320px, calc(100% - 28px));
-  padding: 10px 14px 11px;
-  border-radius: 18px;
-  background: rgba(245, 245, 250, 0.96);
-  color: #111;
-  font-family: Inter, system-ui, sans-serif;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
-  transform: translateY(calc(-100% - 30px));
-  transition: transform 0.45s cubic-bezier(0.2, 1.2, 0.4, 1);
-}
-.dave-text.show { transform: none; }
 .dt-top { display: flex; justify-content: space-between; font-size: 11px; color: #777; text-transform: uppercase; letter-spacing: 0.04em; }
 .dt-from { margin-top: 4px; font-weight: 800; font-size: 14px; }
 .dt-msg { font-size: 14px; line-height: 1.3; margin-top: 1px; }
-.dt-foot { margin-top: 6px; font-size: 11px; color: #999; }
-.dave-text.seen .dt-foot { color: #1a73e8; }
 
 /* the morning after */
 html:has(> body.hangover-on) { overflow: hidden; }
@@ -2531,23 +1926,6 @@ body.hungover main { animation: throb 1.3s ease-in-out infinite; }
   0%, 100% { filter: brightness(1.35) contrast(1.1) saturate(0.75); }
   50% { filter: brightness(1.7) contrast(1.15) saturate(0.6); }
 }
-.hangover-badge {
-  position: fixed;
-  left: 50%;
-  bottom: 18px;
-  z-index: 45;
-  transform: translateX(-50%);
-  padding: 9px 16px;
-  border-radius: 99px;
-  border: 1px solid rgba(255, 236, 190, 0.6);
-  background: rgba(40, 28, 10, 0.92);
-  color: #ffe9a8;
-  font-weight: 700;
-  font-size: 14px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  animation: pulse 1.3s ease-in-out infinite;
-}
-.hangover-badge b { color: #fff; }
 
 @media (max-width: 700px) {
   .h-card { top: auto; bottom: 16px; transform: none; }
@@ -2556,35 +1934,13 @@ body.hungover main { animation: throb 1.3s ease-in-out infinite; }
 }
 
 /* ================= 📱 Phone + ⚙️ Settings, character & store ================= */
-/* top-right buttons */
-.phone-btn { position: relative; font-weight: 800; border-color: rgba(45, 224, 255, 0.5); background: linear-gradient(135deg, rgba(45, 224, 255, 0.18), rgba(255, 45, 154, 0.2)); }
-.phone-btn:hover { background: linear-gradient(135deg, rgba(45, 224, 255, 0.32), rgba(255, 45, 154, 0.32)) !important; }
-@media (max-width: 700px) { .phone-btn span { display: none; } }
-.ph-badge {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 99px;
-  background: #ff3b30;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 18px;
-  display: none;
-}
-.phone-btn.has-unread .ph-badge { display: block; }
-.phone-btn.buzz { animation: phBuzz 0.5s linear; }
-@keyframes phBuzz { 10%, 30%, 50%, 70%, 90% { rotate: -14deg; } 20%, 40%, 60%, 80% { rotate: 14deg; } }
-.phone-spare { display: none; position: fixed; right: 12px; top: 50%; z-index: 59; width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(224, 180, 92, 0.5); background: rgba(8, 8, 14, 0.8); font-size: 22px; cursor: pointer; }
-body:is(.in-heist, .vip-party-on):not(.phone-on) .phone-spare { display: block; }
+
 body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 /* the phone, in your hand over the casino (phone3d.js lays this exactly over the casino's canvas):
    its HTML screen, and over that the picture of the phone and your hands, with a hole for the screen */
 .phone-layer { position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 56; touch-action: none; } /* the phone scrolls its own lists (phone.js assistScroll) */
 .phone-layer[hidden] { display: none; }
+.phone-layer.away, .phone-layer.away * { pointer-events: none !important; } /* (on its way back to your pocket: the casino's yours again) */
 .ph-css { position: absolute !important; inset: 0; pointer-events: none; }
 /* 🤚 the handset and your hands: never in the way of a tap (your finger's in front of the apps it presses) */
 .ph-pic { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -2760,11 +2116,21 @@ body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 
 /* an app opening: its insides slide up into place */
 .ph-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
-:is(.v-map, .v-bank, .v-style, .v-store, .v-goals, .v-settings, .v-soon) { background: radial-gradient(120% 60% at 50% 0%, #2a0c1c, #0c0508 70%); }
+/* The pages' glow and the gold button in Style and Goat are ready-made pictures, not gradients: the first
+   gradient of a kind a browser ever paints has it make a shader for it, and the whole casino stood still for that (130-160 ms
+   each) right after your first tap. Another colour? Change it in scripts/make-phone-paint.mjs and run that. */
+:is(.v-map, .v-bank, .v-style, .v-store, .v-goals, .v-settings, .v-soon) { background: #0c0508 /* ph-page */ url("data:image/png;base64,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") 0 0 / 100% 100% no-repeat; }
+/* (its corners and its edge are in the picture; and it swaps, it doesn't fade: a fade's another shader) */
+:is(.v-style .btn.gold.st-go, .v-goat .btn.gold[data-gt="adopt"]) { border-color: transparent; border-radius: 0; background: /* ph-gold */ url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAqgAAABSCAYAAACYLiYKAAAGbklEQVR42u3dO2jdZRjA4TeX2ltKq6310hSjWG1RUayKYktbpCJIoYsgWMFBh1LcdBB0cihENxEHHQQd3BQcuxR0dcpgoYtgB1urVpuTeHJu8v7zHT2kRpOY5gTzvC9POQ52OF1+/C/fGaxNjMcSHahNjL9Zmxj/vDYx/m1tYvxqbWK8AwDAmnS1NOHnpREPLLUzB2NxMxYR70TE9xHxVUS8HRHHI2JvRIyEMcYYY4xZqzNSmvB4acSvSjO+UxpywbPQQN0RER9GxPmIeC0iRjvtVrQbU9H8/Uo0py9Ho3YxGrUfAABYky5WTZhtmI2YrZjNWNrxfGnJHcsVqCfKX/pyRAy3m9PRmLocjalL0az/Gvnf7VYjOp12dDodAADWpHbVhNmG2YjZitmM+d/ZkKUlz5e2XHKgDpfS/SQitrWb9ZipXYrG9C/Rbs34RwAA4B9lM2Y7ZkNmS2ZTlrb8sLTmogI1nyE4U5VupxON6SsxkwVcXSn1ZQMAsJhQbVQtmU2ZbVmupp6Z7x2mwXmunH4ZEYc7nVbUa5eiNTM5+5cBAMASZVNmW2ZjZmuW5hxeSKB+8GecTv4Y7abb+QAALNPV1OZM1Zg9kfrBvwXqie5t/SpO81lTa6211lprl3GzMbM1e273n5gvUPO1//fyw8zUz1XdRv4/AACwzLI1sznLvNd7BFVvoJ7ON6tajelo1CddggYA4LrK5sz2LG/3n54bqHm6/0uZs/XaT74wAABWRLbn7GXVbNHZX5zqBuqpfIOqUa9Fq+koKQAAVka2ZzZoeZv/VG+gPp9/NKZ/cwQCAAArqmrQnibNQD2Qv5OaB6g2Z6aVPAAAKyobNFs0mzTbdLCcPxXNmSmHHlhrrbXW2r5stmiZwxmo+6tArU878gAAgL6oWnR29meg7s1PrWbdJWYAAPr0slS9G6h7B8u9/mi1vL0PAECfAnX2GdTqOdQM1JH81G61fDkAAPRFtmiZkb9+ScoRBwAA9NPcnzr17pi11lprre3nXhuoLi0DANBH1wSq4w0AAOgrV1ABAFjVV1B9KQAACFQAAJj/GVRHGwAA4Jgpa6211lprHTMFAIBjpgAAwDFTAAB4ix8AAAQqAAD/x2dQPfgAAMAqeAjVFVQAANziBwAAx0wBAOCYKQAAcIsfAACBCgAAjpkCAMAxUwAA4BY/AAACFQAAnIMKAIBHUF1BBQBg9d7it9Zaa621to/7N7f4OwAA0D9u8QMA4C1+AAAQqAAAOGYKAAAcMwUAgGOmrLXWWmutdcwUAACOmQIAAG/xAwAgUAEAwDFTAAAQ3uK31lprrbWr/C1+l5UBAFhlt/gdbQAAwOo4Zmqy+jA0rNwBAOiLbNEykxmoF/LTuhs2+HIAAOiLbNEyFzJQz+Wn9Zs2+3IAAOiLbNEy5zJQv8lPI1t3ONoAAIC+qFp0dr7JQD2bn7Zu3+lwA2uttdZa25fNFi1zNgP167zXv37j5ti85UaXmAEAWFHZoNmi5d2or7vHTH2Wf+zcfZfjDQAAWFFVg/Y0aTdQ34+I5k23jMYNG70sBQDAysj2zAbNFi1N+megfhcRHw8MDMTYvQ/6sgAAWBHZntmg2aKlSXt+SSrijYi4snXHrXHzrjFfGAAA11U2Z7ZnNmhp0ZgbqJcj4tX8cMfeh2LTlm1hjDHGGGPM9ZhszWzOMq+WFr0mUHM+jYiPhoaGY9/+g7Fh04i6BwBgWWVjZmsOzf686UelQWO+QM05medPrVu/Ie577Ehs2rLVFwkAwLLItszGzNYs5/GfnBujfxeo+QbVsW6k3v/4U7Fz9E5HIAAA8N+Okxq9s2rLnjg9VtrzXwM1ZzIijnZv99/9wGOx79FDsd4tfwAAFikbMlsym7Lntv7R0pyx0EDtXkl9JSJezDerbrz5tnj40LOx56EnYmTbdl82AAD/KJsx2zEbMluyvK3/YmnM5nwROriAl6zyodU9WboDAwPNnbvG4sEnn479R47FXfc/Ettv2109SzA0vM4/BADAGpUtmE2YbZiNmK2YzZjtmA1ZrprumftC1FIDtXsE1SvlL303fyd14+YtcfvYPdUbWFnFTzzzXBw89gIAAGtQtmA2YbZhNmK2YjZjacc9pSUvLyQ8Bxd5ZFWe7v96ROyOiIMR8VZEfBER5+Z7hsAYY4wxxqyJmSxN+EVpxIOlGV/v/kLUQucPy4tOZF4tEbMAAAAASUVORK5CYII=") 0 0 / 100% 100% no-repeat border-box; transition: transform 0.1s, opacity 0.15s; }
+:is(.v-style .btn.gold.st-go, .v-goat .btn.gold[data-gt="adopt"]):hover:not(:disabled) { background-image: /* ph-gold-lit */ url("data:image/png;base64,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"); }
 :is(.v-map, .v-bank, .v-style, .v-store, .v-goals, .v-settings, .v-soon) > * { animation: phIn 0.32s ease-out backwards; }
 :is(.v-map, .v-bank, .v-style, .v-store, .v-goals, .v-settings, .v-soon) > :nth-child(2) { animation-delay: 0.04s; }
 :is(.v-map, .v-bank, .v-style, .v-store, .v-goals, .v-settings, .v-soon) > :nth-child(n + 3) { animation-delay: 0.08s; }
 @keyframes phIn { from { opacity: 0; translate: 0 14px; } }
+/* Style's the first app on the screen, so it's mostly the first page you open: a bit of it's painted at a time
+   (nothing's painted before its turn to slide in), not all of it in one frame */
+.v-style > * { animation: phIn 0.32s ease-out backwards, phThere 1ms backwards; }
+@keyframes phThere { from { visibility: hidden; } }
 
 /* your style, the store, goals: your character on a turntable, up top */
 .sa-stage { position: relative; flex: none; margin: 0 10px; border-radius: 22px; overflow: hidden; background: #14070c; box-shadow: inset 0 0 0 1px rgba(224, 180, 92, 0.2); }
@@ -2870,6 +2236,8 @@ body:is(.in-heist, .vip-party-on) .phone-layer { z-index: 59; }
 .st-try em { font-style: normal; font-size: 11px; color: #8fdcff; margin-top: 2px; }
 .st-item .btn { border-radius: 0; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.08); padding: 9px; font-weight: 800; font-size: 13.5px; }
 .st-buy.broke { filter: grayscale(0.7); opacity: 0.7; }
+.st-go { width: 100%; margin: 12px 0 2px; }
+.st-look .st-emoji { width: 72px; height: 72px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; }
 .st-equip.worn { background: rgba(94, 224, 143, 0.18); color: var(--pos); }
 .st-prefs { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .st-pref { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); cursor: pointer; }
@@ -2897,8 +2265,8 @@ body.sticky-table .board::after {
   pointer-events: none;
 }
 
-/* ---------- reduce motion (a setting): no shake, sway or head-bob ---------- */
-body.reduce-motion :is(header, main, .stage, .table-area, .slots-view, .rack-col) { animation: none !important; }
+/* ---------- reduce motion (a setting): no shake, stagger or head-bob ---------- */
+body.reduce-motion :is(main, .stage, .table-area, .slots-view, .rack-col) { animation: none !important; }
 
 /* ================= ✨ Flair: win styles, emotes, phone skins ================= */
 /* your win style flies over everything, including the store's preview */
@@ -2920,28 +2288,6 @@ body.reduce-motion :is(header, main, .stage, .table-area, .slots-view, .rack-col
 }
 
 /* ================= 👛 Wallet + ⭐ levels ================= */
-.wallet-stat { align-items: flex-start; padding: 3px 10px; margin: -3px 0; border-radius: 10px; border: 1px solid rgba(224, 180, 92, 0.35); background: rgba(224, 180, 92, 0.08); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background 0.15s; }
-.wallet-stat:hover { background: rgba(224, 180, 92, 0.18); }
-.wallet-stat strong { color: var(--gold); }
-/* your level, with an XP ring around it */
-.lvl-chip {
-  --p: 0;
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: conic-gradient(var(--gold) calc(var(--p) * 360deg), rgba(255, 255, 255, 0.12) 0);
-  border: 0;
-  padding: 0;
-  font: inherit;
-  cursor: pointer;
-}
-.lvl-chip::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: #14070c; }
-.lvl-chip b { position: relative; font-size: 15px; color: #ffe9a8; font-variant-numeric: tabular-nums; }
-.lvl-chip::after { content: "LV"; position: absolute; top: -3px; right: -6px; padding: 0 3px; border-radius: 4px; background: var(--gold); color: #2a1a03; font-size: 8px; font-weight: 900; line-height: 12px; }
-.xp-float { position: fixed; z-index: 61; pointer-events: none; font-size: 12px; font-weight: 800; color: #ffe9a8; text-shadow: 0 1px 3px #000; white-space: nowrap; transform: translate(-50%, 0); opacity: 0; }
 
 /* the Bank app's cash-out: the daily limit bar and the amount chips */
 .wm-limit { margin: 8px 0 6px; font-size: 13px; }
@@ -2983,6 +2329,26 @@ body.reduce-motion :is(header, main, .stage, .table-area, .slots-view, .rack-col
 .gl-card.full .gl-redeem { animation: glPulse 1.2s ease-in-out infinite; }
 @keyframes glPulse { 50% { scale: 1.08; } }
 
+/* 🃏 your power-ups */
+.gl-cap { padding: 10px 12px; border-radius: 12px; background: rgba(255, 210, 63, 0.07); border: 1px solid rgba(232, 195, 90, 0.35); margin-bottom: 10px; }
+.gl-cap > div:first-child { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.gl-cap b { font-size: 13px; }
+.gl-cap small { font-size: 11.5px; color: var(--muted); }
+.gl-cap > small { display: block; margin-top: 6px; }
+.gl-rar { margin-bottom: 12px; }
+.gl-rar-head { display: flex; justify-content: space-between; align-items: baseline; margin: 0 2px 6px; }
+.gl-rar-head b { font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--rar); }
+.gl-rar-head small { font-size: 11.5px; color: var(--muted); }
+.gl-deck { display: flex; flex-direction: column; gap: 6px; }
+.gl-pu { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; border-radius: 12px; background: linear-gradient(100deg, #33131f, #170910); border: 1px solid var(--rar); color: #fff6ea; }
+.gl-pu-pic { flex: none; width: 40px; height: 56px; display: grid; place-items: center; font-style: normal; font-size: 24px; border-radius: 7px; border: 2px solid var(--rar); background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--rar) 65%, transparent), #12060c 75%); }
+.gl-pu b { display: block; font-size: 13.5px; }
+.gl-pu em { font-style: normal; font-size: 11px; font-weight: 800; color: var(--rar); margin-left: 4px; }
+.gl-pu small { display: block; font-size: 11.5px; line-height: 1.35; color: #d9c8bd; margin-top: 2px; }
+.gl-pu small.gl-rest { color: #ffa99a; font-weight: 700; }
+.gl-gone { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px; }
+.gl-gone i { width: 26px; height: 37px; display: grid; place-items: center; font-style: normal; font-size: 13px; font-weight: 800; border-radius: 5px; border: 1.5px dashed var(--rar); color: var(--rar); opacity: 0.45; }
+
 .gl-perks .st-pref em { flex: none; font-style: normal; font-size: 12px; font-weight: 800; color: var(--muted); }
 .gl-perks .st-pref em.gl-on { color: var(--pos); }
 .gl-perks .gl-locked { opacity: 0.6; cursor: default; }
@@ -3005,7 +2371,7 @@ body.whale-mode .fly-chip { scale: 1.9; }
 
 /* ================= 🃏 BLACKJACK ================= */
 html:has(> body.in-blackjack) { overflow: hidden; }
-/* the room sits under the top bar (like the slots), so the phone, wallet and settings still work */
+/* the room has the whole window (like the slots) */
 .bj { position: fixed; inset: 0; z-index: 55; background: #0c0410; opacity: 0; transition: opacity 0.35s; }
 .bj.on { opacity: 1; }
 .bj-stage { position: absolute; inset: 0; }
@@ -3051,7 +2417,7 @@ html:has(> body.in-blackjack) { overflow: hidden; }
   .bj-actions .btn { min-width: 70px; padding: 9px 10px; }
 }
 
-/* 🃏 blackjack extras: hands, side bets, tipping, heat, the waiter, high limit */
+/* 🃏 blackjack extras: hands, side bets, tipping, heat, high limit */
 .bj-extras { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
 .bj-extras[hidden] { display: none; }
 .bj-pill { padding: 7px 12px; border-radius: 99px; border: 1px solid rgba(232, 195, 90, 0.4); background: rgba(255, 255, 255, 0.05); color: #fff4d6; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
@@ -3061,20 +2427,9 @@ html:has(> body.in-blackjack) { overflow: hidden; }
 .bj-heat { display: block; margin-top: 6px; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; color: rgba(255, 244, 214, 0.65); }
 .bj-heat.hot { color: #ffb347; text-shadow: 0 0 10px rgba(255, 120, 20, 0.8); }
 .bj-heat.cold { color: #8fc8ff; text-shadow: 0 0 10px rgba(80, 150, 255, 0.7); }
-/* the waiter's offer: a row on the rail's touch screen while he's at your elbow */
-.bj-offer { display: flex; gap: 8px; align-items: center; justify-content: center; flex-basis: 100%; }
-.bj-offer[hidden] { display: none; }
-.bj-offer .btn { padding: 7px 12px; font-size: 13px; font-weight: 800; }
 /* the high-limit table: burgundy and gold */
 .bj.high-limit .bj-title { border-color: #ffdf7a; background: linear-gradient(180deg, #3a0612, #14030a); }
 .bj.high-limit .bj-bar { border-color: rgba(255, 223, 122, 0.55); }
-/* a few drinks in, the table gets a little blurry */
-body.drunk-2 .bj-stage canvas { filter: blur(0.5px); }
-body.drunk-3 .bj-stage canvas { filter: blur(1.1px) saturate(1.2); }
-body.drunk-4 .bj-stage canvas { filter: blur(2px) saturate(1.35); }
-
-/* ✨ Dragon Rush: a marker's note in the win list (the tax man's cut) */
-.dr-tally li.note { grid-template-columns: 1fr auto; color: #d8ffe6; background: linear-gradient(90deg, rgba(10, 80, 40, 0.92), rgba(6, 50, 26, 0.88)); border-color: rgba(120, 255, 170, 0.5); }
 
 /* 🔥 you're on fire (three roulette wins in a row) */
 .hype { position: absolute; left: 50%; top: 38%; z-index: 6; translate: -50% -50%; pointer-events: none; text-align: center; white-space: nowrap; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(34px, 6.5vw, 72px); color: #fff3b0; text-shadow: 0 0 12px #ff8a00, 0 0 30px #ff3d00, 0 4px 0 #7a1400; animation: hype 2.6s ease-out forwards; }
@@ -3085,7 +2440,7 @@ body.reduce-motion .hype { animation: none; }
 /* 📱 blackjack on a phone: a slimmer bar that doesn't bury your cards */
 @media (max-width: 640px) {
   .bj-bar { gap: 6px; padding: 6px 8px; bottom: 6px; border-radius: 14px; }
-  .bj-money span:first-child { display: none; } /* the top bar shows your balance; keep the bet */
+  .bj-money span:first-child { display: none; } /* your watch has your balance; keep the bet */
   .bj-money b { font-size: 15px; }
   .bj-chips { gap: 5px; }
   .bj-chip { width: 32px; height: 32px; font-size: 10px; }
@@ -3097,9 +2452,9 @@ body.reduce-motion .hype { animation: none; }
 }
 
 /* 💋 Scarlett: the pick-up card, and her thread on your phone */
-.gf-talk { position: absolute; right: 16px; bottom: 16px; z-index: 7; width: min(360px, calc(100% - 32px)); padding: 14px 16px; border-radius: 16px; background: rgba(28, 6, 14, 0.94); border: 1px solid rgba(255, 90, 140, 0.55); box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55); animation: pop 0.25s ease-out; }
+
 .gf-who { font-family: Cinzel, serif; font-weight: 900; color: #ff8fb5; letter-spacing: 0.05em; }
-.gf-talk p { margin: 6px 0 10px; font-style: italic; color: #fff4d6; }
+
 .gf-lines { display: flex; flex-direction: column; gap: 6px; }
 .gf-lines .btn { text-align: left; padding: 9px 12px; font-size: 13.5px; white-space: normal; }
 .gf-lines .btn:hover { border-color: #ff8fb5; }
@@ -3127,7 +2482,7 @@ body.reduce-motion .hype { animation: none; }
 .hype.fixed { position: fixed; z-index: 59; }
 
 /* 💔 flirting while taken, and breaking up */
-.gf-talk.taken { border-color: rgba(255, 180, 60, 0.7); }
+
 .gf-warn { display: block; margin: -4px 0 10px; color: #ffb347; font-size: 12px; font-weight: 700; }
 .gf-act.breakup { flex: 0 0 auto; padding: 7px 10px; border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); }
 .gf-act.breakup.sure { flex: 1 1 100%; background: #8a1024; border-color: #ff6b81; color: #fff; }
@@ -3148,30 +2503,12 @@ body.reduce-motion .mg-btn.on { animation: none; }
   .mg-meter { margin: 8px 0 0; font-size: 12px; }
 }
 /* ===== 📉 $YOU on the fake stock exchange (Stonks) ===== */
-/* the ticker runs full width along the bottom of the top bar (it wraps onto its own row) */
-.stk-ticker { flex: 1 0 calc(100% + 40px); margin: -4px -20px -12px; height: 22px; overflow: hidden; background: #040a06; border-top: 1px solid rgba(224, 180, 92, 0.18); font: 600 11.5px/22px Inter, sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
-.stk-track { display: inline-flex; animation: stkScroll 70s linear infinite; }
-.stk-ticker:hover .stk-track { animation-play-state: paused; }
-.stk-i { padding: 0 14px; color: var(--muted); border-right: 1px solid rgba(255, 255, 255, 0.08); }
-.stk-i b { color: #fff; font-weight: 800; }
-.stk-i small { opacity: 0.7; }
-.stk-i i { font-style: normal; font-weight: 800; }
-.stk-i.up i { color: var(--pos); }
-.stk-i.down i { color: var(--neg); }
-@keyframes stkScroll { to { transform: translateX(-50%); } }
-body.reduce-motion .stk-track { animation: none; }
-body.reduce-motion .stk-ticker { overflow-x: auto; scrollbar-width: none; }
-@media (max-width: 640px) {
-  .stk-ticker { flex-basis: calc(100% + 32px); margin: -4px -16px -10px; height: 18px; font-size: 10px; line-height: 18px; }
-  .stk-i { padding: 0 10px; }
-}
 
 /* the circuit breaker: it trips on the LED board by the wheel (props3d.js); the spin button and the ticker go grey and red */
 body.trading-halted #spinBtn { opacity: 0.45; filter: grayscale(1); }
-body.trading-halted .stk-ticker { background: rgba(120, 0, 12, 0.55); }
 
 /* the 📉 Stonks app */
-.v-stonks { background: radial-gradient(120% 60% at 50% 0%, #0c2a1a, #040a06 70%); }
+.v-stonks { background: #040a06 /* ph-stonks */ url("data:image/png;base64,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") 0 0 / 100% 100% no-repeat; }
 .stk { padding: 12px 16px 16px; }
 .stk .up { color: var(--pos); }
 .stk .down { color: var(--neg); }
@@ -3196,13 +2533,7 @@ body.trading-halted .stk-ticker { background: rgba(120, 0, 12, 0.55); }
 .stk-shame b { font-size: 16px; color: var(--neg); }
 .stk-shame small { display: block; font-size: 12px; color: var(--muted); }
 /* ===== 🎩 Preston Goldworth III, the rival ===== */
-/* his side-bet card borrows the pick-up card, but sits bottom left: he stands right of the wheel, and your date's card owns the right */
-.rival-talk { right: auto; left: 16px; background: rgba(14, 11, 4, 0.95); border-color: rgba(232, 195, 90, 0.65); }
-.rival-talk .gf-who { color: #e8c35a; }
-.rival-talk .gf-warn { color: #d8c79a; font-weight: 600; }
-.rival-talk .gf-lines .btn:hover { border-color: #e8c35a; }
-.rival-talk.duel { border-color: #ff4d4d; box-shadow: 0 0 0 2px rgba(255, 77, 77, 0.25), 0 12px 34px rgba(0, 0, 0, 0.55); }
-body.reduce-motion .rival-talk { animation: none; }
+
 .rival-bubble { background: #fff6dc; }
 .rival-bubble::after { border-top-color: #fff6dc; }
 /* his app on your phone: the record, his texts, a block button that blocks nothing */
@@ -3214,7 +2545,7 @@ body.reduce-motion .rival-talk { animation: none; }
 .rv-block { flex: none; margin: 8px 14px 12px; }
 /* ===== 🕹️ Arcade ===== */
 .i-arcade { background: linear-gradient(#ff5fa2, #7a1fd1); }
-.v-arcade { background: radial-gradient(circle at 50% 0%, #2a0f40, #0b0b10 70%); }
+.v-arcade { background: #0b0b10 /* ph-arcade */ url("data:image/png;base64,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") 0 0 / 100% 100% no-repeat; }
 .ar { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 .ar-card { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; padding: 16px; border: 0; border-radius: 18px; color: #fff; text-align: left; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45); transition: transform 0.1s; }
 .ar-card span { grid-row: span 2; font-size: 42px; }
@@ -3231,7 +2562,7 @@ body.reduce-motion .rival-talk { animation: none; }
 body.reduce-motion .ar-card { transition: none; }
 /* ===== 🐂 OL' PAYOUT (the mechanical bull) ===== */
 html:has(> body.in-rodeo) { overflow: hidden; }
-/* like blackjack, the ring sits under the top bar so the phone, wallet and drinks still work */
+/* like blackjack, the ring has the whole window */
 .rd { position: fixed; inset: 0; z-index: 55; background: #140b06; opacity: 0; transition: opacity 0.35s; }
 .rd.on { opacity: 1; }
 .rd-stage { position: absolute; inset: 0; touch-action: none; } /* drag anywhere to lean */
@@ -3310,7 +2641,7 @@ body.reduce-motion .rd-gauge::before { animation: none; }
 .hs-edge { padding: 0; }
 .hs-edge .msg-tab.on { background: var(--gold); border-color: var(--gold); color: #1a1205; }
 /* the takeover card: board members and their bribes */
-.house-talk { max-height: calc(100% - 32px); overflow-y: auto; }
+
 .ht-member { margin: 6px 0; padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); }
 .ht-member small { color: #d8c79a; font-size: 11.5px; }
 .ht-pick { display: flex; gap: 6px; margin-top: 6px; }
@@ -3321,16 +2652,9 @@ body.reduce-motion .rd-gauge::before { animation: none; }
 .waiter.fired .waiter-body::after { content: '📦'; position: absolute; left: 50%; top: 42%; font-size: 64px; transform: translateX(-50%); }
 .waiter.fired { cursor: default; }
 /* ===== 📱 Drunk dialing, beer goggles & the regrets ===== */
-/* 📤 the "you just texted Mom" banner (top left: Dave's lands top right) */
-.dd-banner { position: fixed; top: 14px; left: 14px; z-index: 59; width: min(320px, calc(100% - 28px)); display: flex; flex-direction: column; gap: 2px; padding: 10px 14px 11px; border: 0; border-radius: 18px; background: rgba(245, 245, 250, 0.96); color: #111; font: inherit; text-align: left; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); cursor: pointer; transform: translateY(calc(-100% - 20px)); transition: transform 0.35s cubic-bezier(0.2, 1.4, 0.4, 1); }
-.dd-banner.show { transform: none; }
-.dd-top { font-size: 11px; color: #777; text-transform: uppercase; letter-spacing: 0.04em; }
-.dd-banner b { font-size: 14px; }
-.dd-banner q { font-size: 14px; line-height: 1.3; color: #1a4fd8; overflow-wrap: anywhere; }
 
 /* 📞 the accidental call: the hang-up button is too small and won't hold still */
-.dd-call { position: fixed; left: 50%; bottom: 24px; z-index: 62; width: min(260px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 18px 16px 16px; border-radius: 24px; background: linear-gradient(180deg, rgba(30, 40, 60, 0.97), rgba(10, 14, 24, 0.97)); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); color: #fff; text-align: center; opacity: 0; transform: translate(-50%, 30px); transition: opacity 0.3s, transform 0.3s; }
-.dd-call.on { opacity: 1; transform: translate(-50%, 0); }
+.dd-call { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 24px 18px; background: linear-gradient(180deg, #1e283c, #0a0e18); color: #fff; text-align: center; }
 .dd-face { width: 64px; height: 64px; display: grid; place-items: center; margin-bottom: 4px; border-radius: 50%; background: rgba(255, 255, 255, 0.1); font-size: 34px; animation: ddRing 1s ease-in-out infinite; }
 .dd-call b { font-size: 18px; }
 .dd-status { color: #8fe3a0; font-variant-numeric: tabular-nums; }
@@ -3340,20 +2664,7 @@ body.reduce-motion .rd-gauge::before { animation: none; }
 @keyframes ddWobble { 0%, 100% { transform: translate(0, 0) rotate(0); } 25% { transform: translate(7px, -3px) rotate(14deg); } 50% { transform: translate(-5px, 4px) rotate(-10deg); } 75% { transform: translate(-8px, -2px) rotate(8deg); } }
 @keyframes ddRing { 0%, 100% { box-shadow: 0 0 0 0 rgba(143, 227, 160, 0.5); } 70% { box-shadow: 0 0 0 14px rgba(143, 227, 160, 0); } }
 
-/* 🥽 beer goggles: a soft rosy glow over the stage, floating hearts and a caption */
-.dd-goggles { position: absolute; inset: 0; z-index: 4; pointer-events: none; opacity: 0; transition: opacity 0.8s; background: radial-gradient(ellipse at center, transparent 35%, rgba(255, 120, 190, 0.32) 100%); }
-body.beer-goggles .dd-goggles { opacity: 1; }
 body.beer-goggles #wheel canvas { filter: saturate(1.35) brightness(1.08) contrast(0.92); }
-.dd-goggles i { position: absolute; bottom: -30px; font-style: normal; font-size: 22px; opacity: 0.85; animation: ddFloat 5s linear infinite; }
-.dd-goggles i:nth-child(1) { left: 8%; animation-delay: 0s; }
-.dd-goggles i:nth-child(2) { left: 22%; animation-delay: 1.4s; font-size: 16px; }
-.dd-goggles i:nth-child(3) { left: 37%; animation-delay: 2.9s; }
-.dd-goggles i:nth-child(4) { left: 52%; animation-delay: 0.7s; font-size: 28px; }
-.dd-goggles i:nth-child(5) { left: 66%; animation-delay: 2.1s; }
-.dd-goggles i:nth-child(6) { left: 80%; animation-delay: 3.6s; font-size: 18px; }
-.dd-goggles i:nth-child(7) { left: 92%; animation-delay: 1s; }
-@keyframes ddFloat { from { transform: translateY(0) rotate(-10deg); } to { transform: translateY(-60vh) rotate(15deg); opacity: 0; } }
-.dd-caption { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 14px; border-radius: 999px; background: rgba(255, 80, 160, 0.82); color: #fff; font-size: 14px; text-align: center; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); box-shadow: 0 0 20px rgba(255, 120, 190, 0.6); }
 
 /* 😬 the morning after: what you sent, and what's on your arm */
 .h-card:has(.dd-regrets, .dd-tattoo) { max-height: calc(100% - 32px); overflow-y: auto; }
@@ -3372,10 +2683,9 @@ body.beer-goggles #wheel canvas { filter: saturate(1.35) brightness(1.08) contra
 .dd-tattoo b { color: #ffd36b; }
 .dd-tattoo small { display: block; opacity: 0.7; }
 
-body.reduce-motion :is(.dd-face, .dd-goggles i, .dd-unsend.nope) { animation: none; }
+body.reduce-motion :is(.dd-face, .dd-unsend.nope) { animation: none; }
 body.reduce-motion .dd-hangup { animation: none; transform: rotate(12deg); }
-body.reduce-motion .dd-goggles i { bottom: auto; top: 30%; opacity: 0.6; }
-body.reduce-motion .dd-banner { transition: none; }
+
 /* ===== 🌀 THE BLACKOUT DREAM ===== */
 html:has(> body.dreaming) { overflow: hidden; }
 /* above the hotel room (57), so the white can lift off it. The dream itself is drawn on the casino's
@@ -3385,13 +2695,12 @@ html:has(> body.dreaming) { overflow: hidden; }
 .dm-stage { position: absolute; inset: 0; touch-action: none; cursor: grab; }
 .dm-stage:active { cursor: grabbing; }
 .dm.locked .dm-stage { cursor: none; }
-.dm-cross { display: none; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #ffe2a0; box-shadow: 0 0 0 2px rgba(42, 10, 64, 0.6), 0 0 10px rgba(255, 190, 90, 0.8); }
-.dm.locked .dm-cross { display: block; }
+
 /* while the dream has the casino's canvas, the casino's own things step out of the way, and the
-   canvas stops swaying and blurring (the dream does its own swimming) */
-body.dream-world :is(.topbar, .table-area, .history, .result, .ctl-card, .seat-hint, .fp-hint, .fp-aim, .fp-cross, .fp-stick, .w3-bubble, .phone-spare, #onlineBar, .bar-hud) { visibility: hidden !important; }
+   canvas holds still (the dream does its own swimming) */
+body.dream-world :is(.table-area, .fp-stick) { visibility: hidden !important; }
 body.dream-world :is(main, .stage, #wheel) { animation: none !important; filter: none !important; transform: none !important; }
-/* …and the canvas has the whole window: you're in the dream, not looking at it under the top bar
+/* …and the canvas has the whole window: you're in the dream, not looking at it in a frame
    (it's resized while the tunnel's shut, and back again under the white) */
 body.dream-world #wheel { position: fixed; inset: 0; z-index: 56; }
 /* the tunnel: a dark ring closing in on the middle of the screen as the casino swims away */
@@ -3401,34 +2710,10 @@ body.dream-world #wheel { position: fixed; inset: 0; z-index: 56; }
 .dm-tunnel b { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 54px; letter-spacing: 0.2em; color: #c9a8ff; opacity: 0; transition: opacity 0.6s 1s; }
 .dm.closing .dm-tunnel b { opacity: 1; }
 .dm.open .dm-tunnel { opacity: 0; }
-.dm-hud { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.8s; }
-.dm.playing .dm-hud { opacity: 1; }
-.dm-time { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); font-family: Cinzel, serif; font-size: 52px; font-weight: 700; color: #ffe2a0; text-shadow: 0 0 18px rgba(255, 190, 90, 0.8), 0 3px 0 #3a0f55; }
-.dm-time.low { color: #ff9ec8; animation: dmPulse 1s ease-in-out infinite; }
-@keyframes dmPulse { 50% { transform: translateX(-50%) scale(1.12); } }
-.dm-bottom { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(460px, calc(100% - 24px)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.dm-offer { padding: 7px 14px; border-radius: 99px; background: rgba(255, 207, 107, 0.92); color: #2a0a40; font-size: 14px; font-weight: 600; text-align: center; box-shadow: 0 0 22px rgba(255, 207, 107, 0.6); animation: dmPulse2 1.2s ease-in-out infinite; }
-.dm-offer[hidden] { display: none; }
-@keyframes dmPulse2 { 50% { transform: scale(1.05); } }
-.dm-pocket { padding: 6px 12px; border-radius: 12px; background: rgba(26, 6, 50, 0.55); border: 1px solid rgba(255, 207, 107, 0.4); color: #f3e6ff; font-size: 14px; text-align: center; }
-.dm-pocket:empty { display: none; }
-.dm-pocket b { font-size: 18px; margin-right: 6px; color: #fff; }
-.dm-pocket i { font-style: normal; font-weight: 800; color: #ffcf6b; }
-.dm-hint { font-size: 12px; color: rgba(243, 230, 255, 0.75); text-align: center; text-shadow: 0 1px 3px #000; }
-/* what the dream paid: a caption low on the glass, not a card over the world */
-.dm-card { position: absolute; left: 50%; bottom: 110px; transform: translateX(-50%); width: min(380px, calc(100% - 32px)); padding: 12px 16px; border-radius: 16px; text-align: center; color: #f3e6ff; background: rgba(30, 8, 56, 0.6); border: 1px solid rgba(255, 207, 107, 0.6); text-shadow: 0 1px 3px #000; }
-.dm-card[hidden] { display: none; }
-.dm-card h3 { margin: 0 0 4px; font-family: Cinzel, serif; font-size: 30px; color: #ffe2a0; }
-.dm-card h3 small { font-family: system-ui, sans-serif; font-size: 13px; font-weight: 400; opacity: 0.75; }
-.dm-card p { margin: 0 0 10px; font-size: 14px; }
-.dm-prize { font-size: 22px; color: #ffcf6b; }
+
 .dm-white { position: absolute; inset: 0; background: #fff8ee; opacity: 0; pointer-events: none; transition: opacity 1.4s ease-in; }
 .dm.white .dm-white { opacity: 1; }
-@media (max-width: 480px) {
-  .dm-time { top: 16px; font-size: 42px; }
-  .dm-hint { font-size: 11px; }
-}
-body.reduce-motion :is(.dm-time.low, .dm-offer) { animation: none; }
+
 body.reduce-motion .dm-tunnel::before { transition-duration: 1.2s; }
 /* the morning the dream wakes you into: in the casino its card sits over the live hotel room, so no
    blur behind it or in its entrance (each blur size is a new shader for the browser to make, and on
@@ -3448,15 +2733,7 @@ html:has(> body.in-pong) { overflow: hidden; }
 .pg-score[hidden] { display: none; }
 .pg-score b { letter-spacing: -0.15em; font-size: 14px; }
 .pg-score em { font-style: normal; font-weight: 600; color: #ffd23f; }
-.pg-banner { position: absolute; left: 50%; top: 30%; z-index: 3; translate: -50% -50%; font-family: Cinzel, serif; font-weight: 900; font-size: clamp(28px, 7vw, 60px); color: #fff4d6; text-shadow: 0 4px 20px #000, 0 0 30px rgba(255, 63, 168, 0.7); white-space: nowrap; opacity: 0; scale: 0.6; transition: opacity 0.25s, scale 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); pointer-events: none; }
-.pg-banner.on { opacity: 1; scale: 1; }
-.pg-banner.win { color: #ffdf7a; }
-.pg-banner.lose { color: #ff8a9a; }
-/* Dave's speech bubble, over his head */
-.pg-bubble { position: absolute; z-index: 3; max-width: min(240px, 70vw); padding: 8px 12px; border-radius: 14px; background: #fff; color: #1a1a1a; font-weight: 800; font-size: 14px; line-height: 1.25; text-align: center; translate: -50% -100%; opacity: 0; scale: 0.5; transform-origin: 50% 100%; transition: opacity 0.2s, scale 0.3s cubic-bezier(0.3, 1.6, 0.5, 1); pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
-.pg-bubble::after { content: ""; position: absolute; left: 50%; bottom: -8px; margin-left: -8px; border: 8px solid transparent; border-bottom: 0; border-top-color: #fff; }
-.pg-bubble.on { opacity: 1; scale: 1; }
-body.reduce-motion .pg-bubble, body.reduce-motion .pg-banner { transition: opacity 0.2s; scale: 1; }
+
 .pg-bottom { position: absolute; left: 50%; bottom: 12px; translate: -50% 0; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 8px; width: min(640px, calc(100% - 20px)); pointer-events: none; }
 .pg-bottom > * { pointer-events: auto; }
 .pg-phase { padding: 5px 12px; border-radius: 99px; background: rgba(12, 6, 16, 0.75); color: rgba(255, 236, 200, 0.85); font-size: 12px; font-weight: 800; letter-spacing: 0.05em; pointer-events: none; }
@@ -3484,8 +2761,8 @@ body.reduce-motion .pg-bubble, body.reduce-motion .pg-banner { transition: opaci
 /* ===== 🦹 Dave's Big Score (the heist) ===== */
 html:has(> body.in-heist) { overflow: hidden; }
 /* no drinks on a job: the bar card steps aside so your watch (heat + clock, bottom left) is never covered */
-body.in-heist :is(.bar-hud, .fp-stick) { visibility: hidden; pointer-events: none; }
-/* the whole screen: no top bar, just you, a balaclava and some lasers */
+body.in-heist :is(.fp-stick) { visibility: hidden; pointer-events: none; }
+/* the whole screen: just you, a balaclava and some lasers */
 .hs { position: fixed; inset: 0; z-index: 57; background: #07070c; opacity: 0; transition: opacity 0.35s; color: #fff; }
 .hs.on { opacity: 1; }
 .hs-stage { position: absolute; inset: 0; touch-action: none; } /* drag to sidestep, turn the dial, swipe lanes */
@@ -3593,62 +2870,6 @@ main { min-height: 0; }
 #wheel canvas, #wheel canvas:active { cursor: crosshair; }
 body.fp-locked #wheel canvas { cursor: none; }
 
-.fp-cross {
-  position: absolute; left: 50%; top: 50%; z-index: 2; display: none;
-  width: 18px; height: 18px; translate: -50% -50%; pointer-events: none;
-  border-radius: 50%; border: 2px solid rgba(255, 244, 214, 0.85);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.4);
-}
-.fp-cross::after {
-  content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; translate: -50% -50%;
-  border-radius: 50%; background: #ffd23f; box-shadow: 0 0 6px #ffd23f;
-}
-body.fp-locked .fp-cross { display: block; }
-body.fp-blocked .fp-cross { display: none; }
-
-.fp-aim {
-  position: absolute; left: 50%; top: calc(50% + 26px); z-index: 2; translate: -50% 0;
-  padding: 6px 14px; border-radius: 99px; pointer-events: none; white-space: nowrap;
-  font-size: 13px; color: #fff4d6; background: rgba(8, 4, 10, 0.72);
-  box-shadow: 0 0 0 1px rgba(224, 180, 92, 0.45), 0 6px 18px rgba(0, 0, 0, 0.5);
-  opacity: 0; transition: opacity 0.15s;
-}
-.fp-aim.on { opacity: 1; }
-.fp-aim b { color: #ffd23f; }
-.fp-aim em { font-style: normal; color: #3ef08a; }
-.fp-aim s { opacity: 0.55; }
-body:not(.fp-locked) .fp-aim { left: var(--mx, 50%); top: var(--my, 50%); translate: -50% 22px; }
-body.fp-blocked .fp-aim { opacity: 0; }
-
-.fp-hint {
-  position: absolute; left: 50%; top: 58px; z-index: 2; translate: -50% 0;
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  width: min(760px, 92vw); padding: 10px 18px; border-radius: 16px; pointer-events: none;
-  text-align: center; color: #fff4d6; background: rgba(8, 4, 10, 0.7);
-  box-shadow: 0 0 0 1px rgba(224, 180, 92, 0.5), 0 0 30px rgba(255, 210, 63, 0.18);
-  animation: fpHint 1.8s ease-in-out infinite;
-}
-.fp-hint b { font: 900 16px Cinzel, serif; letter-spacing: 0.06em; color: #ffd23f; }
-.fp-hint span { font-size: 11.5px; line-height: 1.5; color: #d8cfbd; }
-body.fp-locked .fp-hint, body.fp-blocked .fp-hint, .fp-hint.gone { display: none; }
-@keyframes fpHint { 50% { box-shadow: 0 0 0 1px rgba(255, 210, 63, 0.9), 0 0 40px rgba(255, 210, 63, 0.35); } }
-/* once you've played: whenever the mouse is let go (Esc, the phone, a game), just the one line saying how to grab it again */
-.fp-hint.mini { width: auto; padding: 6px 14px; animation: none; }
-.fp-hint.mini b { font-size: 13px; }
-.fp-hint.mini span { display: none; }
-
-/* 🪑 a game has you (sat at it, or mid-round): the way out, on screen the whole time (main.js) */
-.seat-hint {
-  position: fixed; left: 50%; top: 70px; z-index: 56; translate: -50% 0; display: none;
-  padding: 6px 14px; border-radius: 99px; pointer-events: none; white-space: nowrap;
-  font-size: 13px; color: #fff4d6; background: rgba(8, 4, 10, 0.72);
-  box-shadow: 0 0 0 1px rgba(224, 180, 92, 0.45), 0 6px 18px rgba(0, 0, 0, 0.5);
-}
-.seat-hint.on { display: block; }
-.seat-hint b { display: inline-block; min-width: 1.4em; padding: 0 5px; border-radius: 5px; background: #ffd23f; color: #1a1008; text-align: center; }
-.seat-hint small { font-size: 11.5px; color: #d8cfbd; }
-body.fp-blocked .seat-hint { display: none; }
-
 .fp-stick {
   position: absolute; left: 22px; bottom: 22px; z-index: 3; width: 120px; height: 120px;
   border-radius: 50%; touch-action: none;
@@ -3661,29 +2882,17 @@ body.fp-blocked .seat-hint { display: none; }
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 body.fp-blocked .fp-stick { display: none; }
-body.reduce-motion .fp-hint { animation: none; }
 
-/* 🎥 Dragon Rush in first person: the bar, buy panel and logo hang in the hall (room3d.js), so the
-   grid keeps their room empty and the cabinet stays framed where it was */
-.slots-view.fp3d .dr-layout { grid-template-rows: 1fr 118px; }
 .in-3d { box-shadow: none !important; }
 /* 🚶 how to get about in a room (room3d.js), shown for a while when you come in */
 .r3-hint { position: absolute; top: 14px; left: 50%; translate: -50% 0; z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 16px; border-radius: 14px; background: rgba(12, 6, 12, 0.8); border: 1px solid rgba(255, 211, 107, 0.45); color: #fff1c2; font-size: 13px; text-align: center; pointer-events: none; transition: opacity 0.8s; }
 .r3-hint span { font-size: 11.5px; color: rgba(255, 241, 194, 0.75); }
 .r3-hint.gone { opacity: 0; }
 /* ===== 👯 Friends: the room app, the strip over the table, other people's chips ===== */
-.on-bar .pos, .on-list .pos, .on-feed .pos { color: var(--pos); }
-.on-bar .neg, .on-list .neg, .on-feed .neg { color: var(--neg); }
+ .on-list .pos, .on-feed .pos { color: var(--pos); }
+ .on-list .neg, .on-feed .neg { color: var(--neg); }
 .on-dot { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--c); border: 2px dashed rgba(255, 255, 255, 0.85); color: #14101f; font-size: 10px; font-weight: 900; font-style: normal; line-height: 1; text-transform: uppercase; }
-.on-bar { display: flex; align-items: center; gap: 14px; width: 100%; max-width: 1000px; margin: 0 auto 12px; padding: 7px 12px; border-radius: 10px; background: var(--panel); border: 1px solid rgba(224, 180, 92, 0.4); color: var(--text); font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer; }
-.on-bar[hidden] { display: none; }
-.on-bar:hover { border-color: var(--gold); }
-.on-top { display: flex; gap: 14px; flex: 1; min-width: 0; overflow: hidden; }
-.on-top > span { display: inline-flex; align-items: center; gap: 5px; flex: none; }
-.on-top .me { color: var(--gold); }
-.on-bar b { font-variant-numeric: tabular-nums; }
-.on-bar small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-.on-clock { color: var(--gold); flex: none; }
+
 .on-ghosts { position: absolute; left: 1px; top: 1px; z-index: 3; display: flex; pointer-events: none; }
 .on-ghosts .on-dot { width: 17px; height: 17px; font-size: 9px; margin-right: -6px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
 .hot .on-ghosts { left: 50%; top: 50%; transform: translate(-50%, -50%); }
@@ -3708,15 +2917,11 @@ body.reduce-motion .fp-hint { animation: none; }
 .on-join .st-note { margin: 0; }
 .on-look:empty { display: none; }
 .on-rooms small { overflow-wrap: anywhere; }
-@media (max-width: 700px) {
-  .on-bar { flex-wrap: wrap; gap: 4px 12px; }
-  .on-bar small { flex-basis: 100%; }
-}
 
 /* ===== 🐐 Raise the Goat ===== */
 /* the 🐐 Goat app on your phone: the pen up top, the goat's life below */
 .i-goat { background: linear-gradient(#b8f07a, #4a9a2a); }
-.v-goat { background: radial-gradient(120% 60% at 50% 0%, #1e3a14, #08110a 70%); }
+.v-goat { background: #08110a /* ph-goat */ url("data:image/png;base64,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") 0 0 / 100% 100% no-repeat; }
 .v-goat > * { animation: phIn 0.32s ease-out backwards; }
 .gt-pen { position: relative; flex: none; height: 230px; margin: 0 10px; border-radius: 22px; overflow: hidden; background: #8fd0ff; box-shadow: inset 0 0 0 1px rgba(184, 240, 122, 0.3); }
 .gt-pen canvas { display: block; width: 100%; height: 100%; }
@@ -3762,7 +2967,7 @@ body.reduce-motion .fp-hint { animation: none; }
 .gt-cabinet div { margin-top: 4px; font-size: 20px; letter-spacing: 2px; }
 .gt-cabinet i { font-size: 12px; color: var(--muted); letter-spacing: 0; }
 
-/* 🏁 the Goat Derby: a full-screen room under the top bar, like the bull */
+/* 🏁 the Goat Derby: a full-screen room, like the bull */
 html:has(> body.in-derby) { overflow: hidden; }
 .gt-room { position: fixed; inset: 0; z-index: 55; background: #1a1030; opacity: 0; transition: opacity 0.35s; }
 .gt-room.on { opacity: 1; }
@@ -3800,25 +3005,12 @@ html:has(> body.in-derby) { overflow: hidden; }
 .gt-actions .gt-go { min-width: 140px; font-size: 16px; letter-spacing: 0.05em; }
 .gt-cheer b { margin-left: 4px; }
 .gt-screen { display: contents; } /* (on its own screen, the banner and the commentator float as they are) */
-/* 🏁 in the casino: the chalkboard and the buttons on the bookie's counter, and the big screen across
-   the track (room3d.js pins them in the lot; the commentator's last line stays up there, the big
-   moments flash up over it). Under the casino's own controls card, never over it; the lot's name is
-   painted on the screen in 3D (goat3d.js) */
+/* 🏁 in the casino: the chalkboard and the buttons are on the bookie's counter (room3d.js pins them in
+   the lot), and the banner and the commentator are painted on the big screen across the track
+   (derbylot3d.js BigScreen): what's here of those two is only for screen readers, never on the glass */
 .gt-room.world-room { z-index: 53; }
 .gt-room.world-room .gt-title { display: none; }
-/* (the screen's one fixed size, whatever's on it: nothing in the lot is rebuilt when the commentator talks) */
-.gt-room.world-room .gt-screen { display: flex; flex-direction: column; align-items: stretch; gap: 6px; box-sizing: border-box; height: 240px; overflow: hidden; padding: 10px 12px 12px; pointer-events: none; }
-.gt-room.world-room .gt-screen > * { position: static; left: auto; top: auto; translate: none; max-width: none; flex: none; }
-.gt-room.world-room .gt-banner { height: 46px; overflow: hidden; font-size: 38px; line-height: 46px; text-align: center; white-space: nowrap; text-overflow: ellipsis; scale: 1; transition: opacity 0.25s; text-shadow: 0 2px 0 #000, 0 0 10px rgba(184, 240, 122, 0.6); }
-/* (the commentator's line: room for three lines, and derby.js brings a long one down a size till it's all on) */
-.gt-room.world-room .gt-say { opacity: 1; height: 70px; padding: 6px 14px; overflow: hidden; font-size: 19px; line-height: 1.2; border-radius: 14px; box-shadow: none; }
-.gt-room.world-room .gt-tote { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 14px; flex: 1; min-height: 0; color: #f4f8ee; font-size: 15px; }
-.gt-tote { display: none; } /* (just on the big screen in the casino) */
-.gt-thead { grid-column: 1 / -1; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #b8f07a; }
-.gt-trow { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 6px; }
-.gt-trow b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gt-trow em { font-style: normal; font-weight: 800; font-variant-numeric: tabular-nums; color: #ffdf7a; }
-.gt-trow.you b { color: #ffd23f; }
+.gt-room.world-room .gt-screen { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); pointer-events: none; }
 .gt-room.world-room .gt-bar { backdrop-filter: none; } /* (a blur through a console that's tilted in 3D costs every frame) */
 .gt-room.world-room.gt-racing .gt-board { opacity: 0; visibility: hidden; } /* (your eyes are up on the race) */
 .gt-room.world-room .gt-odd:disabled { cursor: default; }
@@ -3915,6 +3107,10 @@ body.world.in-slots .stage, body.world.in-slots .table-area { transform: none; o
 .world-room { background: transparent !important; pointer-events: none; }
 .world-room button, .world-room input, .world-room select, .world-room label, .world-room a, .world-room .in-3d { pointer-events: auto; }
 .world-room.world-away, .world-room.world-away * { visibility: hidden !important; }
+/* 🃏 three cards to choose from: a table's console would lie right across them (and DEAL under your mouse) */
+body.cards-up .world-room, body.cards-up .world-room * { visibility: hidden !important; }
+/* (and your thumb's own buttons. Still there, only out of sight: a 🛡️ or a stick you had hold of lets go when you do) */
+body.cards-up :is(.bw-btn, .phone-btn, .fp-stick), body.cards-up :is(.phone-btn, .fp-stick) * { visibility: hidden !important; pointer-events: none !important; }
 .world-room [data-act="leave"] { display: none !important; } /* you walk out, through the archway */
 .world-room .bj-stage, .world-room .rd-stage, .world-room .pg-stage, .world-room .dr-canvas { pointer-events: none; }
 /* sat at the bull or the pong table: drag anywhere to lean / throw, as before */
@@ -3930,11 +3126,6 @@ body.world-seated .world-room .rd-stage, body.world-seated .world-room .pg-stage
 .rd.world-room .rd-needle { box-shadow: 0 0 0 2px #140b06; }
 .rd.world-room .rd-gauge::before { box-shadow: none; }
 .rd.world-room.disco :is(.rd-hud, .rd-bar) { box-shadow: 0 0 0 2px rgba(255, 45, 154, 0.5); }
-/* 😵‍💫 Buzzed and up, in the casino the room swims a little (booze.js): no blur pulsing over the
-   casino's canvas (every size of blur it went through was a new shader for the browser to make, and
-   the first time round that held the frame up) */
-body.world:is(.drunk-2, .drunk-3, .drunk-4) #wheel { animation: none; filter: none; }
-body.world:is(.drunk-2, .drunk-3, .drunk-4) :is(.dr-canvas, .bj-stage canvas) { animation: none; filter: none; }
 .slots-view.world-room { transform: none; visibility: hidden; transition: none; }
 .slots-view.world-room.open { visibility: visible; }
 
@@ -3946,7 +3137,7 @@ body.world .kitchen.world-event .k-stage { pointer-events: none; }
 /* their solid backdrops used to cover the top bar: with the casino showing through, it steps aside,
    right out of the way, so the room fills the screen to the top (the game show keeps it: it sits
    below it on purpose) */
-body.world:is(.in-heist, .kitchen-on, .hangover-on):not(.dreaming) .topbar { display: none; }
+
 /* 🧾 the kitchen's screens are things in the kitchen (Stage3D.pin): the card reader by the till,
    the ticket screen behind the sink, with the chef's yelling on it */
 .k-ui .k-choices { background: rgba(16, 9, 6, 0.97); box-shadow: none; }
@@ -3958,10 +3149,7 @@ body.world:is(.in-heist, .kitchen-on, .hangover-on):not(.dreaming) .topbar { dis
 .k-hud .k-hint { position: static; transform: none; display: inline-block; margin-top: 8px; }
 /* ☀️ the morning after: this morning's card is on the hotel's tablet, on your knees */
 .hangover .h-card.in-room { backdrop-filter: none; background: rgba(16, 12, 10, 0.97); box-shadow: none; max-height: 640px; overflow-y: auto; }
-/* (and last night's drinks aren't on the table in front of you: the tablet is) */
-body.hangover-on .bar-hud { visibility: hidden; }
-/* 🧾 while something's got you, the bill waits (tab.js) */
-body:is(.hangover-on, .in-heist, .in-show, .dreaming, .bw-dying, .bonus-active, .vip-party-on, .in-derby) .tab-chip { opacity: 0.5; filter: grayscale(0.6); cursor: default; }
+
 /* and your eyes open on the room, slowly, unwillingly */
 .h-lids { position: absolute; inset: 0; pointer-events: none; }
 .h-lids::before, .h-lids::after { content: ''; position: absolute; left: 0; right: 0; height: 51%; background: #000; transition: transform 2.2s cubic-bezier(0.6, 0, 0.3, 1); }
@@ -3970,80 +3158,82 @@ body:is(.hangover-on, .in-heist, .in-show, .dreaming, .bw-dying, .bonus-active, 
 .h-lids.open::before { transform: translateY(-101%); }
 .h-lids.open::after { transform: translateY(101%); }
 
-/* 🍸 the waiter's speech bubble, over his head on the casino floor (waiter3d.js) */
-.w3-bubble {
-  position: fixed; left: 0; top: 0; z-index: 6; pointer-events: none;
-  max-width: 240px; padding: 7px 12px; border-radius: 14px;
-  background: #fff; color: #1a1a1a; font: 700 13px/1.3 Inter, sans-serif; text-align: center;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
-  opacity: 0; transition: opacity 0.25s;
-}
-.w3-bubble::after { content: ''; position: absolute; left: 50%; bottom: -7px; margin-left: -7px; border: 7px solid transparent; border-bottom: 0; border-top-color: #fff; }
-.w3-bubble.pop { opacity: 1; }
-.w3-bubble.off { opacity: 0 !important; }
-
 /* 💥 bar fight (brawl.js): hearts, bullets, the red flash when you're hit, and the card when you're dead */
 .bw-hud { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
-.bw-hearts, .bw-ammo { position: absolute; right: 16px; font: 800 15px Inter, system-ui, sans-serif; color: #fff4d6; text-shadow: 0 1px 4px #000; }
-.bw-hearts { bottom: 74px; font-size: 22px; letter-spacing: 2px; }
-.bw-ammo { bottom: 46px; }
-.bw-flash { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 35%, rgba(200, 0, 20, 0.75)); }
-.bw-flash.on { animation: bwFlash 0.6s ease-out; }
-@keyframes bwFlash { from { opacity: 1; } }
-.bw-dead { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: radial-gradient(ellipse at center, rgba(40, 0, 6, 0.25), rgba(20, 0, 4, 0.8)); }
-body.bw-dying .bw-dead { display: flex; animation: bwIn 0.6s ease-out; }
-@keyframes bwIn { from { opacity: 0; transform: scale(1.15); } }
-.bw-dead b { max-width: 760px; font: 900 clamp(26px, 4.5vw, 46px)/1.1 Impact, 'Arial Black', sans-serif; text-transform: uppercase; color: #fff; -webkit-text-stroke: 1.5px #000; paint-order: stroke fill; text-shadow: 0 4px 0 #6a0010; }
-.bw-dead small { max-width: 560px; font: 600 15px Inter, system-ui, sans-serif; color: #ffd9de; text-shadow: 0 1px 3px #000; }
-body.bw-dying .fp-cross, body.bw-dying .fp-aim { visibility: hidden; }
-.bw-btn { position: absolute; right: 18px; bottom: 110px; width: 64px; height: 64px; border-radius: 50%; border: 2px solid rgba(255, 244, 214, 0.6); background: rgba(20, 6, 14, 0.6); font-size: 30px; pointer-events: auto; touch-action: manipulation; }
-.bw-btn[hidden] { display: none; }
-.bw-cam { position: fixed; bottom: 184px; width: 52px; height: 52px; font-size: 24px; z-index: 5; }
-body.phone-on .bw-cam { display: none; }
-@media (prefers-reduced-motion: reduce) { .bw-flash.on, body.bw-dying .bw-dead { animation: none; } }
 
-/* ---------- ⌨️ the controls card, top right under the bar (js/controls.js) and the crosshair on the consoles ----------
-   What your keys and mouse do right now: the floor's, or the game you're sat at. ? or its button folds it. */
-.ctl-card {
-  /* (top right, not bottom right: down there it sat on the roulette table's REBET and ×2) */
-  position: fixed; right: 14px; top: 96px; z-index: 54; display: none;
-  width: max-content; max-width: min(300px, calc(100vw - 28px)); padding: 8px 10px 9px; border-radius: 14px;
-  color: #fff4d6; font-size: 12px; line-height: 1.25; pointer-events: none;
-  background: linear-gradient(160deg, rgba(26, 12, 22, 0.78), rgba(8, 4, 10, 0.82));
-  box-shadow: 0 0 0 1px rgba(224, 180, 92, 0.5), 0 10px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 233, 168, 0.12);
-  backdrop-filter: blur(6px);
-}
-.ctl-card.on { display: block; }
-body.fp-blocked .ctl-card:not(.keep), body.phone-on .ctl-card { display: none; }
-.ctl-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 6px; }
-.ctl-head b { font: 800 11px Cinzel, Georgia, serif; letter-spacing: 0.08em; text-transform: uppercase; color: #ffd23f; white-space: nowrap; }
-.ctl-min {
-  pointer-events: auto; flex: none; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 6px; cursor: pointer;
-  border: 1px solid rgba(224, 180, 92, 0.45); background: rgba(255, 210, 63, 0.08); color: #ffe9a8; font-size: 11px; line-height: 1;
-}
-.ctl-min:hover { background: rgba(255, 210, 63, 0.22); }
-.ctl-card ul { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; padding: 0; list-style: none; }
-.ctl-card li { display: contents; }
-.ctl-card li > span, .ctl-out > span { align-self: center; color: #e9dfc8; }
-.ctl-card kbd, .ctl-out kbd {
-  display: inline-block; min-width: 1.6em; padding: 2px 6px; border-radius: 5px; text-align: center; white-space: nowrap;
-  font: 800 10.5px/1.3 Inter, system-ui, sans-serif; color: #1a1008;
-  background: linear-gradient(#fff1c2, #e3b452); box-shadow: 0 2px 0 #8a5a12, 0 0 0 1px rgba(0, 0, 0, 0.35);
-}
-.ctl-card i { margin: 0 3px; font-style: normal; color: rgba(255, 233, 168, 0.55); }
-.ctl-keys { justify-self: end; white-space: nowrap; }
-.ctl-out { display: flex; align-items: center; gap: 8px; margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(224, 180, 92, 0.3); }
-.ctl-out[hidden] { display: none; }
-.ctl-out > span { color: #ffd23f; font-weight: 700; }
-/* folded: just the title and the way out */
-.ctl-card.min ul { display: none; }
-.ctl-card.min .ctl-head { margin-bottom: 0; }
+.bw-btn { position: absolute; right: 18px; bottom: 80px; width: 64px; height: 64px; border-radius: 50%; border: 2px solid rgba(255, 244, 214, 0.6); background: rgba(20, 6, 14, 0.6); font-size: 30px; pointer-events: auto; touch-action: manipulation; }
+.bw-btn[hidden] { display: none; }
+/* (👊 and 🛡️ side by side under your right thumb: one tapped, one held) */
+.bw-block { right: 92px; bottom: 83px; width: 58px; height: 58px; font-size: 26px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.bw-punch { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.bw-punch:active, .bw-block:active { background: rgba(255, 210, 63, 0.4); transform: scale(0.94); }
+body:is(.phone-on, .fp-blocked) .bw-hud .bw-btn { display: none; }
+.bw-cam { position: fixed; right: 134px; bottom: 16px; width: 52px; height: 52px; font-size: 24px; z-index: 5; }
+body.phone-on .bw-cam { display: none; }
+
 /* the console button the crosshair's on (fpcontrols.js: the browser's :hover doesn't follow it) */
 .in-3d .fp-hover:not(:disabled), .world-room .fp-hover:not(:disabled) {
   filter: brightness(1.22); outline: 2px solid #ffd23f; outline-offset: 2px;
   box-shadow: 0 0 14px rgba(255, 210, 63, 0.6) !important;
 }
 .in-3d .bj-chip.fp-hover { translate: 0 -4px; }
-/* the mouse is a game's hand right now (pong's throw, the bull's lean): no crosshair, no label */
-body.fp-hand .fp-cross, body.fp-hand .fp-aim { display: none; }
-@media (pointer: coarse) { .ctl-card { display: none !important; } }
+
+/* ===== 🏷️ nothing flat on the glass (js/paper3d.js, watch3d.js, fixtures3d.js) =====
+   What the casino has to tell you is on things in it: slips of card, plates, your watch, a coaster.
+   What's left here is the same words for a screen reader, and buttons for a thumb. */
+.for-ears { position: fixed; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
+
+/* ⌚ holding your wrist up: whatever console you're sat at dims, so there's nothing over the dial */
+body.watch-up :is(.bj-bar, .gt-board, .gt-bottom, .pg-bottom, .rd-bottom).in-3d { opacity: 0 !important; visibility: hidden !important; transition: opacity 0.12s, visibility 0s 0.12s; }
+/* …and a glance at it on a phone held up: only the table's sign, up where the dial goes. (Not the console:
+   you get a glance after every round, and DEAL's on there) */
+body.watch-glance :is(.bj-title, .pg-title).in-3d { opacity: 0 !important; visibility: hidden !important; transition: opacity 0.12s, visibility 0s 0.12s; }
+
+/* 📱 your phone and ⌚ your watch, under your right thumb (no T and no Tab on a touch screen): along the
+   bottom, under 👊 and 🛡️, below the table's own rail. Never on the felt or its buttons */
+.phone-btn { display: none; }
+.ph-badge { position: absolute; top: -4px; right: -4px; min-width: 18px; padding: 0 4px; border-radius: 9px; background: #ff3b4e; color: #fff; font: 800 11px/18px Inter, system-ui, sans-serif; text-align: center; }
+.ph-badge:empty { display: none; }
+@media (pointer: coarse) {
+  .ph-tip { display: none; } /* (what T?) */
+  body:not(.phone-on, .bonus-active, .kitchen-on, .hangover-on, .dreaming, .in-show, .bw-dying) .phone-btn { display: grid; place-items: center; position: fixed; z-index: 59; right: 76px; bottom: 16px; width: 52px; height: 52px; padding: 0; border-radius: 50%; border: 1px solid rgba(224, 180, 92, 0.5); background: rgba(20, 7, 12, 0.72); font-size: 22px; }
+  body.in-heist .phone-btn { bottom: auto !important; top: 50%; right: 12px !important; }
+  .watch-btn { position: fixed; z-index: 59; right: 18px; bottom: 16px; width: 52px; height: 52px; font-size: 24px; }
+  body:is(.phone-on, .fp-blocked, .dreaming) .watch-btn { display: none; }
+}
+/* (a wide window has its buttons lower down: all five of yours in one row, on the rail…) */
+@media (pointer: coarse) and (orientation: landscape) {
+  .bw-punch { right: 250px; bottom: 8px; width: 56px; height: 56px; }
+  .bw-block { right: 192px; bottom: 8px; width: 52px; height: 52px; }
+  .bw-cam, .watch-btn { bottom: 8px; }
+  body:not(.phone-on, .bonus-active, .kitchen-on, .hangover-on, .dreaming, .in-show, .bw-dying) .phone-btn { bottom: 8px; }
+}
+/* (…and a phone on its side has no rail to spare, but plenty of room beside the table: one above the other) */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  .bw-punch { right: 12px; bottom: 10px; }
+  .bw-block { right: 14px; bottom: 74px; }
+  .bw-cam { right: 14px; bottom: 134px; }
+  body:not(.phone-on, .bonus-active, .kitchen-on, .hangover-on, .dreaming, .in-show, .bw-dying) .phone-btn { right: 14px; bottom: 194px; }
+  .watch-btn { right: 14px; bottom: 254px; }
+}
+
+/* 💬 on your phone's own screen, while you're looking at it */
+.ph-screen .ph-note { position: absolute; z-index: 9; left: 10px; right: 10px; top: 34px; padding: 11px 14px; border-radius: 16px; background: rgba(38, 30, 34, 0.97); color: #fff; font-size: 13.5px; font-weight: 600; line-height: 1.35; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5); opacity: 0; transform: translateY(-14px); transition: opacity 0.2s, transform 0.2s; pointer-events: none; }
+.ph-screen .ph-note.on { opacity: 1; transform: none; }
+
+/* 🍸 the Drinks app */
+.dr-app { padding: 12px 16px 16px; }
+.da-glasses { display: flex; flex-wrap: wrap; gap: 4px; min-height: 44px; align-items: center; font-size: 26px; }
+.da-glasses small { font-size: 13px; color: var(--muted); }
+.da-level { display: flex; justify-content: space-between; margin: 10px 0 6px; font-size: 14px; }
+.da-meter { height: 10px; margin-bottom: 16px; border-radius: 5px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.da-meter i { display: block; height: 100%; background: linear-gradient(90deg, #22c55e, #facc15 45%, #f97316 70%, #ef4444); }
+.dr-app .btn, .bk-ad { width: 100%; margin-bottom: 8px; }
+
+/* ⌨️ the controls, in ⚙️ Settings */
+.st-keys-h { margin: 16px 0 6px; }
+.st-keys { margin-bottom: 6px; padding: 8px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); font-size: 13px; }
+.st-keys summary { font-weight: 700; cursor: pointer; }
+.st-keys dl { display: grid; grid-template-columns: minmax(64px, auto) 1fr; gap: 5px 12px; margin: 8px 0 2px; }
+.st-keys dt { font-weight: 700; color: #ffe9a8; }
+.st-keys dd { margin: 0; color: var(--muted); }

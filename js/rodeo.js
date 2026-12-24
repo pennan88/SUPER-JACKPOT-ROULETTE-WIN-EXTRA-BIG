@@ -14,6 +14,9 @@ import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
 import { immerse } from './room3d.js';
 import { inWorld, here, world, toLocal, toWorld } from './world.js';
+import { acted, spent } from './cardfx3d.js';
+import * as powerups from './powerups.js';
+import { regrip } from './powerups-math.js';
 import { newRide, step, warning, multiplier, stageAt, bucking, inputLag, flipped, STAGES, CAP, EIGHT, WARMUP } from './rodeo-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -54,6 +57,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   let eight = false;
   let warned = 0;
   let jump = false;
+  let rig = ''; // 🧪 casino.rodeo.next('tilt'): what the next buck does
   let keys = { l: false, r: false };
   let drag = null; // { x0, u, id }
   let mouseLean = 0; // the grabbed mouse (in the casino), -1 … 1: it's your lean, no dragging needed
@@ -165,6 +169,9 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     }
   }
 
+  /** Where the bull is, in the hall's coordinates (for your cards' sparks). */
+  const onBull = () => (ring?.wing ? toWorld(ring.wing, new THREE.Vector3(0, 2.1, 0.3)) : null);
+
   // ---------- 🐂 the ride ----------
   function start() {
     if (phase !== 'bet' || fxActive()) return;
@@ -176,6 +183,15 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     adjust(-bet);
     lastBet = bet;
     ride = newRide();
+    // 🩳 Superglue Pants: you slide slower
+    const glue = powerups.fx('glue');
+    if (glue) {
+      ride.slide = glue.slide;
+      ring.setGlue(powerups.rank('glue'));
+      acted('glue', { line: `${Math.round((1 - glue.slide) * 100)}% stickier than denim`, from: onBull() });
+      sound.blip(190, 0.22, 'sawtooth', 0.05, 1.2); // squelch
+      sound.blip(120, 0.2, 'sine', 0.14, 1.32);
+    } else ring.setGlue(0);
     phase = 'ride';
     stage = -1;
     eight = false;
@@ -199,7 +215,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       faceAfter = null;
     }
     if (phase !== 'ride') return;
-    if (ring.climbing) return hud(); // the motor waits till you're on
+    if (ring.climbing || ring.saving) return hud(); // the motor waits till you're on (or back on: 🐂 regrip)
     const d = drunk();
     // (the grabbed mouse leans you, and you come back upright by yourself once you stop pushing)
     mouseLean *= Math.exp(-dt * 0.9);
@@ -210,11 +226,29 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     lagged.push([ride.t, raw]);
     const due = ride.t - inputLag(d);
     while (lagged.length > 1 && lagged[1][0] <= due) lagged.shift();
+    if (rig === 'tilt') ride.luck = 1e6; // (a buck nobody survives)
     const landed = step(ride, dt, lagged[0][0] <= due ? lagged[0][1] : 0);
+    if (landed) rig = '';
+    if (rig === 'throw' && bucking(ride.t) > 0.5) (ride.over = 'thrown'), (rig = '');
     if (landed) {
       ring.buck(landed.dir, landed.tilt);
       sound.blip(70, 0.18, 'square', 0.12);
       sound.blip(1200 + stage * 300, 0.06, 'triangle', 0.05, 0.04); // still a slot machine at heart: ding
+    }
+    // 🐂 Bull Whisperer: falling, and you grab the handlebar once more
+    const side = ride.over === 'tilt' ? Math.sign(ride.shove) || 1 : Math.sign(ride.x) || 1;
+    if (ride.over && ride.over !== 'cap' && regrip(powerups.deck() ?? { has: () => false }, ride)) {
+      ring.regrip(side);
+      jump = false;
+      lagged = [];
+      letGo();
+      ring.lean = 0;
+      warned = 0;
+      acted('whisperer', { line: ride.saved === 'tilt' ? 'Still on! What it pays now is card money' : 'Falling? Not today', from: onBull() });
+      banner('GOTCHA! 🤠', 'win');
+      [220, 294, 370, 440, 587].forEach((f, i) => sound.blip(f, 0.14, 'sawtooth', 0.05, 0.35 + i * 0.09)); // up, up, up
+      sound.blip(82, 0.5, 'sine', 0.16); // …says the bull
+      return hud();
     }
     // the bull goes first: a jump in the same frame as a fatal buck is a jump too late
     if (ride.over) return finish(ride.over);
@@ -247,12 +281,17 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   function finish(kind) {
     phase = 'done';
     const m = kind === 'cap' ? CAP : kind === 'jump' ? multiplier(ride.t) : 0;
-    const back = Math.floor(bet * m);
+    const due = Math.floor(bet * m);
+    // (saved from a buck nobody survives: the whole payout's the card's, so it keeps to today's cap)
+    const byCard = due > 0 && ride.saved === 'tilt';
+    const back = byCard ? powerups.money(due, 'whisperer') : due;
+    if (byCard && back) acted('whisperer', { amount: back, line: back < due ? "All that's left under today's cap" : 'The bull says sorry', from: onBull() });
+    if (byCard && back < due) spent('whisperer');
     const net = back - bet;
     ring.warn = 0;
     if (back) adjust(back);
     onRide?.({ net, staked: bet, multiple: back / bet });
-    if (!back) {
+    if (kind === 'thrown' || kind === 'tilt') {
       thrown = { dir: kind === 'tilt' ? Math.sign(ride.shove) || 1 : Math.sign(ride.x) || 1, until: performance.now() + 2500 };
       ring.throwOff(thrown.dir);
       emit('rodeo', { type: 'thrown' });
@@ -264,7 +303,7 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       ring.jumpOff();
       banner(`×${m.toFixed(2)}`, 'win');
       toast(`${pick(SAY[kind === 'cap' ? 'cap' : 'cashed'])} ${money(back)} back.`);
-      sound.cash();
+      if (back) sound.cash();
       if (net > 0) celebrate({ net, level: winLevel(net, bet), origin: { x: innerWidth / 2, y: innerHeight * 0.45 } });
     }
     render();
@@ -360,11 +399,6 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
   }
 
   // ---------- 🚪 the room ----------
-  function fitTop() {
-    // the top bar stays: phone, wallet and drinks work from the ring too
-    if (el) el.style.top = `${Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0)}px`;
-  }
-
   function open() {
     if (el) return;
     el = document.createElement('div');
@@ -386,8 +420,6 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       </div>`;
     document.body.appendChild(el);
     document.body.classList.add('in-rodeo');
-    fitTop();
-    addEventListener('resize', fitTop);
     addEventListener('keyup', keyUp);
     addEventListener('blur', letGo);
     document.addEventListener('mousemove', onLockMove);
@@ -449,7 +481,6 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
     ride = null;
     faceAfter = null;
     clearTimeout(doneTimer);
-    removeEventListener('resize', fitTop);
     removeEventListener('keyup', keyUp);
     removeEventListener('blur', letGo);
     document.removeEventListener('mousemove', onLockMove);
@@ -478,6 +509,11 @@ export function createRodeo({ sound, toast, getBalance, adjust, onOpen, onClose,
       const off = performance.now() < thrown.until ? thrown.dir : 0;
       const ride = ring.riding || ring.climbing;
       return ride || off ? { g: 'rodeo', ride, stage: ring.stage, lean: ring.lean, off } : null;
+    },
+    /** 🧪 casino.rodeo().next('tilt' | 'throw'): the next buck's one nobody survives, or you slide off half a second in */
+    next: (how = 'tilt') => ((rig = how), `next: ${how}`),
+    get ride() {
+      return ride && { ...ride };
     },
     /** the phone or settings opened over the ring: stop drawing it (and the ride with it) */
     pause: () => (ring?.pause(), letGo()),

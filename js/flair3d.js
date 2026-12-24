@@ -11,7 +11,8 @@ import * as THREE from 'three';
 import { buildTrophy, disposeTree } from './trophies3d.js';
 import { buildAvatar, animateAvatar, disposeAvatar } from './avatar.js';
 import { buildDave } from './dave.js';
-import { EYE_H, world, frameHooks, overHooks, canvas as worldCanvas, walkingIn } from './world.js';
+import { EYE_H, world, allWings, gameOn, frameHooks, overHooks, canvas as worldCanvas, walkingIn, lotsOf, few } from './world.js';
+import { quietTurn, roomToMake, leaveLine, handedOver, isNew, pressing } from './compile.js';
 
 const M = EYE_H / 1.7; // the hall's units in a metre (your eyes are 1.7 m up)
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -630,6 +631,7 @@ function layer() {
     later: [], // { t, fn }: on the effects' own clock
     t: 0,
     live: false,
+    askedFor: -1e9, // when something was last waiting to go up (stage)
     cam: { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fwd: new THREE.Vector3(), up: new THREE.Vector3(), right: new THREE.Vector3(), flatF: new THREE.Vector3(), flatR: new THREE.Vector3() },
     off: new THREE.Vector3(), // the camera nudge this frame (metres: right, up, back) and its roll
     roll: 0,
@@ -638,7 +640,7 @@ function layer() {
     heads: 0, // a WIN banner or YOU DIED is up: medals and trophies keep out of the words' way
     held: [], // what sits this frame out (its shaders aren't ready yet)
   };
-  frameHooks.push(tick);
+  frameHooks.unshift(tick); // (before your body: when your knees go, your hands and your watch go with you)
   overHooks.push(draw);
   return L;
 }
@@ -777,47 +779,81 @@ function draw(r, camera) {
 // ---------- shaders: compiled, linked and checked while you're idle, never on the frame you win ----------
 // A shader the GPU's never seen gets compiled in the background (KHR_parallel_shader_compile), exactly
 // as it'll be drawn: this scene, its lights, the hall's reflections, no clipping planes. Once the GPU
-// says it's done, it's used for the first time (three asks the GPU about it then, and that question
-// waits for the GPU) in an idle moment. Only then is anything that uses it drawn: until it is, it
-// sits out (see draw()). The programs stay: a medal that's thrown away gives back its own material,
-// and the next medal finds its shaders waiting.
+// says it's done, compile.js asks about it (that question waits for the GPU, so it's asked in a quiet
+// moment, or a few milliseconds' worth at a time if you're looking). Only then is anything that uses it
+// drawn: until it is, it sits out (see draw()). The programs stay: a medal that's thrown away gives back
+// its own material, and the next medal finds its shaders waiting.
+// All of it stands in the one line for the GPU (compile.js): what's on right now ahead of nearly
+// everybody, what every win has next, the odds and ends last.
 const NO_PLANES = [];
 const primed = new WeakSet(); // programs linked and used once: drawing with them costs nothing
 const okMats = new WeakSet(); // materials whose every program is primed
 const waiting = new Map(); // programs the GPU's still working on → since when
 const asked = new WeakSet(); // things already sent off to be compiled
-const jobs = []; // small bits of the warm-up, a few per idle moment
+// how much of a hurry (compile.js myTurn): on right now (a room getting ready round you can wait a moment
+// for it, the screen in your hand can't) · every win and level-up has it (before the rest of the hall:
+// it's a handful) · a wallet, a trophy, a wedding
+const LIVE = 3.5;
+const COMMON = 1.6;
+const LATER = 1;
+const NEVER = 30000; // ms: a GPU that hasn't said it's done with one by then never will
+const jobs = []; // small bits of the warm-up, { fn, makes, rank }, a few per quiet moment
+const hot = []; // …and what an effect that's on is waiting for: these first
 let primedN = 0;
 let pumping = false;
-let polling = false;
-const idleCb = window.requestIdleCallback ? (fn) => requestIdleCallback(fn, { timeout: 1500 }) : (fn) => setTimeout(fn, 50);
+let polling = 0; // when the next look at the ones being made is due (0: none is)
+let pollTimer = 0;
+const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const mats = (o) => (!o.material ? [] : Array.isArray(o.material) ? o.material : [o.material]);
 const programsOf = (m) => L.r.properties.get(m).programs?.values() ?? [];
 const alive = (p) => !!p.program && p.usedTimes > 0; // (one that's been thrown away is never asked about)
 
-function want(fn) {
-  jobs.push(fn);
-  if (pumping) return;
-  pumping = true;
-  idleCb(pump);
-}
-function pump(deadline) {
-  // (you've just walked in from behind the loading curtain: the GPU's busy showing you the casino)
-  if (walkingIn()) return void setTimeout(() => idleCb(pump), 200);
-  pumping = false;
-  const t0 = performance.now();
-  // a few small jobs per idle moment, and stop while there's still time left: never a long one
-  do {
-    try {
-      jobs.shift()();
-    } catch {}
-  } while (jobs.length && performance.now() - t0 < 8 && (deadline?.timeRemaining?.() ?? 0) > 5);
-  if (jobs.length && !pumping) {
-    pumping = true;
-    idleCb(pump);
+/** One more small job. makes: it has a shader made (so there's got to be room for it). now: it's for
+ *  something that's on. */
+function want(fn, { makes = false, rank = LATER, now = false } = {}) {
+  const job = { fn, makes, rank };
+  if (now) hot.push(job);
+  else {
+    const at = jobs.findIndex((j) => j.rank < rank);
+    jobs.splice(at < 0 ? jobs.length : at, 0, job);
   }
+  if (!pumping) pump();
+}
+const nextJob = () => hot[0] ?? jobs[0];
+// something's on, or it would be if its shaders were in (stage)
+const isOn = () => !!L && (L.live || performance.now() - L.askedFor < 300);
+const hurry = () => (hot.length ? (isOn() ? LIVE : COMMON) : jobs[0]?.rank ?? LATER);
+async function pump() {
+  pumping = true;
+  while (nextJob()) {
+    // (you've just walked in from behind the loading curtain: the GPU's busy showing you the casino)
+    if (walkingIn()) {
+      await nap(100);
+      continue;
+    }
+    const dl = await quietTurn(jobs, hurry, { makes: () => !!nextJob()?.makes });
+    if (walkingIn()) continue;
+    const t0 = performance.now();
+    // a few small jobs a go, and stop while there's still time left: never a long one
+    const spare = () => performance.now() - t0 < ((dl?.timeRemaining?.() ?? 0) > 5 ? 8 : 4);
+    do {
+      try {
+        (hot.shift() ?? jobs.shift()).fn();
+      } catch {}
+    } while (nextJob() && spare() && (!nextJob().makes || roomToMake(hurry())));
+    if (L) handedOver(L.r);
+    await nap(8); // (a breath: the next go's in another frame, or near enough)
+  }
+  pumping = false;
+  leaveLine(jobs);
 }
 
+/** Get `obj`'s shaders going, all of it, one shader a job (a trophy's a handful of them). */
+function compileParts(obj, rank) {
+  const parts = [];
+  obj.traverse((o) => o.material && parts.push(o));
+  for (const lot of lotsOf(parts, 1)) want(() => compileNow(few(lot)), { makes: true, rank });
+}
 /** Get `obj`'s shaders going (straight away, in the background): nothing's drawn, nothing waits. */
 function compileNow(obj) {
   const l = L;
@@ -849,32 +885,31 @@ function compileNow(obj) {
   pollSoon(20);
 }
 function pollSoon(ms) {
-  if (polling || !waiting.size) return;
-  polling = true;
-  setTimeout(() => want(poll), ms);
+  const at = performance.now() + ms;
+  if (!waiting.size || (polling && polling <= at)) return;
+  clearTimeout(pollTimer);
+  polling = at;
+  pollTimer = setTimeout(poll, ms);
 }
-// which programs has the GPU finished? (a quick question, and once it's said yes it isn't asked again)
+// which programs are made, and asked about? (Looking never waits, so this stands in no line.) Compile.js does
+// the asking: told to get on with it while something's on
 function poll() {
-  polling = false;
+  polling = 0;
   const now = performance.now();
+  if (isOn()) pressing(L.r);
   for (const [p, t0] of waiting) {
     if (!alive(p)) waiting.delete(p);
+    else if (!p.isReady || p.isReady()) isNew(L.r, p) || firstUse(p);
     // (a GPU that never says: after a long while it's asked straight out, but only while nothing's
     // showing, so it's never in the middle of a win)
-    else if (!p.isReady || p.isReady()) {
-      waiting.delete(p);
-      want(() => firstUse(p));
-    } else if (now - t0 > 12000 && !L.live) {
-      waiting.delete(p);
-      want(() => firstUse(p, true));
-    }
+    else if (now - t0 > NEVER && !isOn()) firstUse(p);
   }
-  pollSoon(100);
+  pollSoon(isOn() ? 16 : 100);
 }
-function firstUse(p, forced = false) {
-  if (!alive(p) || primed.has(p)) return;
-  if (forced && L.live) return void (waiting.set(p, 0), pollSoon(100)); // (something's showing now: later)
-  p.getUniforms();
+function firstUse(p) {
+  waiting.delete(p);
+  if (primed.has(p)) return;
+  p.getUniforms(); // (asked already: this just finds the answer)
   p.getAttributes();
   primed.add(p);
   primedN++;
@@ -895,7 +930,7 @@ function drawable(o) {
   for (const m of mats(o)) if (!matOk(m)) ok = false;
   if (!ok && !asked.has(o)) {
     asked.add(o);
-    want(() => compileNow(o));
+    want(() => compileNow(o), { makes: true, now: true });
   }
   return ok;
 }
@@ -918,19 +953,21 @@ let warmed = false;
 function warmUp() {
   if (warmed) return;
   warmed = true;
+  const common = { rank: COMMON };
+  const shader = { rank: COMMON, makes: true };
   want(() => {
     const l = layer();
     if (!l) return void setTimeout(() => ((warmed = false), warmUp()), 2000); // (no casino yet)
-    for (const t of Object.values(l.tex)) want(() => l.r.initTexture(t));
+    for (const t of Object.values(l.tex)) want(() => l.r.initTexture(t), common);
     // the swarms and sparks first (every win has them), as they are: these very meshes
-    for (const s of Object.values(l.swarms)) for (const p of s.parts) want(() => compileNow(p.mesh));
-    want(() => compileNow(l.sparks.points));
+    want(() => compileNow(l.sparks.points), shader);
+    for (const s of Object.values(l.swarms)) for (const p of s.parts) want(() => compileNow(p.mesh), shader);
     // the banner's and YOU DIED's plates
-    want(() => compileNow(new THREE.Mesh(PLANE, plateMat(l.tex.glow))));
-    want(() => compileNow(new THREE.Mesh(PLANE, plateMat(null, { color: 0x000000 }))));
-    // then one of every set piece (they're thrown away; their shaders stay)
+    want(() => compileNow(new THREE.Mesh(PLANE, plateMat(l.tex.glow))), shader);
+    want(() => compileNow(new THREE.Mesh(PLANE, plateMat(null, { color: 0x000000 }))), shader);
+    // then one of every set piece (they're thrown away; their shaders stay). Your level's medal comes
+    // round soonest, so it goes with the ones above
     const pieces = [
-      () => medal(1),
       () => walletMesh().g,
       () => rubberStamp(),
       () => buildTrophy('cup', 'gold'),
@@ -941,20 +978,17 @@ function warmUp() {
       () => new THREE.Mesh(l.billGeo, l.billMat),
     ];
     // (built in one job, compiled in the next: each a small one)
-    for (const make of pieces)
-      want(() => {
-        const o = make();
-        want(() => compileNow(o));
-      });
+    want(() => compileParts(medal(1), COMMON), common);
+    for (const make of pieces) want(() => compileParts(make(), LATER));
     // and the words, once the font's in (a title painted in the stand-in font would stay that way)
     const fonts = document.fonts?.load ? Promise.all([document.fonts.load(TITLE_FONT), document.fonts.load(DIED_FONT)]) : Promise.resolve();
     fonts
       .catch(() => {})
       .then(() => {
-        titleList.forEach((text, level) => want(() => l.r.initTexture(titleFor(text, level).tex)));
-        want(() => l.r.initTexture(diedTitle()));
+        titleList.forEach((text, level) => want(() => l.r.initTexture(titleFor(text, level).tex), common));
+        want(() => l.r.initTexture(diedTitle()), common);
       });
-  });
+  }, common);
 }
 
 // ---------- the classic: coins and confetti ----------
@@ -1345,13 +1379,19 @@ function present(obj, dist, up = 0) {
   follow(p, 0);
   return p;
 }
-/** Hold `obj` up in front of you once its shaders are ready (straight away if they were warmed). */
-function stage(obj, dist, up, start) {
+/** Hold `obj` up in front of you once its shaders are ready (straight away if they were warmed), and
+ *  once when() says so. */
+function stage(obj, dist, up, start, when = () => true) {
   compileNow(obj); // (known shaders: found at once; a new one, an avatar's outfit say, starts compiling)
   const t0 = performance.now();
   const go = () => {
     // (and if the GPU's slow, it goes up anyway after a while: draw() keeps back what isn't ready)
-    if (!allDrawable(obj) && performance.now() - t0 < 5000) return void setTimeout(go, 40);
+    if (!allDrawable(obj) && performance.now() - t0 < 5000) {
+      L.askedFor = performance.now();
+      pollSoon(16);
+      return void setTimeout(go, 40);
+    }
+    if (!when()) return void setTimeout(go, 120);
     basis();
     start(present(obj, dist, up));
   };
@@ -1361,6 +1401,7 @@ function stage(obj, dist, up, start) {
 // the bottom right of your view. Once they've gone it drifts back to the middle.
 const ASIDE = { x: 0.66, y: -0.6, k: 0.55 };
 function follow(p, dt) {
+  if (p.aside && standBeside(p, dt)) return;
   const c = L.cam;
   const cam = L.W.camera;
   const first = !p.init;
@@ -1376,6 +1417,72 @@ function follow(p, dt) {
   p.g.position.lerp(_t, k);
   p.g.quaternion.slerp(c.quat, k);
   p.g.scale.setScalar(p.k);
+}
+// 🎰 Sat at a machine that fills your view (Dragon Rush), a trophy stands somewhere it's in nobody's way
+// (room.spare): never on the reels, a bonus screen, a button or what you've won.
+const seatEye = new THREE.Vector3();
+const seatQuat = new THREE.Quaternion();
+const unturn = new THREE.Quaternion();
+/** Its reels are going, or there's a bonus screen or a win on its glass (that stays up a while after they've stopped). */
+const showing = (w) => gameOn(w) || w.room.onGlass;
+/** That machine, if one's got you (or you got up, and it's still showing you something). */
+const machine = () => allWings().find((w) => w.room?.spare && w.inside && w.gamePos && (w.seat > 0.02 || showing(w)));
+/** Is all of this in view? (x, y) from the stool, a metre ahead; r, h: half as wide and as high as it is. */
+function inView(x, y, r, h) {
+  const cam = L.W.camera;
+  const tall = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * 0.985;
+  for (const i of [-1, 1])
+    for (const j of [-1, 1]) {
+      _v.set(x + i * r, y + j * h, -1).applyQuaternion(seatQuat).applyQuaternion(unturn);
+      if (_v.z > -0.1 || Math.abs(_v.x / _v.z) > tall * cam.aspect || Math.abs(_v.y / _v.z) > tall) return false;
+    }
+  return true;
+}
+/** Where there's room for one just now, as big as it'll go: { on (which spot), x, y, k (how big) }, or null. */
+function beside(w, only = null) {
+  seatQuat.copy(w.q).multiply(w.gameQuat);
+  unturn.copy(L.W.camera.quaternion).invert();
+  const spots = only ? [only] : w.room.spare;
+  // (the first one with room for a proper one; a small one's better than none)
+  for (const [most, least] of [[0.85, 0.5], [0.45, 0.3]])
+    for (const on of spots)
+      for (let k = most; k > least - 0.01; k -= 0.05) {
+        // (off to the side, it's nearer than it looks: it takes up more of your view)
+        const r = 0.125 * k * (1 + 0.5 * Math.abs(on.at[0]));
+        const h = 0.14 * k * (1 + 0.6 * Math.abs(on.at[1]));
+        const x = on.at[0] + on.grow[0] * r;
+        const y = on.at[1] + on.grow[1] * h;
+        if (inView(x, y, r, h)) return { on, x, y, k };
+      }
+  return null;
+}
+/** Nothing in a trophy's way? (Sitting down, looking right round behind you, on foot while it's still playing, or its glass is lit up: in a moment.) */
+function roomForOne() {
+  const w = machine();
+  return !w || (w.seat > 0.98 && !!beside(w));
+}
+/** Keep it there while the machine has you. False: it hasn't, so it's in front of you as ever. */
+function standBeside(p, dt) {
+  const w = machine();
+  if (!w) return false;
+  // (you got up while it was there? It stays put till the machine's done, not across the glass after you)
+  const up = w.seat < 0.5;
+  if (up && !(p.spot && showing(w))) return false;
+  const first = !p.init;
+  // (look round and it stays by the machine, in the spot it went up in: it never crosses the glass)
+  const at = up ? p.spot : beside(w, p.spot?.on) ?? p.spot;
+  if (!at) return false;
+  p.spot = at;
+  seatQuat.copy(w.q).multiply(w.gameQuat);
+  _t.set(at.x, at.y, -1).multiplyScalar(p.dist * M).applyQuaternion(seatQuat).add(seatEye.copy(w.gamePos).applyMatrix4(w.M));
+  const k = first ? 1 : 1 - Math.exp(-dt * 6);
+  p.init = true;
+  p.a = 0;
+  p.k = lerp(p.k, at.k, k);
+  p.g.position.lerp(_t, k);
+  p.g.quaternion.slerp(L.cam.quat, k);
+  p.g.scale.setScalar(p.k);
+  return true;
 }
 // somewhere round it, on your view's plane (metres)
 const around = (g, rx, ry) => {
@@ -1479,10 +1586,24 @@ export function createFlair() {
     });
   }
 
-  /** 🏆 A new trophy spins up in front of you, glints, and heads off to your shelf. */
-  function trophy(kind, tier) {
+  const cups = []; // trophies waiting their turn
+  let cupUp = false; // (there's one up, or waiting to go up)
+  let standing = false; // …and this is only while you can see it
+  /**
+   * 🏆 A new trophy spins up in front of you, glints, and heads off to your shelf. Several at once? One
+   * after the other, each with its moment. when(): anything else it should wait for. onUp(): there it is.
+   */
+  function trophy(kind, tier, { when, onUp } = {}) {
+    cups.push({ kind, tier, when, onUp });
+    if (!cupUp) nextCup();
+  }
+  function nextCup() {
+    const cup = cups.shift();
+    cupUp = !!cup;
+    if (!cup) return;
     const l = layer();
-    if (!l) return;
+    if (!l) return void (cup.onUp?.(), nextCup()); // (no casino to show it in: the news, at least)
+    const { kind, tier } = cup;
     basis();
     const g = new THREE.Group();
     const tr = buildTrophy(kind, tier);
@@ -1491,8 +1612,15 @@ export function createFlair() {
     g.rotation.x = 0.15;
     g.scale.setScalar(0.001);
     const size = 0.5 * M; // a trophy about 40 cm tall
+    const when = () => (cup.when?.() ?? true) && roomForOne();
     stage(g, 1.5, 0.05, (p) => {
-      for (let i = 0; i < 2; i++) later(0.3 + i * 0.25, () => firework(around(p.g, 0.45 * p.k, 0.25 * p.k), [0xffd23f, 0xfff2b0][i], 0.6 * p.k));
+      p.aside = true;
+      p.init = false; // (straight to its spot: no flying in across the reels)
+      follow(p, 0);
+      cup.onUp?.();
+      standing = true;
+      // (beside a machine: small ones, that stay by it)
+      for (let i = 0; i < 2; i++) later(0.3 + i * 0.25, () => (p.spot ? firework(around(p.g, 0.06, 0.1), [0xffd23f, 0xfff2b0][i], 0.2) : firework(around(p.g, 0.45 * p.k, 0.25 * p.k), [0xffd23f, 0xfff2b0][i], 0.6 * p.k)));
       let k = 0;
       l.shows.push((dt) => {
         k += dt;
@@ -1501,15 +1629,19 @@ export function createFlair() {
         const out = k > 2.6 ? ease((k - 2.6) / 0.45) : 0;
         g.scale.setScalar(size * inK * (1 - out) + 0.001);
         g.rotation.y += dt * (1.2 + (1 - inK) * 10);
-        // (off up to your shelf; or, tucked in the corner under a banner, off down out of its way)
-        if (out) p.hold ??= p.a > 0.5 ? -0.3 : 0.4;
-        g.position.set(out * 0.9 * M, (Math.sin(k * 2) * 0.01 + out * (p.hold ?? 0)) * M, 0);
+        // (off up to your shelf; or, tucked in the corner under a banner, off down out of its way; or,
+        // beside a machine, away from the machine)
+        const way = p.spot?.on.grow;
+        if (out) p.hold ??= way ? way[1] * 0.4 : p.a > 0.5 ? -0.3 : 0.4;
+        g.position.set(out * (way ? way[0] : 1) * 0.9 * M, (Math.sin(k * 2) * 0.01 + out * (p.hold ?? 0)) * M, 0);
         if (k <= 3.05) return true;
         p.g.removeFromParent();
         disposeTree(g);
+        standing = false;
+        nextCup();
         return false;
       });
-    });
+    }, when);
   }
 
   /** 🎟️ Your loyalty card, held up in front of you: stamped REDEEMED, then flipped to show the prize. */
@@ -1768,9 +1900,9 @@ export function createFlair() {
   setTimeout(warmUp, 8000); // (no curtain: standalone, or it never said)
 
   /** How the warm-up's going: queued jobs, programs the GPU's still on, programs ready to draw. */
-  const shaders = () => ({ queued: jobs.length, linking: waiting.size, ready: primedN, done: warmed && !jobs.length && !waiting.size });
+  const shaders = () => ({ queued: jobs.length + hot.length, linking: waiting.size, ready: primedN, done: warmed && !!L && !pumping && !waiting.size });
 
-  const api = { burst, cashOut, levelUp, trophy, stampCard, date, wedding, shaders };
+  const api = { burst, cashOut, levelUp, trophy, trophyUp: () => standing, stampCard, date, wedding, shaders };
   // (for poking at from the console: casino.flair.levelUp(12), casino.flair.trophy('cup', 'gold'),
   // casino.flair.shaders())
   (window.casino ??= {}).flair = api;

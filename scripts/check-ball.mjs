@@ -84,11 +84,14 @@ for (let pocket = 0; pocket < N; pocket++) {
 
 // ---------- slices: the planner gives the thread back ----------
 {
-  const step = planner({ ...base(), pocket: 5, budgetMs: 4000 });
-  let plan;
+  // (one lucky ball can land within the first millisecond, a dozen in a row never do)
   let slices = 0;
-  while ((plan = step(1)) === undefined) slices++;
-  assert.equal(plan.pocket, 5);
+  for (let pocket = 0; pocket < 12; pocket++) {
+    const step = planner({ ...base(), pocket, budgetMs: 4000 });
+    let plan;
+    while ((plan = step(1)) === undefined) slices++;
+    assert.equal(plan.pocket, pocket);
+  }
   assert.ok(slices > 0, 'a 1 ms slice hands back before the job is done');
 }
 

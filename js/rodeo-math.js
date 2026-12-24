@@ -12,7 +12,7 @@ export const CAP_T = 26; // seconds of bucking to reach ×50
 export const RTP = 0.97; // the most even a flawless rider with perfect timing gets back, on average
 export const BUCK_DUR = 0.35; // how long one buck shoves you
 export const CONTROL = 1.7; // how fast leaning moves you (lean per second, at full lean)
-export const DRIFT = 0.7; // the further off-centre you are, the faster you slide off
+export const DRIFT = 0.7; // the further off-centre you are, the faster you slide off (× s.slide: 🩳 superglue pants)
 export const STAGES = ['BUCK MODE', 'SPIN CYCLE', 'DISCO'];
 export const EIGHT = 8; // seconds of bucking for the trophy
 
@@ -65,7 +65,7 @@ export function step(s, dt, u, rng = Math.random, tilts = true) {
   }
   const shove = s.push > 0 ? s.shove : 0;
   s.push -= dt;
-  s.x += (DRIFT * s.x + shove + CONTROL * clamp(u, -1, 1)) * dt;
+  s.x += (DRIFT * (s.slide ?? 1) * s.x + shove + CONTROL * clamp(u, -1, 1)) * dt;
   if (Math.abs(s.x) >= 1) s.over = 'thrown';
   else if (multiplier(s.t) >= CAP) s.over = 'cap';
   return landed;

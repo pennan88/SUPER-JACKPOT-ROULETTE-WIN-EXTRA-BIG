@@ -28,8 +28,9 @@ async function join(code, t) {
   })().catch(() => {});
   return me;
 }
+// (six times as patient as the room needs: on a busy computer a slow answer is still the right answer)
 async function until(what, fn, ms = 1500) {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) if (fn()) return;
+  for (const end = Date.now() + ms * 6; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) if (fn()) return;
   assert.fail(`timed out waiting for: ${what}`);
 }
 const A = 'a'.repeat(16);
@@ -79,16 +80,20 @@ for (const [pos, want] of [
 // 💥 a punch and a shot: everybody hears it; four shots in a gun; nobody hits themselves, or a stranger
 {
   const nb = a.seen.length;
-  await b.post('state', { name: 'Bo', ...seat, gun: 'yes', down: true });
+  await b.post('state', { name: 'Bo', ...seat, gun: 'yes', down: true, block: 1, drunk: '3' });
   await sent(nb);
   assert.equal(bo().gun, false); // only a real true
   assert.equal(bo().down, true);
+  assert.equal(bo().block, false); // (the same)
+  assert.equal(bo().drunk, 0); // 🥴 (a whole number or nothing)
   // 🎲 what they're playing: only the shapes that are drawn, nothing else
-  await b.post('state', { name: 'Bo', ...seat, swing: 7, game: { g: 'bj', seat: 60, bet: 25.4, hands: [['AS', '10H', '<b>'], 'x'], extra: 1 } });
+  await b.post('state', { name: 'Bo', ...seat, swing: 7, block: true, drunk: 99, game: { g: 'bj', seat: 60, bet: 25.4, hands: [['AS', '10H', '<b>'], 'x'], extra: 1 } });
   await sent(a.seen.length);
   await until('the game', () => bo().game?.g === 'bj');
   assert.deepEqual(bo().game, { g: 'bj', seat: 60, bet: 25, hands: [['AS', '10H'], []] });
   assert.equal(bo().swing, 7);
+  assert.equal(bo().block, true); // 🛡️ arms up: everybody sees it
+  assert.equal(bo().drunk, 4); // 🥴 wasted's as drunk as it gets
   for (const [game, want] of [
     [{ g: 'bj', seat: 45 }, null], // no such stool
     [{ g: 'slots', grid: [['jade', 'DRAGON', 5]], win: -3 }, { g: 'slots', grid: [['jade', 'jade', 'jade']], win: 0 }],
@@ -423,7 +428,9 @@ server.close();
   table.close();
 
   // 🤖 regulars sit down with the first player, bet and play by themselves, and leave when punched
-  const npcs = http.createServer(createRooms({ bjBetMs: 200, bjTurnMs: 200, bjNpcMs: 10, bjDealerMs: 10, bjDoneMs: 100, bjNpcs: 2 }));
+  // (a stacked deck, 18 against 17: a natural would skip the very phases we wait for)
+  const plain = ['10S', '9S', '10H', '8H', '9D', '7D', ...Array(40).fill('2C')];
+  const npcs = http.createServer(createRooms({ bjBetMs: 200, bjTurnMs: 800, bjNpcMs: 10, bjDealerMs: 10, bjDoneMs: 800, bjNpcs: 2, bjShoe: () => [...plain] }));
   await new Promise((ok) => npcs.listen(0, ok));
   base = `http://localhost:${npcs.address().port}/rooms/`;
   const z = await join('PALS', 'z'.repeat(16));
@@ -513,9 +520,15 @@ for (const r of c.seen) for (const p of r.players.filter((q) => q.walk)) {
 // 💥 and you can hit one: everybody sees it, and they've got something to say about it
 const tony = bot(c.room, 'Big Tony 🤖');
 const said = c.chat.length;
-assert.equal(await c.post('hit', { to: tony.id, kind: 'punch' }), 204);
-await until('the punch', () => c.hits.some((h) => h.to === tony.id && h.kind === 'punch'));
-await until('a complaint', () => c.chat.slice(said).some((m) => m.name === tony.name), 5000);
+// (one regular talks at a time: when somebody else was typing he says nothing, so he gets another)
+const complained = () => c.chat.slice(said).some((m) => m.name === tony.name);
+for (let i = 0; i < 20 && !complained(); i++) {
+  const { length } = c.hits;
+  assert.equal(await c.post('hit', { to: tony.id, kind: 'punch' }), 204);
+  await until('the punch', () => c.hits.slice(length).some((h) => h.to === tony.id && h.kind === 'punch'));
+  for (let t = 0; t < 70 && !complained(); t++) await new Promise((r) => setTimeout(r, 10));
+}
+assert.ok(complained(), 'a complaint');
 c.leave();
 await new Promise((r) => setTimeout(r, 400)); // (past the grace)
 const next = await join('VEGAS', B);

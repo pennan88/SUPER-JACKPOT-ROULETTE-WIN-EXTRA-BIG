@@ -20,9 +20,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { animateAvatar, disposeAvatar } from './avatar.js';
 import { FLOOR, EYE_H, allWings, doorway, frameHooks, wingAt, world } from './world.js';
 import { AV_K, AV_SOLE, pose, knockOver } from './you3d.js';
+import { on } from './events.js';
+import { paperBoxes } from './paper3d.js';
+import { applaud, bystander, carryOn, clapping, headTo, nearest, notice, watching } from './gaze.js';
 import { HALL, PIT, PIT_TABLES, ROULETTE, tableChairs, tableDealer } from './floorplan.js';
 
 const TALK = 11; // how far from you they stop to talk (hall units: a bit over a metre)
+const ROUND = EYE_H * 0.42; // they walk round you, never nearer than this
 const FOLLOW = EYE_H * 2.6; // you've walked off further than this (and stopped): they come after you
 const HURRY = EYE_H * 6; // …or this far, and they don't wait for you to stop
 const BW = 512; // the speech bubble's canvas: as wide as a bubble…
@@ -30,9 +34,6 @@ const BH = 640; // …and tall enough for four answers of three lines each
 const CREAM = '#fffaf2';
 const FONT = 'Inter, system-ui, sans-serif';
 const DZ = 2; // how far in front of your eyes a bubble's drawn (it's always drawn over the room: see place())
-// what a bubble keeps out from under (the ones showing): the controls card, the numbers so far, the
-// result, the click-to-play banner, the way-out hint, your drinks, your room's bar
-const HUD = '.ctl-card.on, #history, #result.show, .fp-hint, .seat-hint, .bar-hud, #onlineBar';
 const TAU = Math.PI * 2;
 const turnOf = (a) => Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
 const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 400));
@@ -140,6 +141,7 @@ function roundRect(g, x, y, w, h, r) {
 export function startPeople({ route, blocked = () => false }) {
   const W = world();
   const crowd = [];
+  const CHEERS = ['wave', 'wave', 'thumbsup', 'flex', 'dab'];
   const me = new THREE.Vector3(); // where you are (on the floor)
   const lastMe = new THREE.Vector3();
   const fwd = new THREE.Vector3();
@@ -443,11 +445,11 @@ export function startPeople({ route, blocked = () => false }) {
   function ensureBuilt(p) {
     if (!p.stale && p.a) return p.a;
     if (p.a) {
+      (p.spec.dispose || disposeAvatar)(p.a); // (still in there: the holder's what's being compiled)
       p.holder.remove(p.a.root);
-      (p.spec.dispose || disposeAvatar)(p.a);
     }
     const a = p.make();
-    a.root.scale.setScalar(1);
+    a.root.scale.setScalar(p.k); // (as big as everybody else: the bubble, the floor and the punches already count on it)
     a.root.position.set(0, 0, 0);
     a.root.rotation.set(0, 0, 0);
     // (no shadows: four more people would be a hundred more draws into the shadow map)
@@ -527,6 +529,44 @@ export function startPeople({ route, blocked = () => false }) {
     turn = Math.atan2(Math.sin(turn), Math.cos(turn));
     h.rotation.y += turn * (1 - Math.exp(-dt * rate));
   }
+  /** Would (x, z) be out through a wall, or into the furniture, when (from.x, from.z) isn't? (to: where
+   *  they're off to. Out of the room? Then it's the door they're in, not a wall.) */
+  function intoThings(from, x, z, to) {
+    const w = wingAt(from);
+    const b = w ? w.box : { min: { x: HALL.x0, z: HALL.z0 }, max: { x: HALL.x1, z: HALL.z1 } };
+    const within = (px, pz) => px > b.min.x + 1 && px < b.max.x - 1 && pz > b.min.z + 1 && pz < b.max.z - 1;
+    if (within(from.x, from.z) && within(to.x, to.z) && !within(x, z)) return true;
+    const things = w ? w.colliders || [] : W.fp.colliders;
+    return hits(things, x, z, 1.5, !w) && !hits(things, from.x, from.z, 1.5, !w);
+  }
+  /**
+   * Which way to put their next foot: straight on (to q; dx, dz: one long), or, with you in the way, round
+   * you at arm's length. (They're as tall as you: straight through is a face full of Dave.)
+   */
+  let berth = ROUND; // (more, when you're not altogether steady: api.berth)
+  const heading = { x: 0, z: 0 };
+  function roundYou(p, q, dx, dz, far) {
+    const pos = p.holder.position;
+    const rx = pos.x - me.x;
+    const rz = pos.z - me.z;
+    const r = Math.hypot(rx, rz);
+    heading.x = dx;
+    heading.z = dz;
+    if (r > berth || r < 0.01 || dx * rx + dz * rz >= 0) {
+      if (r > berth + 1) p.side = p.turns = 0; // (well clear: next time they pick a side afresh)
+      return heading;
+    }
+    p.side ||= dz * rx - dx * rz >= 0 ? 1 : -1; // the short way round, and they stick to it
+    for (; p.turns < 2; p.turns++, p.side = -p.side) {
+      const x = (-rz / r) * p.side;
+      const z = (rx / r) * p.side;
+      if (intoThings(pos, pos.x + x * far, pos.z + z * far, q)) continue; // (a wall that side: the other way, then)
+      heading.x = x;
+      heading.z = z;
+      break;
+    }
+    return heading; // (hemmed in both ways: straight on after all, nobody waits forever for Dave)
+  }
   // a little way along the path; false once they're there
   function advance(p, dt) {
     const pos = p.holder.position;
@@ -537,15 +577,21 @@ export function startPeople({ route, blocked = () => false }) {
       const dx = q.x - pos.x;
       const dz = q.z - pos.z;
       const d = Math.hypot(dx, dz);
+      // (you're stood on the very spot they were making for, a doorway say: near enough, on to the next)
+      if (Math.hypot(q.x - me.x, q.z - me.z) < berth && Math.hypot(pos.x - me.x, pos.z - me.z) < berth + 0.5) {
+        p.i++;
+        continue;
+      }
       if (d <= left) {
         pos.x = q.x;
         pos.z = q.z;
         left -= d;
         p.i++;
       } else {
-        pos.x += (dx / d) * left;
-        pos.z += (dz / d) * left;
-        turnTo(p, Math.atan2(dx, dz), 9, dt);
+        const go = roundYou(p, q, dx / d, dz / d, left);
+        pos.x += go.x * left;
+        pos.z += go.z * left;
+        turnTo(p, Math.atan2(go.x, go.z), 9, dt);
         left = 0;
       }
     }
@@ -589,7 +635,11 @@ export function startPeople({ route, blocked = () => false }) {
     const h = p.holder;
     const pos = h.position;
     let walking = false;
-    if (p.state === 'come' || p.state === 'move' || p.state === 'go') {
+    const eyes = watching(p.eyes, dt, t);
+    if (eyes > 0.3 && p.state !== 'stand' && !p.ko) {
+      // 👀 (the lights have gone down for you: they'll walk on in a moment)
+      turnTo(p, Math.atan2(W.camera.position.x - pos.x, W.camera.position.z - pos.z), 5, dt);
+    } else if (p.state === 'come' || p.state === 'move' || p.state === 'go') {
       p.walkT += dt;
       // you've moved off since they set out: they head for where you are now
       // (a second apart, and never two of them in the same frame: finding a way across the floor costs)
@@ -634,6 +684,9 @@ export function startPeople({ route, blocked = () => false }) {
       a.legs[0].rotation.x = a.legs[1].rotation.x = 0;
       animateAvatar(a, t, { emote: p.emote && t < p.emoteUntil ? p.emote : null });
     }
+    // (not a head that's busy: somebody dabbing's looking at their elbow)
+    if (eyes > 0 && !(t < p.emoteUntil && /dab|flex|facepalm/.test(p.emote))) headTo(a, Math.atan2(W.camera.position.x - pos.x, W.camera.position.z - pos.z) - h.rotation.y, eyes);
+    if (p.eyes.clap > 0) clapping(a, t, p.eyes.clap);
     p.spec.tick?.(a, dt, t, p);
     // 💥 punched: a wobble. Shot: flat on their back a moment
     if (p.ko) {
@@ -685,12 +738,7 @@ export function startPeople({ route, blocked = () => false }) {
     view.t = Math.max(c.top, 0) + 10;
     view.r = Math.min(c.right, innerWidth) - 10;
     view.b = Math.min(c.bottom, innerHeight) - 10;
-    view.avoid = [];
-    for (const el of document.querySelectorAll(HUD)) {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && +getComputedStyle(el).opacity < 0.05) continue; // (faded out)
-      if (r.width > 0 && r.height > 0 && r.bottom > view.t && r.top < view.b && r.right > view.l && r.left < view.r) view.avoid.push([r.left, r.top, r.right, r.bottom]);
-    }
+    view.avoid = paperBoxes().filter(([l, t, r, b]) => b > view.t && t < view.b && r > view.l && l < view.r);
   }
   const sv = new THREE.Vector3();
   /** A point in the hall → where it is on your screen (px): { x, y, front } */
@@ -883,6 +931,26 @@ export function startPeople({ route, blocked = () => false }) {
   }
   frameHooks.push(frame);
 
+  // 🃏 the lights go down for you (powerups3d.js): whoever's about looks round, and claps for the card you
+  // take. And if you've turned over something worth a cheer they give you one, each in their own time
+  on('levelshow', ({ phase, secs }) => {
+    if (phase === 'over') return void crowd.forEach((p) => carryOn(p.eyes));
+    if (phase !== 'cheer') {
+      youAt(me);
+      const mine = wingAt(me);
+      const seen = nearest(crowd.filter((p) => p.state !== 'away' && !p.ko && wingAt(p.holder.position) === mine), me, phase === 'clap' ? 2 : 99, (p) => p.holder.position);
+      for (const p of seen) phase === 'clap' ? p.ask || applaud(p.eyes, secs) : notice(p.eyes, secs);
+      return;
+    }
+    for (const p of crowd) {
+      if (p.state === 'away' || p.ask || p.ko) continue;
+      setTimeout(() => {
+        p.emote = CHEERS[Math.floor(Math.random() * CHEERS.length)];
+        p.emoteUntil = performance.now() / 1000 + secs * (0.7 + Math.random() * 0.5);
+      }, Math.random() * 450);
+    }
+  });
+
   /**
    * Someone who walks up to you.
    * @param spec { id, name, emoji, color, model() → { root, body, head, armL, armR, legs },
@@ -907,6 +975,8 @@ export function startPeople({ route, blocked = () => false }) {
       stale: true,
       a: null,
       k: (spec.size ?? 1) * AV_K,
+      side: 0, // which way round you they're going (1, -1; 0: straight on)
+      turns: 0, // and how often there was something in the way
       speed: spec.speed ?? 14,
       lag: crowd.length * 0.23, // (so they don't all set off, or look for a way, on the same frame)
       holder,
@@ -921,6 +991,7 @@ export function startPeople({ route, blocked = () => false }) {
       phase: 0,
       emote: null,
       emoteUntil: 0,
+      eyes: bystander(), // 👀 (gaze.js)
       ko: null,
       ask: null,
     };
@@ -1152,6 +1223,14 @@ export function startPeople({ route, blocked = () => false }) {
     click,
     /** Somebody out there wants an answer from you. */
     asking: () => crowd.some((p) => p.ask && p.state !== 'away'),
+    /** 🥴 How much room they give you, going round you: 0 the usual … 1 (you're all elbows: drunk3d.js). */
+    berth: (k) => (berth = ROUND * (1 + 0.35 * k)),
+    /** 🥴 Somebody near you with nothing else on their mind says this. False: nobody was. */
+    remark(text) {
+      const p = crowd.find((x) => (x.state === 'stand' || x.state === 'move' || x.state === 'come') && !x.ko && !x.ask && !x.bubble.text && x.self.dist() < EYE_H * 2);
+      p?.self.say(text);
+      return !!p;
+    },
     /** 💥 brawl.js: everybody here you could hit */
     targets: () =>
       crowd
