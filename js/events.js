@@ -27,6 +27,10 @@ export function on(name, fn) {
  *   show      { type: 'picked' | 'deal' | 'win' | 'goat' | 'box' | 'chicken' | …a wedge's id }   (🎡 Wheel of Misfortune)
  *   heist     { type: 'success' | 'caught', grandma, amount }
  *   house     { type: 'share' | 'owner' | 'takeover' | 'fired', won, who }
+ *   powerup   { id, rank, rarity }   (🃏 you kept a card at a level up)
+ *   levelshow { phase: 'dim' | 'cheer' | 'clap' | 'over', level, rarity, secs }   (🃏 the lights go down for
+ *             your cards; there's something to shout about, or just to clap at; it's done. For whoever's
+ *             about: gaze.js)
  *   dream     { pocket, prize, settled }   (🌀 the blackout dream: settled = you picked your pocket)
  *   drunkdial { to, call }   (📱 your phone texted, or rang, someone by itself)
  *   tattoo    { id }         (🖋️ you woke up with one)

@@ -9,8 +9,12 @@ export const RATE = 10;
 /** How much you may cash out per day at a level. */
 export const dailyLimit = (level) => 200 + 100 * level;
 
-/** @param level () => your current level */
-export function createWallet({ store, level }) {
+/**
+ * @param level () => your current level
+ * @param more  () => $ a day on top of that (👖 Deep Pockets)
+ * @param rate  () => $ in chips for every $1 in the wallet, today (💱 Friend at the Cage)
+ */
+export function createWallet({ store, level, more = () => 0, rate = () => RATE }) {
   let cash = store.get('fr.wallet', 0);
   let day = store.get('fr.wallet.day', { date: today(), out: 0 });
   let flying = 0; // cashed out, still flying into the wallet: yours, but not spendable till it lands
@@ -23,17 +27,20 @@ export function createWallet({ store, level }) {
     if (day.date !== today()) day = { date: today(), out: 0 };
   };
 
+  const limit = (l = level()) => dailyLimit(l) + more();
   const left = () => {
     fresh();
-    return Math.max(0, dailyLimit(level()) - day.out);
+    return Math.max(0, limit() - day.out);
   };
 
   return {
     /** What you can spend right now (not the bills still in the air). */
     cash: () => cash - flying,
-    limit: () => dailyLimit(level()),
+    /** What you may cash out a day (at a level: the next one's, say). */
+    limit,
     left,
-    /** Put up to `amount` wallet dollars in (costing amount × RATE in chips); returns what went in.
+    rate,
+    /** Put up to `amount` wallet dollars in (costing amount × rate() in chips); returns what went in.
      *  With `fly`, it's on its way: saved (close the tab and it's still yours) but only spendable once
      *  you call landed(n), so the store, the goats and the jeweller can't spend bills still in the air. */
     withdraw(amount, fly = false) {

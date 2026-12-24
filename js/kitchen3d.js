@@ -4,7 +4,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { take, attach, detach, canvas as worldCanvas, getRenderer, roomEnv, overHooks } from './world.js';
+import { take, attach, detach, canvas as worldCanvas, getRenderer, roomEnv, readyRoom } from './world.js';
+import { patient } from './compile.js';
+import { MAPS, bumpy, tiled, wear, welded } from './roomkit.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -15,40 +17,9 @@ const ease = (t) => 1 - (1 - t) ** 3;
 let screenHost = null;
 export const setScreenHost = (h) => (screenHost = h);
 
-// ---------- getting a room ready before anyone looks at it (Stage3D.warmUp) ----------
 const NO_PLANES = [];
 const blank = new THREE.Scene();
-const corner = new THREE.Vector4();
 const nap = (ms) => new Promise((done) => setTimeout(done, ms));
-const drawable = (o) => o.isMesh || o.isLine || o.isPoints || o.isSprite;
-// when the casino last drew a frame (a look round's only drawn while it's drawing)
-let drawnAt = -1e9;
-let hooked = false;
-const hookDrawn = () => hooked || ((hooked = true), overHooks.push(() => (drawnAt = performance.now())));
-const casinoDrawing = () => document.hidden || performance.now() - drawnAt < 250;
-// The GPU's caught up with everything it's been asked so far. A WebGL2 fence: asking doesn't hold
-// anything up (the browser looks between tasks), unlike reading a pixel back. timeout: ms at most
-function gpuDone(r, timeout = 2000) {
-  const gl = r.getContext();
-  const f = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-  if (!f) return nap(16);
-  gl.flush();
-  const t0 = performance.now();
-  return new Promise((done) => {
-    const poll = () => {
-      let ok = performance.now() - t0 > timeout;
-      try {
-        ok ||= gl.getSyncParameter(f, gl.SYNC_STATUS) === gl.SIGNALED;
-      } catch {
-        ok = true;
-      }
-      if (!ok) return void setTimeout(poll, 4);
-      gl.deleteSync(f);
-      done();
-    };
-    setTimeout(poll, 0);
-  });
-}
 
 /**
  * One renderer per overlay, thrown away when it closes. Or, built into a wing of the casino
@@ -73,7 +44,7 @@ export class Stage3D {
         },
       });
     } else {
-      r = this.renderer = new THREE.WebGLRenderer({ antialias: true });
+      r = this.renderer = patient(new THREE.WebGLRenderer({ antialias: true }));
       r.setPixelRatio(Math.min(devicePixelRatio, 2));
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.05;
@@ -153,9 +124,9 @@ export class Stage3D {
   /**
    * Somebody new in the room (a friend on the bull): their shaders compiled in the background, both
    * ways the room's drawn (as warmUp does), so showing them costs no freeze. Resolves when they're
-   * safe to show (in 2.5 s whatever happens). On its own the room just draws them as they come.
+   * safe to show (in `most` ms whatever happens). On its own the room just draws them as they come.
    */
-  ready(obj) {
+  ready(obj, most = 2500) {
     if (!this.wing) return Promise.resolve();
     const r = getRenderer();
     const eyes = new THREE.PerspectiveCamera();
@@ -177,7 +148,7 @@ export class Stage3D {
       await nap(0);
       await compile(NO_PLANES);
     })().catch(() => {});
-    return Promise.race([job, nap(2500)]);
+    return Promise.race([job, nap(most)]);
   }
 
   resize() {
@@ -196,151 +167,26 @@ export class Stage3D {
 
   /**
    * In the casino: get the GPU ready for this room before anyone looks at it. The casino doesn't
-   * draw it meanwhile (it's paused). Its shaders compile in the background both ways the casino draws
-   * it (through the archway, and all there is once you're in its view), its pictures go over a few at
-   * a time, and then it's looked round once, a few things at a time, into one pixel in the corner
-   * that the casino's next frame paints over: every shader's used once, every mesh sent over. (A
-   * shader that's compiled still costs the GPU something the first time it's drawn with; all of
-   * them on the first frame you looked at the room was the casino stopping dead for a moment.)
-   * Resolves when it's safe to look, and the casino draws it again.
+   * draw it meanwhile (it's paused), and it's got ready the way every room is (world.js readyRoom):
+   * its shaders (its shadows' too) made a few at a time in the background, both ways the casino
+   * draws it (through the archway, and all there is once you're in its view), its pictures sent over,
+   * and then it's looked round once, a few things at a time, into one pixel in the corner that the
+   * casino's next frame paints over. (All of it asked for in one go had the GPU busy for a good
+   * while, and whatever the casino drew next waited for it.)
+   * Resolves when it's safe to look, and the casino draws it again. onFoot: you're walked there, so
+   * the second way is seen to while you walk (you're not kept standing about for it).
    */
-  warmUp() {
+  warmUp(onFoot = false) {
     if (!this.wing) return Promise.resolve();
     if (this.warming) return this.warming;
-    const r = getRenderer();
-    hookDrawn();
     const hold = !this.paused;
     if (hold) this.paused = true;
-    let over = false;
-    const gone = () => over || this.disposed || this.wing?.room !== this;
-    const eyes = new THREE.PerspectiveCamera();
-    const planes = this.wing.planes;
-    const compile = (list) => {
-      try {
-        // an empty render sets the renderer up with these clipping planes (they're part of a shader)
-        r.clippingPlanes = list;
-        r.render(blank, eyes);
-        return r.compileAsync(this.scene, eyes).catch(() => {});
-      } catch {
-        return Promise.resolve();
-      } finally {
-        r.clippingPlanes = NO_PLANES;
-      }
-    };
-    const job = (async () => {
-      // (each way on a task of its own, not the one that built the room, so none of them is a long one)
-      // (one way after the other: three only keeps an eye on the last one asked for, per material)
-      await nap(0);
-      await Promise.race([compile(planes), nap(5000)]);
-      await nap(0);
-      if (gone()) return;
-      await Promise.race([compile(NO_PLANES), nap(5000)]);
-      if (gone()) return;
-      await this.sendPictures(r, gone);
-      if (!gone()) await this.lookRound(r, [planes, NO_PLANES], gone);
-    })().catch(() => {});
-    // whatever happens, not forever: then it's drawn the old way
-    this.warming = Promise.race([job, nap(10000)]).then(() => {
-      over = true;
+    const back = () => {
       if (hold && this.paused && !this.disposed) this.resume();
-    });
+    };
+    // (whatever happens, not forever: then it's drawn the old way)
+    this.warming = readyRoom(this.wing, this, 10000, onFoot).then(back, back);
     return this.warming;
-  }
-
-  /** The pictures things in the room wear, sent over to the GPU a few at a time (warmUp). */
-  async sendPictures(r, gone) {
-    const pics = new Set();
-    this.scene.traverse((o) =>
-      [].concat(o.material || []).forEach((m) => {
-        for (const k in m) if (m[k]?.isTexture) pics.add(m[k]);
-      })
-    );
-    let t0 = performance.now();
-    for (const t of pics) {
-      if (gone()) return;
-      if (!t.image || t.isRenderTargetTexture || t.isVideoTexture) continue;
-      try {
-        r.initTexture(t);
-      } catch {}
-      if (performance.now() - t0 > 6) {
-        await nap(0);
-        t0 = performance.now();
-      }
-    }
-  }
-
-  /** One look round the room, a lot of things at a time, each way it's drawn (warmUp). */
-  async lookRound(r, ways, gone) {
-    const scene = this.scene;
-    const things = [];
-    scene.traverse((o) => drawable(o) && things.push(o));
-    // a light more or less is every shader in the room again: one that's hidden (and what it's in) stays so
-    const lit = new Set();
-    scene.traverse((o) => {
-      if (o.isLight) for (let p = o; p; p = p.parent) lit.add(p);
-    });
-    const eyes = new THREE.PerspectiveCamera();
-    let n = 2; // things a go: more when it's quick, fewer when it isn't
-    for (let i = 0; i < things.length; ) {
-      await nap(0);
-      // (only while the casino's being drawn: its next frame covers the pixel up)
-      while (!casinoDrawing() && !gone()) await nap(100);
-      if (gone()) return;
-      const lot = new Set(things.slice(i, i + n));
-      const t = performance.now();
-      this.lookAt(r, eyes, lot, lit, ways);
-      i += lot.size;
-      const ms = performance.now() - t;
-      await gpuDone(r); // (the next lot waits till the GPU's done with this one)
-      n = ms < 4 ? Math.min(256, n * 2) : ms > 12 ? Math.max(1, n >> 1) : n;
-    }
-  }
-
-  /** Draw just `lot` (hidden things too, all of them, wherever they are) into the corner pixel. */
-  lookAt(r, eyes, lot, lit, ways) {
-    const scene = this.scene;
-    const was = []; // [thing, visible, frustumCulled, layers] to put back
-    const bg = scene.background;
-    const cut = r.getScissorTest();
-    r.getScissor(corner);
-    const auto = r.shadowMap.autoUpdate;
-    const need = r.shadowMap.needsUpdate;
-    try {
-      scene.background = null;
-      scene.traverse((o) => {
-        if (o === scene || o.isLight) return;
-        const show = !o.visible && !lit.has(o);
-        const d = drawable(o);
-        if (!show && !d) return;
-        was.push(o, o.visible, o.frustumCulled, o.layers.mask);
-        if (show) o.visible = true;
-        if (d) o.frustumCulled = false;
-        if (d && !lot.has(o)) o.layers.mask = 0; // (not this lot)
-      });
-      r.shadowMap.autoUpdate = false;
-      r.shadowMap.needsUpdate = false;
-      r.setScissorTest(true);
-      r.setScissor(0, 0, 1, 1);
-      for (const planes of ways) {
-        r.clippingPlanes = planes;
-        r.render(scene, eyes);
-      }
-    } catch {
-      // (then it's just drawn the first time it's seen, the way it always was)
-    } finally {
-      r.clippingPlanes = NO_PLANES;
-      r.setScissor(corner);
-      r.setScissorTest(cut);
-      r.shadowMap.autoUpdate = auto;
-      r.shadowMap.needsUpdate = need;
-      scene.background = bg;
-      for (let i = 0; i < was.length; i += 4) {
-        const o = was[i];
-        o.visible = was[i + 1];
-        o.frustumCulled = was[i + 2];
-        o.layers.mask = was[i + 3];
-      }
-    }
   }
 
   /**
@@ -443,7 +289,7 @@ export class Stage3D {
     this.scene.traverse((o) => {
       o.geometry?.dispose();
       [].concat(o.material || []).forEach((m) => {
-        m.map?.dispose();
+        for (const k of MAPS) m[k]?.dispose();
         if (!keepShaders) m.dispose();
       });
     });
@@ -809,6 +655,7 @@ function grossThing() {
   return kinds[(Math.random() * kinds.length) | 0]();
 }
 
+const HALL_K = 6.8 / 14.8; // one of the hall's units at the sink (your eyes are 6.8 off its floor: main.js)
 export class DishScene extends Stage3D {
   /**
    * drunk: 0..4, makes the sponge wander
@@ -828,14 +675,15 @@ export class DishScene extends Stage3D {
     this.active = !receipt;
     this.plates = 0;
     const s = this.scene;
-    s.background = new THREE.Color(0x1c2428);
+    s.background = new THREE.Color(0x9aa2a4);
     this.renderer.toneMappingExposure = 0.8;
     s.add(new THREE.HemisphereLight(0xeef6ff, 0x2a2a24, 0.45));
     const key = new THREE.DirectionalLight(0xffffff, 1.3);
     key.position.set(2, 8, 4);
     s.add(key);
-    this.tube = new THREE.PointLight(0xdff4ff, 26, 20, 1.4);
-    this.tube.position.set(-1, 5, 1);
+    // (the light panel over your shoulder: from there it's no white blot in the steel in front of you)
+    this.tube = new THREE.PointLight(0xeef7ff, 34, 26, 1.4);
+    this.tube.position.set(-1.5, 8.6, 7);
     s.add(this.tube);
 
     this.buildKitchen();
@@ -926,6 +774,13 @@ export class DishScene extends Stage3D {
   /** The ticket screen behind the sink shows this bit of the page (the clock, the chef, the verdict). */
   pinTickets(el) {
     this.pin(el, { at: TICKETS, width: 3.1, px: 400, face: SINK_EYE, align: 'bottom', body: this.tickets });
+  }
+
+  /** …and once your shift's over, how it went: you lean in till all of it's in front of you. */
+  pinVerdict(el) {
+    this.pinTickets(el);
+    this.verdict = el;
+    this.readK = 0;
   }
 
   /** Can't pay? Off to the sink: your eyes go down into it and the first plate comes over. */
@@ -1038,75 +893,65 @@ export class DishScene extends Stage3D {
       this.camPos.lerpVectors(this.till.cam, this.camPos, k);
       this.camLook.lerpVectors(this.till.look, this.camLook, k);
     }
+    const el = this.verdict;
+    const h = el?.isConnected ? el.offsetHeight : 0;
+    if (h) {
+      // straight in front of the ticket screen, as near as makes it a good size to read, whatever the
+      // window's shape (and however much the manager had to say): it all fits, top to bottom
+      const { clientWidth: W, clientHeight: H } = this.renderer.domElement;
+      const s = 3.1 / 400; // (pinTickets: units to a CSS pixel)
+      const size = Math.min(1.2, (0.8 * H) / h, (0.88 * W) / 400);
+      const away = new THREE.Vector3(...SINK_EYE).sub(new THREE.Vector3(...TICKETS));
+      const near = Math.min(away.length(), (H * s) / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * size));
+      const mid = new THREE.Vector3(0, (h * s) / 2, 0).applyQuaternion(facing(TICKETS, SINK_EYE)).add(new THREE.Vector3(...TICKETS));
+      this.readK += (1 - this.readK) * (1 - Math.exp(-dt * 4));
+      this.camPos.lerp(away.normalize().multiplyScalar(near).add(mid), this.readK);
+      this.camLook.lerp(mid, this.readK);
+    }
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
   }
 
   buildKitchen() {
     const s = this.scene;
-    // white tiles, some of them questionable
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const x = c.getContext('2d');
-    x.fillStyle = '#9aa3a6';
-    x.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 4; i++)
-      for (let j = 0; j < 4; j++) {
-        x.fillStyle = `hsl(190, 8%, ${86 + Math.random() * 6}%)`;
-        x.fillRect(i * 64 + 3, j * 64 + 3, 58, 58);
-        if (Math.random() < 0.18) {
-          x.fillStyle = 'rgba(120,100,40,0.25)';
-          x.beginPath();
-          x.arc(i * 64 + rand(10, 54), j * 64 + rand(10, 54), rand(6, 16), 0, 7);
-          x.fill();
-        }
-      }
-    const tex = texFrom(c, this.renderer);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(8, 3);
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(26, 10), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.3 }));
-    wall.position.set(0, 3, -4.5);
-    s.add(wall);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 30), new THREE.MeshStandardMaterial({ color: 0x3b3430, roughness: 0.9 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -4;
-    s.add(floor);
+    // tiles, up the wall and across the floor: the kitchen's own (decor3d.js)
+    s.add(new THREE.Mesh(tiled('tile', new THREE.PlaneGeometry(26, 14).translate(0, 3, -4.5)), wear('tile', HALL_K)));
+    s.add(new THREE.Mesh(tiled('quarry', new THREE.PlaneGeometry(40, 30).rotateX(-Math.PI / 2).translate(0, -4, 0)), wear('quarry', HALL_K)));
 
     // stainless counter with a hole for the basin
-    this.steel = new THREE.MeshStandardMaterial({ color: 0x8e959b, metalness: 0.9, roughness: 0.4 });
+    // (brushed: the walnut's grain, very fine, all the one way)
+    this.steel = bumpy(new THREE.MeshStandardMaterial({ color: 0xbcc2c7, metalness: 1, roughness: 0.27 }), 'wood', [0.6, 9], 0.18);
     const bw = 5.2;
     const bd = 3.6;
-    const slab = (w, d, px, pz) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.3, d), this.steel);
-      m.position.set(px, -0.15, pz);
-      s.add(m);
-    };
+    const top = [];
+    const slab = (w, d, px, pz) => top.push(new THREE.BoxGeometry(w, 0.3, d).translate(px, -0.15, pz));
     slab((14 - bw) / 2, 9, -(bw / 2 + (14 - bw) / 4), 0);
     slab((14 - bw) / 2, 9, bw / 2 + (14 - bw) / 4, 0);
     slab(bw, (9 - bd) / 2, 0, -(bd / 2 + (9 - bd) / 4));
     slab(bw, (9 - bd) / 2, 0, bd / 2 + (9 - bd) / 4);
-    const front = new THREE.Mesh(new THREE.BoxGeometry(14, 3.7, 0.2), this.steel);
-    front.position.set(0, -2.15, 4.5);
-    s.add(front);
+    // its front, a splashback up the wall behind the tap, and a rolled edge you lean on: all one piece
+    top.push(new THREE.BoxGeometry(14, 3.7, 0.2).translate(0, -2.15, 4.5), new THREE.BoxGeometry(14, 0.9, 0.08).translate(0, 0.45, -3.99));
+    top.push(new THREE.CylinderGeometry(0.15, 0.15, 14, 12).rotateZ(Math.PI / 2).translate(0, -0.15, 4.6));
+    // the bead pressed in round the basin, and the cupboards under it: four doors, a long pull each
+    const bead = (l, x, z, along) => {
+      const g = new THREE.CapsuleGeometry(0.075, l, 4, 10);
+      top.push((along === 'x' ? g.rotateZ(Math.PI / 2) : g.rotateX(Math.PI / 2)).translate(x, 0.01, z));
+    };
+    for (const e of [-1, 1]) (bead(bw + 0.1, 0, e * (bd / 2 + 0.05), 'x'), bead(bd + 0.1, e * (bw / 2 + 0.05), 0, 'z'));
+    for (const x of [-5.1, -1.7, 1.7, 5.1]) {
+      top.push(new THREE.BoxGeometry(3.2, 2.9, 0.08).translate(x, -2.2, 4.63), new THREE.CylinderGeometry(0.06, 0.06, 2.4, 10).rotateZ(Math.PI / 2).translate(x, -1.1, 4.86));
+      for (const e of [-1, 1]) top.push(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 8).rotateX(Math.PI / 2).translate(x + e, -1.1, 4.76));
+    }
+    s.add(welded(top, this.steel));
     this.basin = { w: bw, d: bd };
   }
 
   buildSink() {
     const s = this.scene;
     const { w, d } = this.basin;
-    const inner = new THREE.MeshStandardMaterial({ color: 0x5d6368, metalness: 0.95, roughness: 0.3, side: THREE.DoubleSide });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), inner);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1.5;
-    s.add(floor);
-    const wallX = new THREE.PlaneGeometry(d, 1.5);
-    const wallZ = new THREE.PlaneGeometry(w, 1.5);
-    [[wallX, -w / 2, 0, Math.PI / 2], [wallX, w / 2, 0, -Math.PI / 2], [wallZ, 0, -d / 2, 0], [wallZ, 0, d / 2, Math.PI]].forEach(([g, x, z, ry]) => {
-      const m = new THREE.Mesh(g, inner);
-      m.position.set(x, -0.75, z);
-      m.rotation.y = ry;
-      s.add(m);
-    });
+    const inner = new THREE.MeshStandardMaterial({ color: 0xa4abb0, metalness: 0.8, roughness: 0.32, side: THREE.DoubleSide });
+    const basin = [[d, -w / 2, 0, Math.PI / 2], [d, w / 2, 0, -Math.PI / 2], [w, 0, -d / 2, 0], [w, 0, d / 2, Math.PI]].map(([l, x, z, ry]) => new THREE.PlaneGeometry(l, 1.5).rotateY(ry).translate(x, -0.75, z));
+    s.add(welded([new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(0, -1.5, 0), ...basin], inner));
 
     // soapy water that sloshes a little
     const wg = new THREE.PlaneGeometry(w, d, 26, 18);
@@ -1143,21 +988,17 @@ export class DishScene extends Stage3D {
 
     // faucet
     const chrome = new THREE.MeshStandardMaterial({ color: 0xf2f4f6, metalness: 1, roughness: 0.12 });
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 1.7, 18), chrome);
-    post.position.set(0, 0.85, -d / 2 - 0.45);
-    s.add(post);
-    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.11, 14, 28, Math.PI), chrome);
-    arc.rotation.y = Math.PI / 2;
-    arc.position.set(0, 1.7, -d / 2 + 0.1);
-    s.add(arc);
-    const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.3, 14), chrome);
-    spout.position.set(0, 1.55, -d / 2 + 0.65);
-    s.add(spout);
+    const tap = [
+      new THREE.CylinderGeometry(0.13, 0.16, 1.7, 18).translate(0, 0.85, -d / 2 - 0.45),
+      new THREE.TorusGeometry(0.55, 0.11, 14, 28, Math.PI).rotateY(Math.PI / 2).translate(0, 1.7, -d / 2 + 0.1),
+      new THREE.CylinderGeometry(0.1, 0.12, 0.3, 14).translate(0, 1.55, -d / 2 + 0.65),
+    ];
+    // (its two handles: a hub and a cross each)
     for (const hx of [-0.55, 0.55]) {
-      const h = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.2, 16), chrome);
-      h.position.set(hx, 0.1, -d / 2 - 0.45);
-      s.add(h);
+      tap.push(new THREE.CylinderGeometry(0.16, 0.16, 0.2, 16).translate(hx, 0.1, -d / 2 - 0.45));
+      for (const ry of [0.4, 0.4 + Math.PI / 2]) tap.push(new THREE.CapsuleGeometry(0.035, 0.42, 3, 8).rotateZ(Math.PI / 2).rotateY(ry).translate(hx, 0.25, -d / 2 - 0.45));
     }
+    s.add(welded(tap, chrome));
     // the drip that never stops
     this.drip = new THREE.Mesh(
       new THREE.SphereGeometry(0.05, 10, 8),
@@ -1169,17 +1010,22 @@ export class DishScene extends Stage3D {
 
   buildRack() {
     const s = this.scene;
-    const wire = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, metalness: 0.8, roughness: 0.3 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 3.6), wire);
-    base.position.set(4.7, 0.05, 0.4);
-    s.add(base);
-    for (let i = 0; i < 11; i++) {
-      for (const dx of [-0.9, 0.9]) {
-        const t = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7, 6), wire);
-        t.position.set(4.7 + dx, 0.4, -1.2 + i * 0.32);
-        s.add(t);
-      }
+    const wire = new THREE.MeshStandardMaterial({ color: 0xe4e8eb, metalness: 1, roughness: 0.16 });
+    // (a draining tray with a lip and grooves, and a hoop of wire a plate either side: one piece)
+    const [x0, z0] = [4.7, 0.4];
+    const bits = [new THREE.BoxGeometry(2.4, 0.05, 3.6).translate(x0, 0.035, z0)];
+    for (const e of [-1, 1]) {
+      bits.push(new THREE.CapsuleGeometry(0.05, 3.6, 4, 8).rotateX(Math.PI / 2).translate(x0 + e * 1.2, 0.09, z0), new THREE.CapsuleGeometry(0.05, 2.4, 4, 8).rotateZ(Math.PI / 2).translate(x0, 0.09, z0 + e * 1.8));
+      bits.push(new THREE.CapsuleGeometry(0.035, 3.45, 4, 8).rotateX(Math.PI / 2).translate(x0 + e * 0.9, 0.12, z0));
     }
+    for (let i = 0; i < 9; i++) bits.push(new THREE.CapsuleGeometry(0.022, 3.2, 3, 6).rotateX(Math.PI / 2).translate(x0 - 0.72 + i * 0.18, 0.06, z0));
+    for (let i = 0; i < 11; i++)
+      for (const dx of [-0.9, 0.9]) {
+        const z = -1.2 + i * 0.32;
+        for (const e of [-1, 1]) bits.push(new THREE.CylinderGeometry(0.024, 0.024, 0.6, 6).translate(x0 + dx + e * 0.11, 0.42, z));
+        bits.push(new THREE.TorusGeometry(0.11, 0.024, 6, 10, Math.PI).translate(x0 + dx, 0.72, z));
+      }
+    s.add(welded(bits, wire));
   }
 
   buildSponge() {
@@ -1342,8 +1188,8 @@ export class DishScene extends Stage3D {
 
   update(dt, t) {
     if (this.till) this.printTill(dt, t);
-    // the fluorescent tube flickers, as they do
-    this.tube.intensity = Math.random() < 0.015 ? 4 : 18;
+    // the panel dips now and then, as they do
+    this.tube.intensity = Math.random() < 0.01 ? 22 : 34;
 
     // water slosh + bobbing suds
     const wp = this.water.geometry.attributes.position;

@@ -275,8 +275,9 @@ export function stepRace(race, rng = Math.random, auto = null) {
     for (let i = 0; i < rs.length; i++) if (rs[i].done === null && (lead < 0 || rs[i].x > rs[lead].x)) lead = i;
     if (lead >= 0 && rs[lead].x > TRACK - 7) {
       race.ribbon = false;
-      rs[lead].stop = Math.max(rs[lead].stop, 2);
-      ev('ribbon', lead);
+      // (🌾 a goat on Golden Hay isn't hungry: straight through it)
+      if (rs[lead].hay) ev('hay', lead);
+      else (rs[lead].stop = Math.max(rs[lead].stop, 2)), ev('ribbon', lead);
     }
   }
 
@@ -298,7 +299,7 @@ export function stepRace(race, rng = Math.random, auto = null) {
     const k = r.x / TRACK;
     const fade = k > 0.5 ? 1 - (1 - r.stamina / 100) * 0.3 * ((k - 0.5) / 0.5) : 1;
     let v = baseSpeed(r) * r.form * fade * (0.9 + 0.2 * rng());
-    if (r.boost > 0) (v *= 1 + CHEER.boost), (r.boost -= DT);
+    if (r.boost > 0) (v *= 1 + CHEER.boost * (r.yell || 1)), (r.boost -= DT); // (🐐 yell: the Stampede card)
     const x0 = r.x;
     r.x += v * DT;
     if (r.x >= TRACK) {
@@ -365,9 +366,11 @@ export function board(field, n = 1500, rng = Math.random) {
 export function* boardSteps(field, n = 1500, rng = Math.random) {
   const quiet = yield* chanceSteps(field, n, rng, null);
   const loud = field.some((r) => r.cheers) ? yield* chanceSteps(field, n, rng, 'cheer') : quiet;
+  // (🃏 a goat with a power-up on it can be as good as certain to place: at worst you get your money
+  // back on that one. The usual smallest odds would be giving it away)
   return field.map((r, i) => ({
-    win: price(Math.max(quiet.win[i], loud.win[i]), n),
-    place: price(Math.max(quiet.place[i], loud.place[i]), n, 1.05),
+    win: price(Math.max(quiet.win[i], loud.win[i]), n, r.hay || r.yell ? 1 : 1.1),
+    place: price(Math.max(quiet.place[i], loud.place[i]), n, r.hay || r.yell ? 1 : 1.05),
   }));
 }
 

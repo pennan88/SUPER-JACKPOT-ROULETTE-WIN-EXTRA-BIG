@@ -316,3 +316,1012 @@
   - Draws after a walk back to roulette, 605/545 (integration A/B 492, baseline 570): these vary with where the crowd wanders, and roulette steady was 429-443 against 429.
 - Sent back to fix:
   - Warm Store long task after another app has been opened (new regression vs integration). Setup: fix-2 on port 5222, warm profile. Steps: reload, Take my money, wait 3 s, P, open any app (Rot, Map, or Goals then Bank), ph-back, tap Store. Tool: qa/tools/fix2-run2.sh <label> 3000 reels store (CTL=5322, GPORT=5222). fix-2 had long tasks of 85/90/84/89/95/102/101/99/70 ms in 9 of 11 runs, all style/layout in the LoAF with no script. Integration 55307d6 had 0 of 7 (style/layout about 1 ms). Fix in js/phone.js (the warm-up chain, about lines 289-306): the second pass's `if (!a.warm && laid.has(id)) continue;` leaves the Store's early dark layout to be invalidated by the first real app mount. Lay out the apps without warm() again at the end of the chain (or at least the Store), or find what the first mount invalidates (styles/fonts, or the new screen3d ResizeObserver). Must show 0 long tasks over 50 ms for reels->store and goals->bank->store in 5 of 5 runs each. Goals/Bank/Map/Rot warm, early-P and cold first opens must not regress.
+
+## [layout] round 1: fix-some
+- Why: The new floor plan does what the user asked. Rooms are roomy and well separated, every venue works, the lounge is a real walled room, and bottle service works at every drunk level. Load time, draw calls (hall peaks 739 vs 762), WebGL contexts and canvases match integration, with 0 console errors. One visible defect sits in the lounge's main view: the two bottle-service signs overlap, and that view is on screen for the whole party. It is a small fix, so the lounge floor goes back with it, because "atmosphere" was part of the task.
+- Let through (known issues):
+  - Sporadic warm blackjack-arrival long task: 65 / 51 / 71 ms on 3 of about 15 warm visits, none in 12 targeted reruns, possibly CPU contention from a parallel QA run. It is one-off and well under the original's 860 ms first blackjack walk. QA should recheck it next round, but it does not block.
+  - Cold first-use tasks after the curtain (up to 142 ms) and on the first room visits (slots 96/73 vs 283 on integration, blackjack 80/75, arcade 88). Same spread as integration, and gone when warm.
+  - Waiter carrying the bottle briefly stands in front of the sofa camera and overlaps a dancer (vip-party-15s.jpg): transient, possibly pre-existing, not checked on integration.
+  - Kitchen ceiling renders black: cosmetic.
+  - casino.prebuilt() has no 'parking' step. parking3d builds on its own, and waking there had no hitch.
+  - Phone map labels clip at the screen edges (same on integration), and the VIP lounge is not a tappable map place (reached via Drinks).
+  - Walks are longer in the bigger hall (rodeo 6.5 s vs 4.2 s, arcade 7.2 vs 6.9): expected from the user's request.
+  - Hotel and Staff Only stay sparse between events, and the beer pong room is unchanged in size (coder's known gaps).
+  - Bot regulars were not seen strolling live. check-floor covers their stroll spots.
+- Sent back to fix:
+  - Overlapping bottle-service signs in the lounge. vip.js (~l.662-673) still hangs its old 'VIP / BOTTLE SERVICE' neon 21.5 units in front of the booth, at y 21 and 10 wide. It covers the new hall3d.js wall sign ('🍾 BOTTLE SERVICE', 20 wide, at (cx, FLOOR+30, face-0.35), hall3d.js ~l.932) in the seated view at (-122, 43) facing +z, so only 'CE' and the emoji show. Keep exactly one bottle-service sign, fully readable from the sofa. Steps: localStorage fr.balance=200000, reload, Take my money, casino.vip.order('moet'), casino.vip.use({act:'pop'}). Compare against vip-seated-moet.jpg / vip-party-w3.jpg / vip-dom-1.jpg.
+  - Lounge floor reads as flat, washed-out light grey around the dance floor (vip-seated-moet.jpg) instead of the dark polished wood the comments describe (hall3d.js ~l.915 'wood' plane at FLOOR+0.02). Find what wins there: vip.js's own floor/dance-floor pieces, light pools, or z-fighting with the hall floor. Make the lounge floor read dark and rich. No new draw calls or materials beyond the hall's own.
+
+## [layout] round 2: fix-some
+- Why: Both round-1 items are done. There is one readable bottle-service sign at every drunk level, and from the sofa the floor reads dark. Bottle service works end to end, with 0 errors, 0 new contexts and 0 long tasks. Load is 8.1 s warm without vsync, under 10 s. Draw peaks are 743-746, under integration's 762. One thing is left, and it looks broken: the new glossy marble lounge floor shows a hard-edged, blown-out white environment-map patch about a third of the frame wide from every standing view (r2-glare-b.jpg). The vip.js black-glass dance floor shows the same kind of white blob in the same frame. This is the first thing a player sees walking in, and both fixes are one-line material choices. Round 2 of 4, so it goes back.
+- Let through (known issues):
+  - Sporadic warm blackjack-arrival long task, 51-71 ms. It did not appear this round (0 of 2). One-off, far below the original's 860 ms.
+  - Cold first-use long tasks right after the curtain (89/51 ms this round, up to 142 ms before) and on first room visits. Same spread as integration, gone when warm.
+  - The waiter bringing the bottle briefly stands in front of the sofa camera (r2-vip-seq-8.jpg). Transient.
+  - The kitchen ceiling renders black: cosmetic.
+  - casino.prebuilt() has no 'parking' step. parking3d builds on its own, and waking up at LEGENDARY blackout showed no hitch.
+  - Phone map labels clip at the edges (same on integration), and the VIP lounge is not a tappable map place (you reach it via Drinks).
+  - Walks are longer in the bigger hall (rodeo 6.5 s vs 4.2 s, arcade 7.2 vs 6.9 s), as expected from the user's request.
+  - Hotel and Staff Only stay sparse between events, and the beer pong room is unchanged in size.
+  - Bot regulars were not seen strolling live. check-floor covers their stroll spots.
+  - The bright solid-pink archway pillar faces glare a little at close range. Unchanged since round 1.
+  - The '.fp-hint' banner covers the lounge sign in headless (unlocked pointer) only. Pre-existing UI, not seen by a mouse-locked player.
+- Sent back to fix:
+  - The lounge floor's environment-map blow-out. hall3d.js ~l.918 puts the lounge floor plane in kit.add('marble', ...) (roughness 0.16). Move it to a rougher batch the lounge already draws, for example 'leather' (0x5a0f1c, roughness 0.5) or another dark existing batch with roughness 0.5 or more, so no draw call is added. Do NOT change the shared marble material. Steps: warm, Take my money, casino.you.pos.set(-98,0,44), yaw atan2(12,-41), pitch -0.3. Today 9.3% of the pixels in the bottom 45% of the frame are near-white (all channels > 215), against 1.1% with the marble env off. Target is about 1-2%. Recheck r2-glare-b, r2-g-mid-bar (-112,62 looking +z), r2-g-bar-arch (-130,72 looking at the archway) and the seated view (r2-vip-seated-nohint). It must still read dark and rich from the sofa.
+  - The dance floor's white blob from the same standing views. vip.js l.597 'lacquer' (roughness 0.14, metalness 0.5, only used by the dance floor at l.614). Take the env glare down, for example roughness to about 0.35-0.4 or envMapIntensity to about 0.3, so it still reads as dark glass with its LED ring but has no white blob. Same spots, no new draw calls.
+
+## [layout] round 3: fix-some
+- Why: Both round-2 items are done. The glare is gone (near-white share 9.3% down to 0.2% at r3-glare-b, every other spot 0.1-2.8%) and the dance floor reads as dark smoked glass in its LED ring. There are no new hitches, contexts or errors. Draws are 212-514 in and around the lounge, load is 8.1 s warm, and all 18 check scripts pass. One thing is left. The fix swapped the floor to the shared 'leather' batch at roughness 0.5, and the scene's environment sheen at grazing angles now turns the whole lounge floor pale dusty pink from the sofa (L124-135, up to L181 under the party lights). The target was a deep oxblood at L 30-60. This is the main view of the VIP lounge (user item 4, "atmosphere"), and the coder's report claims oxblood, which the build does not show. QA measured the fix and it is one line, so it goes back once more in round 3 of 4.
+- Let through (known issues):
+  - Sporadic warm blackjack-arrival long task, 51-71 ms. It did not appear this round (0 of 1 visit, arrival 1879 ms). One-off, far below the original's 860 ms.
+  - Cold first-use long tasks right after the curtain (89/51 ms, up to 142 ms before) and on first room visits (slots 96/73, blackjack 80/75, arcade 88). Same spread as integration, gone when warm. Not rechecked cold this round.
+  - The waiter bringing the bottle briefly stands in front of the sofa camera and overlaps a dancer. Transient.
+  - The kitchen ceiling renders black: cosmetic.
+  - casino.prebuilt() has no 'parking' step. parking3d builds on its own, with no hitch on waking.
+  - Phone map labels clip at the edges (same on integration), and the VIP lounge is not a tappable map place (you reach it via Drinks).
+  - Walks are longer in the bigger hall (rodeo 6.5 s vs 4.2 s, arcade 7.2 vs 6.9 s), as expected from the user's request.
+  - Hotel and Staff Only stay sparse between events, and the beer pong room is unchanged in size.
+  - Bot regulars were not seen strolling live. check-floor covers their stroll spots.
+  - The bright solid-pink archway pillar faces glare a little at close range. Unchanged since round 1.
+  - The '.fp-hint' banner covers the BOTTLE SERVICE sign only in headless with the pointer unlocked. Pre-existing UI, not seen by a mouse-locked player.
+  - The ice-bucket side table by the sofa shows a bright white top (r3-vip-after-sofaview.jpg). Minor highlight, probably pre-existing.
+  - A Dom bottle at Wasted ends in a blackout and the hotel morning-after: game design, 0 errors.
+- Sent back to fix:
+  - The lounge floor must read dark oxblood from the sofa, not pale pink. hall3d.js ~l.918 puts the floor in the shared 'leather' batch (decor3d.js l.358, 0x5a0f1c, roughness 0.5), and its environment-map sheen washes it out. QA's live numbers at the sofa view (lower-left/mid/lower-right L): today 76/125/134; envMapIntensity 0 gives 27/66/39; envMapIntensity 0.3 gives 51/87/78; roughness 1.0 gives 35/70/64; roughness 0.85 gives 42/87/82; 'velvet' gives 53/114/110 (too pale). Pick one, for example leather envMapIntensity about 0.15-0.25 plus roughness about 0.8. If you change the shared leather, check that the lounge's lower walls, the bar bumper and the hall's stools still look right (darker is fine). Get the floor to about L 30-60 from the sofa without bringing back glare (white share in the bottom 45% at r3-glare-b stays at 2% or less). No new draws or materials. Steps: serve swarm/layout, warm reload, Take my money, fr.balance=200000, casino.vip.order('moet'), casino.vip.use({act:'pop'}), sit at (-122,43) facing +z (yaw PI, pitch -0.18). Recheck r3-vip-after-sofaview (after casino.vip.end()), r3-vip-seated (during the party, where the floor near the dance floor is now up to L181 against round 2's L18-19), r3-glare-b (-98,44) and r3-g-mid-booths.
+
+## [layout] round 4: accept
+- Why: Round 3's only item is fixed. From the sofa, the lounge floor now reads as deep oxblood (L44-63, was L76-149). Glare stays at 0.0-0.4% against the 2% limit. The change only touches material values: same draw calls, no new shader programs, 0 console errors, 0 new WebGL contexts. Load, spin, blackjack, slots and phone smoke tests are all at or better than the original. The one check-rooms.mjs failure was `assert.fail` from its 1.5 s wall-clock `until()` timeout. That is a server-only test (server/rooms.mjs, which this branch does not touch), it passed 7 of 7 reruns, and another QA was running on the same machine. So it is a pre-existing timing flake and does not block the merge. This is the last round, and the layout is a clear improvement the user asked for.
+- Let through (known issues):
+  - check-rooms.mjs timing flake: failed 1 of 8 runs with the `until()` 1.5 s timeout under CPU contention. Server-only and untouched by this branch. Worth giving it more slack later.
+  - Sporadic warm blackjack-arrival long task: 55 ms (first visit in this GPU process) and 52 ms (third visit), 2 of 3 visits this round, 51-71 ms band overall. The original was 860 ms. The final regression pass should watch it.
+  - Cold first-use long tasks after the curtain: 135 and 66 ms, within the accepted cold spread of up to 142 ms. None when warm.
+  - Moving party spotlights briefly lighten floor patches to L86-108, then the floor goes back to dark oxblood.
+  - The shared leather is a little darker everywhere: slot stools, the bar bumper and the lounge's lower wall panels still read as oxblood. The bar bumper got no close-up.
+  - Carried over: the ice-bucket side table's bright top; the '.fp-hint' banner covers the BOTTLE SERVICE sign only in headless with the pointer unlocked; the waiter briefly stands in front of the sofa camera; the kitchen ceiling is black; casino.prebuilt() has no parking step; phone map labels clip at the edges and the VIP lounge is not a tappable map place; walks are longer in the bigger hall (rodeo 6.5 s vs 4.2 s); hotel and Staff Only are sparse between events; the beer pong room keeps its size; bot strolls were not seen live; the pink pillar glares a little up close.
+- Sent back to fix: none
+
+## [look-props] round 1: fix-all
+- Why: The base is good. The chandeliers look real, instancing works, the asset is 1.28 MB, draw calls hold, and the fallback works with 0 errors. But all five of QA's findings are must-fix. (1+2) On 3 of 4 instrumented cold loads the hall opens without its chandeliers, stools and sometimes slot cabinets, and tasks up to 348 ms follow right as they go in. The code confirms the cause: 'hall furniture' is one of prebuild()'s last `also` steps and needs 1000 ms left before CURTAIN, so a slow load always skips it. (3) A film studio's logo ships in the atlas of a public repo. (4) The banks now show a big black slab where the lit toppers were, which looks unfinished and is worse than before. (5) The faceted hexagonal stools look worse than the round ones they replaced, and real-looking stools are an acceptance criterion. All of these have contained fixes, and this is round 1 of 4.
+- Let through (known issues):
+  - Cold load over 10 s today: task 10.5-14.7 s, control 12.9 s (one sample), baseline 8.7 s. Same spread as integration, on a slower machine day. This branch must not add to it.
+  - Warm long tasks after the curtain: mostly 50-117 ms, one 229 ms (control 50-79 ms). Where a script was named it was other modules (vip.js 230 ms, slots3d.js, heist3d.js, derby.js, stonks.js), never furniture3d.js. Small sample, re-check next round.
+  - One-off 54-75 ms tasks in the warm spin, blackjack arrival and return to roulette. At or below the baseline (spin 61-143 ms, blackjack 520 ms on that flow).
+  - Draw calls a little up at a few poses (bar close 266/247, lounge 257/245, hall wide 544/526). Other things in view: repeats gave 240-242 and 433-438, and most poses are lower than the control.
+  - Still procedural: bar counter, back bar, palms, pit chairs, VIP booths, the high-top table itself.
+  - '[FrameManager] Failed to get frame manager configuration.' in two sessions. Not in the game's code, and the page's error hook stayed empty. Most likely Edge itself, not proven.
+- Sent back to fix:
+  - Furniture in before the curtain lifts, on cold loads too, with a timeout to the painted fallback. No furniture work after the curtain. Re-measure the cold tasks (187 and 348 ms next to the late furniture; 700 and 726 ms unattributed in run 5204-b, whose steps list 'hall furniture (left)').
+  - Remove the 'JURASSIC PARK' and 'VegasSlot' art from the atlas (upper and belly glass), paint our own bank themes, and keep the old GLB out of the branch's history (it is only in the unmerged commit 56f9af3).
+  - No black slab above the machines on the banks and the carousel: lit themed toppers or panels, or a lower spine, caps and sign.
+  - Round, smooth, padded stools instead of the faceted hexagonal seats.
+
+## [look-hall] round 1: fix-all
+- Why: The base is good and should stay: walnut panelling, damask, carpet, table cabinet, leather rail, bar and cashier are clearly nicer, assets are 3.29 MB, draw calls match the control and there are 0 console errors. But four findings are must-fix. (1) The HDRI relight runs right after the curtain on cold loads and freezes the game 379-529 ms in 3 of 3 runs, where integration has at most 100 ms. The code confirms the cause: 'finishes' is one of prebuild()'s last `also` steps and needs 1000 ms left, and relight()'s idle callback never checks whether the curtain is up. (2-4) QA's sheets show the wheel as flat orange plastic, brass without highlights, and an orange cast that turns black brown and brightens the VIP lounge and Dragon Rush. That misses the task's own "premium felt/wood/brass" goal and is worse than the original. (5) is marked minor, but the black box round each cream column looks broken in the hall's main view and is a small change, so it goes in the same round. This is round 1 of 4.
+- Let through (known issues):
+  - Cold load over 10 s on the loaded machine: 'Take my money' at 11.6-13.9 s, control 11.5-12.2 s, baseline 8.7 s. Not counted against this branch, but the relight fix must not add to it.
+  - Frame time p95 over 17 ms at four poses (18.2, 20.3, 19.1, 19.7 ms) against two for the control (17.7, 25.9), with the CPU at 76-100 %. QA reads it as contention. Re-check next round.
+  - Small long tasks after the curtain on warm loads: 50-78 ms (control up to 201 ms). The attributed ones were ordinary render frames.
+  - One-off long tasks round the spins (up to 106 ms during, up to 140 ms after landing; baseline spins 61-143 ms) and one 90 ms task on the first phone close (baseline first open 827 ms).
+  - Hard-edged light pools in front of archways and solid-colour archway sides: also on integration.
+  - Not tested yet: rodeo, derby, arcade, hotel, kitchen, the shows, standalone mode and friends rooms in the new light. QA should look at rodeo, derby and arcade next round.
+- Sent back to fix:
+  - Relight from the HDRI early behind the curtain and never start it once the curtain is up (379-529 ms freeze on cold loads).
+  - Real polished wood with visible grain on the wheel's bowl, rim and cone, darker than now.
+  - Brass that reads as metal again: clear highlights and dark reflections.
+  - Neutral-warm, lower light: black stays near black, blue stays blue, and the VIP lounge and Dragon Rush keep their dark mood.
+  - The columns' mirror band must not look like a solid black box.
+
+## [look-props] round 2: fix-some
+- Why: Four of round 1's five points are done and the look is now what the user asked for: real chandeliers, chrome cabinets with our own themed glass, padded leather stools, no film logos, no black slab above the machines. One 1.48 MB asset, draws at or below the control at 15 of 17 poses, 0 console errors, 0 new WebGL contexts, load on par with integration. One functional bug is left: on slow or busy first visits the painted set replaces the real furniture for the whole session, although the file arrived in 0.1-0.6 s. It hit 3 of 3 cold loads at 3x CPU throttle, 1 of 1 at 4x, and 3 of 5 unthrottled ones on this fast PC while it was busy. The code confirms QA's cause: `inTime()` in js/furniture3d.js races download, parse and texture decode against 8 s of wall clock that runs on while the game's own build blocks the main thread. The player gets the old look, not a broken one, but that is exactly the first visit this task exists for, and the fix is small and contained. Round 2 of 4.
+- Let through (known issues):
+  - Cold first-use long tasks after the curtain: worst per load 171, 169, 133, 87, 73, 116, 123 ms (control 67, 61, 64, 321, 95 ms). One-off, and nothing pointed at the furniture.
+  - Warm long tasks after the curtain: worst 52 / 135 / 59 / none (control 106 / none / 270 / none).
+  - Cold load on the busy PC 11.9-14.4 s (control 14.7 s, one run). On the quieter PC 8.3-9.1 s, control 8.5-8.8 s, baseline 8.7 s.
+  - Small one-off tasks in rooms this branch does not touch: slots arrival 57 and 51 ms, pong 50 and 68 ms, back at roulette 82 ms. No control run for these.
+  - Draws a hair up at two poses: seat 408/404 and pit 399/395. The original's band is 430-650.
+  - The reel symbols (BAR, $, diamond) are pale on the white reels. Same art as on integration, decorative cabinets; darker symbols would be a nice extra.
+  - The bank end caps and spine are plain black boxes, and the bar counter, back bar, palms, pit chairs, VIP booths and high-top table are still procedural.
+  - Not tested: the walk after clicking a slot machine (headless cannot grab the mouse; same on the control), sitting at the bar, and a room run standalone. Next QA or the final regression pass should try the last two.
+  - 'Mega Bucks' and 'Wild Cherry' are the game's existing bank names, close to real slot machine names. For the owner to decide.
+  - For the merge: the coder reports that swarm/look-rooms still contains the old look-props commit 56f9af3 with the film-logo file (not checked by QA). Rebuild or squash that branch before anything goes public.
+  - The scripts that build hall-props.glb are only in a temp folder (scratchpad/lp), not in the repo.
+- Sent back to fix:
+  - If hall-props.glb has downloaded, the real furniture goes in, however slow the machine. Only a missing, failed or hanging download may trigger the painted fallback. Keep it all before the curtain, and re-test cold at 3x and 4x CPU throttle.
+
+## [look-hall] round 2: fix-some
+- Why: The look is done and stays as it is: all five round 1 points are fixed, the hall, table and bar are clearly nicer than the original, assets are 3.7 MB, p95 is 3.3-8.2 ms, 0 console errors, 0 new WebGL contexts, and there is no freeze after the curtain. One item is left, and it is on the never-waive list (slower load than the original): the first-ever visit takes about 10.26 s to 'Take my money', against 9.63 s on integration and 8.7 s in the baseline (that one a single run). The branch was slower than integration in all 5 rounds of the alternating run (+0.28 to +0.99 s), so it is not just a busy machine. Round 1 let the cold load through on condition that the relight fix did not add to it. A first visit is what every new web player gets, and the causes QA measured are few and contained. The bar for next round is "no slower than integration", not a rewrite of the loading. Round 2 of 4.
+- Let through (known issues):
+  - The 10 s limit itself on a cold shader cache: integration is already at 9.1-9.9 s (2 of its 12 cold loads were over), so staying level with integration is enough even if a run lands just over 10 s. Warm loads are 8.1 s.
+  - Cold first-use tasks after the curtain: 56-136 ms in most runs, one of 173 ms (integration 52-90 ms, one of 254 ms).
+  - Freezes standing in the hall that did not come back: 258 ms once at the panel wall (cause not caught) and 375 ms once in an 80 s soak (slots3d.js's idle shader warming, not touched here), with 97-164 ms tasks in that same soak. Two later soaks were clean; integration had 177 ms in one of three. Watch for these in the final regression pass.
+  - One 71 ms task in the first of 5 spins (baseline 61-143 ms) and one 50 ms task back in the hall.
+  - Draw calls 1-10 over integration at some hall poses (seat 415/414, wheel 424/414, chandeliers 216/212, wide 502/499). The seat is under the original's 430.
+  - On a very slow line (HDRI 4 s late or more, or blocked) that visit keeps the studio light; late scans swap in without a hitch.
+  - The cashier was only seen from a distance on this branch. One close-up next round is enough.
+  - Solid-colour archway sides and hard-edged light pools: also on integration.
+  - Not tested: hotel, kitchen, the shows, friends rooms and standalone mode in the new light. For the final regression pass.
+  - The bake scripts (bake2.mjs, tex2.mjs) are only in a temp folder, not in the repo.
+- Sent back to fix:
+  - The cold first load must be no slower than integration in the same alternating run (now about +0.6 s), without losing the casino light or the photographed finishes on a cold visit.
+
+## [look-people] round 1: fix-some
+- Why: The direction is right and worth keeping: on QA's patched copy the croupier, pit, dealers, punters and waiter look like real people, walk, jog and sit well, all the tops, hats, glasses, neck, held and back items show, assets are 2.3 MB, p95 is 5.8-7.8 ms, draw calls are mostly at or below integration (max walking 730 against 839) and there are no new WebGL contexts. But the shipped commit shows none of it: body3d.js awaits its files at line 62, and open() -> body() then uses isArm, which is only declared at line 121, so every load QA checked fell back to the old blocky people (confirmed in the code). With that one block moved, QA's photos show things that look broken in normal play: a hollow neck when you look down, holes through Her head, torn bathrobe, black cuts at wrists and neck, and hands that miss the bull's handlebar. There is also one console error and a possible new hitch at blackjack. Nothing was run in a browser before it was handed in. Round 1 of 4.
+- Let through (known issues):
+  - One-off long tasks while walking or first using things: slots 165 ms, rodeo 73-77, pong 135, blackjack 65 (standing 154, 125, 63), phone re-opens 118, 102, 89 (shipped branch, old avatars, one run). Integration has pong 105, phone 58, room join up to 98. Far under the original's 520 ms (blackjack), 1242 ms (rodeo) and 827 ms (phone).
+  - Joining a friends room: worst task per run 113, 157, 73, 94 ms (integration 78, 98, 59). Noisy, one-off.
+  - Phone Store first open 94 and 118 ms (integration 125, 96). VIP party tasks 92 and 54 ms, one run, no control.
+  - Warm load 8.1-8.2 s, same as integration (8.1-8.2 s). Integration itself is slower than the original's 4.2 s warm load; that is not this branch's doing and belongs in the final regression pass.
+  - Ragged jacket and tee hems when seated, skin poking through the tee hem at the hip, a black gap at Her tank-top armpit, a thin dotted waist seam on the bottle girls.
+  - The crown's band is nearly black, so its spikes look loose (integration's is dark too, but less so).
+  - The phone is still held by the old chunky hands. They look fine in the selfie photo.
+  - Skin looks pale and yellowish in the hall light in several photos, and Her tops cling very tightly at the chest (judge's own notes from the photos). Nice to have.
+  - Dave is only knee to hip high when he walks up to you: the same on integration. people3d.js works out a size (p.k, about 4) that QA could not find applied. Worth its own fix.
+  - The VIP "Beach Club Bikini" is now a crop top, shorts and sunglasses under the old name (coder's note).
+  - check-rooms.mjs is flaky on short timeouts, on integration too (coder: failed 2 of 5 here, 1 of 2 there). QA's run passed.
+  - Not tested yet, for QA next round: a friend avatar on camera (an acceptance point), a dealt blackjack hand, tattoos, the other VIP outfits, the hat flying off on the bull, heist, game show, goat derby, Grandma, courier, punch and gun, and blocking people.bin.
+- Sent back to fix:
+  - The real people must load on the shipped branch (await block runs before isArm, isFinger and LIFT exist), checked in a real browser. A late download must not switch people over mid-game.
+  - A closed body when you look down, standing, walking and on the blackjack stool.
+  - No holes in Her head at the ear (Bald, Mohawk, Short, Ponytail).
+  - Bathrobe without torn holes above the belt, on both bodies, standing and sitting.
+  - No black cuts at the wrists and round the neck.
+  - Hands on the grips on the bull ride.
+  - Thumbs Up and Flex must read as that in the real selfie camera, on both bodies.
+  - The uncaught "Cannot read properties of undefined (reading 'isReady')": never dispose a person's materials while compileAsync is still waiting on them.
+  - Re-measure blackjack sit/stand/phone (worst task 310, 236, 140 ms against 112 and 100 ms on integration) and the cold load (11.5 s, no control) against integration, and fix what is really this branch's.
+
+## music, round 1: PASSED by QA, merged 2026-12-22 (4b16d65). Known issues QA noted, not judged:
+- With music on, the bottle girls twirl every 4 beats instead of on the 8, and the arm lift snaps 0.15-0.3 beat late (vip.js beatNow() counts from music.nextBar). Integration was worse: it never twirled with music on.
+- From reading the code, not tested: with music off when a bottle party starts, turning it on mid-party plays the lounge tune instead of the party song.
+- Not tested: the secret room's tune, later heist stages, a goat race, friends rooms.
+- The combination with look-hall (cc6bbd8) was merged without a new browser test; the final regression covers it.
+
+## [look-people] round 2: fix-some
+- Why: A big step up. The real people load, heads are whole, the bull ride, emotes and phone camera work, a friend walks, sits and changes clothes, there are no console errors and no new WebGL contexts, and speed is level with or better than integration (p95 3.8-9 ms, draw calls at or below it, cold load 9.2-9.6 s against 9.2-9.3 s). What is left is your own body when you look down at the blackjack table. You see it every time you glance at your lap, it was asked for in round 1, and QA's photos show it plainly: slits in the default T-shirt, a torn tank top, an open collar on Her jacket and robe, black holes at the cuffs. That looks broken, so it goes back, and nothing else does. Round 2 of 4.
+- Let through (known issues):
+  - One-off long tasks in a warm session: phone first open 93 ms (original 827), Style 59 and 73 ms (original 835), Store 101 ms, blackjack hand 55 ms and F during the hand 59 ms.
+  - After the curtain: cold 54-101 ms plus one 227 ms frame in 1 of 10 loads (integration 55-89 ms); warm one 208 ms and one 242 ms frame in 11 loads (integration one 250 ms in 7), so not from this branch.
+  - Load time is integration's, not this branch's: cold 9.19-9.57 s (base 9.18-9.33, original 8.7), warm 8.10-8.13 s (base 8.12-8.16, original 4.2). Newer integration does 8.14-8.21 s cold. The slower warm load than the original is still open and belongs in the final regression pass.
+  - Seated robe hem is ragged with a dotted line under it; tee hems have a dark dashed edge; cuff edges are slightly ragged.
+  - The phone is still held by the old chunky hands.
+  - Skin looks pale yellow and faces dark under the ceiling light. To be judged again in look-hall's new light.
+  - Coder's own gaps: some fingers sink a little into the bull's grips; far away, small slits in the long and bun hair and spikes over the tee hem; a tiny see-through sliver behind the far lapel from high angles.
+  - check-rooms.mjs is flaky: 4 of 12 runs failed here, 3 of 10 on integration, same short timeouts.
+  - Not tested yet: the people in look-hall's new light (looks and speed after the merge), standalone mode, Dave up close, courier, Grandma, heist, game show, goat derby, punch and gun, tattoos close up, the other VIP outfits, a friend riding the bull, Her tank and His leather and robe in first person.
+- Sent back to fix:
+  - Tank top looks torn when you look down (Him: jagged edge, loose blue scrap, hard shoulder shards, see-through slits when seated); same check for Her.
+  - Her leather jacket and bathrobe are open round a pinched neck stub when seated, with dark slits along the lapels; same check for Him.
+  - Black gaps between cuff and hand on long sleeves (hoodie worst, also leather and robe).
+  - Black slits on both sides of the chest cap on the default T-shirt (Him) when seated.
+  - (The merge conflict QA reported is already resolved in 0603076; a dry-run merge is clean. Nothing to do for the coder.)
+
+## [look-people] round 3: fix-some
+- Why: The look passes. Everything sent back in round 2 is visibly fixed in a real browser, and draw calls, p95 and load are level with or better than integration. Two small things are left, both new on this branch and both confirmed in the code. One is a 95-150 ms freeze a few seconds after you walk in, in 12 of 20 warm loads, where integration (0 of 16) and the original have none. The other is an exception inside the renderer during the blackjack warm-up. The first is worse than the original and hits most sessions, the second is a few lines, and there is one round left. Nothing visual goes back. Round 3 of 4.
+- Let through (known issues):
+  - Store first open 75-214 ms at 100% CPU (accepted earlier at 101 ms). Phone open p95 21-29 ms against 18-26 on integration under the same load.
+  - Long tasks on room walks under full CPU load, one run each: slots 89 and 51 ms, rodeo 105 and 94 ms, pong 74 ms (integration none / 52 / none, but 320, 73 and 51 in blackjack). Blackjack first visit: 110 ms in 1 of 3 warm runs (integration 86 in 1 of 3, original 520). Blackjack cold cache 236 ms against 174, inconclusive.
+  - Blackjack wardrobe step 70 and 55 ms in 2 of 3 warm sessions (integration 0 of 3). Not profiled; probably the tank as well, so the fix below should take it. Not a reason for another round by itself.
+  - Load level with integration: warm 8.16-8.22 s against 8.16-8.20 (original 4.2, still open for the final regression pass); cold 10.47 s, and 11.8 against 10.8 s, at 100% CPU. Cold load needs a quiet machine.
+  - His slim bathrobe, seated: three small red specks of the stool show through the lap (50-300 px); almost nothing on the regular build.
+  - His wrist has a small brown crease; Her tux, gold and sequin shirt fronts have slightly jagged side edges; Her robe has small grey fold marks by the lapels.
+  - Coder's notes: a few small skin spikes at the armpit of His tank seen from behind while seated, a few tiny skin specks through the tank from outside, a patch of shirt colour at the nape of your own headless body (you can't see it yourself).
+  - Your own body is about 8,100 triangles (was 4,500), still one mesh.
+  - Dave is only knee to hip high up close (same on integration); the phone is still held by the old chunky hands; skin is slightly pale but fine in the new hall light.
+  - CLAUDE.md's list of checks doesn't mention "people".
+  - Not tested: a friend avatar live this round (passed in round 2, code unchanged), standalone mode, courier, Grandma, heist, game show, derby, bull ride, punch and gun. For the final regression pass.
+- Sent back to fix:
+  - The tank cut-out (vest() / nearest() in js/body3d.js) freezes the main thread 95-150 ms, 3-6 s after you walk in, in 12 of 20 warm loads.
+  - The unbound SkinnedMesh speck in js/blackjack3d.js keepSpeck() throws in the blackjack dry run (4 of 5 fresh sessions), so the warm-up is silently incomplete.
+
+## look-rooms, round 1 (fd00411): FAILED on one item, sent back 2026-12-22 (decided by the lead; the test ran outside the workflow)
+Must fix: the studio curtain sinks into the back wall.
+Let through:
+- Cold cache: first Dragon Rush visit has a worst task of 82-358 ms (once 1111 ms in 7 runs, unexplained) against 57-316 ms on integration; it is left unbuilt behind the curtain in 7 of 7 cold loads against 3 of 7. Not repeated on the second visit. Rodeo and arcade are level with integration.
+- Heist getaway: an occasional single long frame of 54-163 ms, also on integration (65-643 ms)
+- Hotel: one single 126 ms task in 1 of 6 runs, cause not found (integration none in 6)
+- Not tested: playing a hand or a slot by keyboard from a seat.
+- Already there before this task: kitchen tiles look dirty, the sink counter is very bright, wallpaper shows through the hotel window blinds, arcade sign text is cut off (STACK THE HOUS / SPOT ME, BRO).
+
+## look-rooms, round 2 (502eb95): PASSED by QA, merged 2026-12-22. Noted, not judged:
+- 50-70 ms tasks during the game show with two test browsers running, also on integration (50-67 ms). None in round 1 on a quiet machine.
+- Seen very steeply along the wall, the curtain hangs over the top of the dado rail, so the rail's edge looks slightly wavy.
+- First visit to Dragon Rush on a cold cache still has its long task. Cause: the room waits for the real furniture and is not built behind the curtain. A real fix is a separate job: build the room without its machines and add them later, already warmed.
+
+## look-people, round 4 (8bd95c9): PASSED by QA 2026-12-22. Noted, not judged:
+- Cold-cache first visit to blackjack: 3 of 9 runs had one task over 150 ms (173, 261, 284 ms) on a busy machine; warm visits are clean. To be measured again in the final regression.
+- Store first open about 105 ms, Style first open 130 ms once; first change of clothes while seated 52-61 ms.
+- The phone is still held by the old chunky hands; skin is pale yellow.
+
+## Final playthrough, round 1 (aa2e560): FAILED 2026-12-22. Being fixed: the cold freeze after the curtain (lfix-1), twirls every 4 beats and the lounge tune at a party (lfix-2, lfix-3), and Dave, Marco, Preston and the date at the wrong size (dave-size, added by the lead). Round 2 must check all four. Test browsers: only start Edge with qa/tools/edge-restart.sh, which runs as a guest with sync off. Noted, let through:
+- Dragon Rush, first visit on a cold cache: one 77 ms task (master none). Dream 62-64 ms, joining VEGAS 61 ms, VIP menu 51 ms, all first use only.
+- Warm load about 0.4 s slower than master (4.9-5.5 s against 4.5-4.9 s).
+- First Bank open in a fresh browser: 227-400 ms frame gap with no long task (master 413-423 ms).
+- Derby spectators are wooden dolls and the studio audience flat smileys. The hands on the phone, ball and gun are still blocky.
+- Blackjack from a side seat: three hands spill past the table edge behind the card shoe (slightly better than master).
+- At about 1024 px wide the drinks panel covers part of the chip rack (same as master).
+- Not compared with master: the mirrored CLUB JACKPOT neon in the derby, and a dark board covering the BLACKJACK sign from some angles.
+- Not tested: a full Spot Me Bro round, date and Preston up close, a friend on the bull, the high roller tower, standalone pages.
+
+NOTE FOR ROUND 2 OF THE FINAL PLAYTHROUGH: swarm/dave-size (people at full size, who walk round you) may be merged into swarm/integration a little after you start. Before you begin, and again before you write the verdict, look at git log on swarm/integration. If the merge has landed since, reload the build and check: Dave, Marco, Preston and the date are full size with their feet on the carpet, and walk round you, not through you. If it has not landed, say so and do not count it as a failure.
+
+## dave-size, round 1 (fd3d56e): FAILED 2026-12-22 on people walking through your face; fixed in 3513658, being retested. Noted, let through: stepped up to beer pong, clicking an answer in Dave's bubble does nothing (keys 1-4 work, same before); a punch only makes people wobble (by design); Marco's backpack sinks into the carpet when he lies down.
+
+## dave-size, round 2 (3513658): PASSED and merged 2026-12-22. Noted, let through:
+- If you stand in the middle of a doorway, the door frame cuts briefly (0.1-0.3 s) through the head of whoever squeezes past.
+- If you steer into somebody on purpose while they walk, you can end up inside them.
+- Seated at Dragon Rush, Dave and Marco stand slightly into the edge of the machine (same before).
+
+## [lfix-1] round 1: fix-some
+- Why: The reported freeze is fixed: with the curtain deadline forced late, lfix-1 stays at 0-122 ms after the curtain where integration has 84-370 ms, and no slow Primer call is left in the logs. What goes back is one new thing this branch causes: on a cold browser you are walked into an empty event room and the scene pops in 1.5-2.5 s later. Integration has no gap, and the photos look broken (a bare concrete corridor; an empty carpeted room while the panel says "Chip is talking"). The leftover cold hitch is a one-time first frame, under 250 ms, from another cause, so it is let through. Round 1 of 4.
+- Let through (known issues):
+  - One frame about 180-370 ms after walking in on a cold cache went over 150 ms in 2 of 18 loads on an idle machine (169 and 217 ms; the other 16 were 75-148 ms). Integration under the same conditions: 84, 140, 190, 185 ms. Master is disputed: 468-639 ms in this test, 53-90 ms in the bug report. Not the Primer. Traced as far as the first visible hall frames, with Dave/courier being built, the audio start (47-54 ms) and the phone build sometimes landing in the same moment. Warm: 0 long tasks in 13 of 13 loads.
+  - With the other tester's browser running, more cold loads went over (160-329 ms). Not counted: shared machine.
+  - Cold first use: 50-64 ms from screen3d.js 3-10 s after walking in (also on integration), 94 ms once while strolling. Heist cold 79 ms (integration 79), show cold 52-77 ms (integration 51), show warm 51-55 ms (integration 50-52).
+  - Load to "Take my money": cold 8.1-8.8 s (limit 10). Warm 6.5-8.3 s against 6.1-8.2 s on integration, too much spread to call (original 4.2 s, still open for the final regression pass).
+  - Back at roulette: 609 draw calls steady against 570 in the baseline. This branch does not change what is drawn; integration was not measured at that spot.
+  - Not tested: the heist without Grandma or by group chat (restarts the Primer), a cold walk into rodeo, Dragon Rush or blackjack, kitchen and hotel, standalone pages, a heist or show played to the end, and the merge with the newer integration commits (dave-size, lfix-3). For the retest or the final regression pass.
+- Sent back to fix:
+  - Cold browser: the heist and studio rooms are empty for 1.5-2.5 s after you arrive (js/heist3d.js Primer.wanted() leaves the spares unprimed until the event is booked, and the walk is too short to finish).
+
+## Graphics round, regression round 2 (2026-12-23, swarm/integration dc7bcd8): FAILED on one thing
+
+The tester: "I would happily keep playing this. It looks and feels like one real casino now."
+- **Sent on to be fixed (lookfix-1 in the last run):** cold GPU cache hitches at the kitchen's first visit (3 of 14 over 150 ms, max 269; master max 92), heist and show right after the curtain (186 / 167 ms), walking out of blackjack (210 ms once in 5).
+- **Sent on to be fixed (lookfix-2):** grubby kitchen tiles, cut-off arcade sign, the dream and the secret room in the old look, blackjack hands past the table edge.
+- **Let through:** single tasks of 224-246 ms shortly after the curtain on a cold cache (level with master); warm load about 1 s slower than master; the Map app once 271 ms (0 of 3 repeats).
+- Wooden derby crowd, smiley studio audience and blocky hands are rebuilt in the playtest round.
+
+## [own-song] round 1: fix-some
+- Why: The feature is good and does what notes 11 and 12 asked. All three ways to choose a song ran whole parties, the video sits on the wall screen (at most 0.01 px off from 14 views), the beat is within 11 ms, nobody pushed a drink in 62 simulated minutes, and there are 0 console errors and 0 new WebGL contexts. One thing goes back: the DJ slip hitches every time you open it or leave it, on warm loads too, and integration (which already has master's PR #33) does not. That is worse than before, it repeats, and it is in this task's own menu. The code matches QA's guess: choose() and offSlip() in js/vip.js now call drawLeft() and drawRight() together, where integration called only drawRight(). The fix is small. Round 1 of 4.
+- Let through (known issues):
+  - Loading a very long audio file gives one long task when the browser hands over the decoded sound: 7:00 mp3 50-54 ms (2 of 5 loads), 7:00 wav 51-55 ms (3 of 3), 11:30 mp3 71-80 ms (6 of 6). Songs up to 3:55: none in 13 loads. It is the browser's own decodeAudioData; the same call without the game's code gave 72-80 ms. Rare, once per file.
+  - The first video of a session stalls 150-370 ms as YouTube's player starts (152, 172, 229 ms in 3 warm loads without vsync). A bare test page without the game also stalled (136 and 432 ms long tasks, one 369 ms frame gap). QA could not fully separate the two. Once per session.
+  - First menu open of a session: one long task of 65 and 83 ms in two runs, 0 in 10 later warm loads.
+  - Single tasks of about 150-215 ms around some house parties in the first, busy session. Not seen again in later warm runs.
+  - A full-length YouTube song has not been seen playing to its end: the headless guest browser stops real videos with player error 5 after about 42 s, on a bare page too. A 19 s video played to its end for all three bottles. Worth one try in a normal browser.
+  - YouTube gives no access to its sound, so the dancers are only on the beat once you tap it.
+  - The small print on the slip (kind of tune, BPM) is tiny in a window about 1100 px wide, the same as the old menu.
+  - "Mystery Wrap (it was vodka)" on the phone still adds a drink level. It is food you ordered yourself, so it does not break note 11.
+  - Not tested: sound through real speakers, touch, ogg/flac, clicking the screen when autoplay is blocked, clicking the drum pad and the ice bucket with the mouse, half/double tempo, typed BPM, slip clicks with the mouse captured, and whether hands were dealt in the blackjack part of the drinks test. QA should try the clicks and the tempo controls in the retest.
+- Sent back to fix:
+  - The DJ slip hitches on every opening and on the way back. Longest frame, own-song against integration, 6 warm loads each: first slip 65-97 ms against 24-37; back to the menu 46-63 against 27-42; second slip 42-55 against 15-30. Script in the first order() call 22-35 ms against 9-15. Long tasks over 50 ms in 3 of 6 loads against 0 of 6. Draw and upload one page per frame.
+
+## [big-casino] round 1: fix-some
+- Why: It does what note 6 asked. The floor is 4.2 times bigger (224,640 square units against 54,000), it looks grand from the seat, the pits and the doors, there are no empty deserts, every room is 4.8-12.1 s from the seat, and running round it is well inside the limits (p95 4.5-7.6 ms, max 505 draws, 0 long tasks, 0 console errors, 0 new WebGL contexts). What fails is plain to see in normal play: people with their backs to their machines, the Strip showing over the hotel's walls, room names cut off, guests walking through each other. I read the code: the causes of the first and third are as QA wrote, and all of them are contained fixes. Beer pong is added because "make the cramped rooms roomier" was in the task and that room is now about 30 hall units wide behind a 22-wide portal; the other rooms stay as they are. Round 1 of 4.
+- Let through (known issues):
+  - Only beer pong gets bigger. Blackjack, Ol' Payout, hotel, vault, kitchen, studio and the rest keep their size.
+  - Standing still in the heaviest views went over 9 ms on a 77-100% busy CPU: 12.4 ms p95 cold at (300, -12) looking west with 513 draws, 9.8 ms warm at (-236, -12) looking east. The limit is for walking, and walking passes. Seat: 391 draws and p95 8.5 ms (swarm/next 345 and 4.9; baseline 430 and 13.9).
+  - Load: 0.1-0.2 s slower than swarm/next, but both hit the 8 s curtain cap, so the real gap is hidden. Long tasks before the curtain add up to about 0.8-0.9 s more. NOT settled: QA measures it again on a quiet machine, against swarm/integration (limit 0.7 s).
+  - Cold first walk to the slots: one 258 ms task in 1 of 2 runs (54 ms in the other), cause unknown; swarm/next had 101 and 0. NOT settled: QA repeats it cold in the retest, and it goes back if it returns.
+  - Cold first use after the curtain: worst 81, 236 and 95 ms in three runs (swarm/next 238 and 144).
+  - Seen once and not again: 60 ms standing in blackjack; five tasks of 51-61 ms at the Style door; 266 + 103 ms with Preston in blackjack (0 of 7 repeats). Joining a Friends room: one 118 ms task. Derby 214 ms and show 114 ms once; alternated with swarm/next they were level, so the busy machine.
+  - Slots to rodeo, wall to wall, is 16.7 s. The 15 s limit is from the roulette seat.
+  - The prize car is boxy and the golden goat is plain cylinders, both weaker than what stands round them.
+  - Two seated guests' legs run into each other at the high-top by the bar. The bass player stands beside his bass without holding it. A cashier's fingertips poke through the front of the cage counter.
+  - Map labels at the edge of the phone are cut off, and room signs cannot be clicked: both the same on swarm/next.
+  - Gallery people, side-pit dealers and seated guests are statues with a slight sway.
+  - The Style room is an empty shell behind a rope until its own task lands.
+  - Not tested: a heist played to the getaway, happenings, the bar fight, a courier order from the phone, a second real player in the room, standalone pages, touch. The first four depend on positions, so QA should run them in the retest.
+- Sent back to fix:
+  - 167 of 446 crowd statues face the wrong way (129 guests, all 38 staff): the pit's turn is baked into the shared avatars.
+  - The Strip shows over the hotel's walls through its archway (no ceiling).
+  - The new portal pillars cover both ends of the room names, and a pilaster cuts the CONCIERGE sign.
+  - Walking guests go straight through each other (10 pairs under 2.2 units in 150 s, 7 of them 0.0-0.3).
+  - The doormen have no collider (you get 0.2 units from the right-hand one's centre).
+  - Beer pong is a corridor: 3.4 x 7.4 room units behind a 22-wide portal. Make it wider.
+
+## [hands-fight] round 1: fix-all
+- Why: The fighting is right and stays as it is: strict right-left order, block up in 67-71 ms (90%), 21 usable things with 0 stray punches, friends, touch, +1 draw call, 0 new WebGL contexts, 0 console errors. But all seven failures are must-fix. Two are a freeze of about 300 ms on every gun draw and every pong throw, with a leaked shader program each time (swarm/next has none); one leaves a giant gun over the right third of the view; four are looks on something that is now on screen all the time, and "realistic, nothing flat" is what the user asked for. I read the code and looked at the pictures: the near() cause is as QA wrote, the stuck gun too, and the hands are faceted because both hands together are 699 triangles and both forearms 77 (they were cut down for people seen across a room). Round 1 of 4.
+- Let through (known issues):
+  - First block in a fresh browser: one 74 ms task, once, not repeated.
+  - One 209 ms and one 54 ms task in a single punch run in the first cold session: not traced, not back in 10 profiled punches.
+  - 101 and 84 ms tasks in the first half minute after one reload: not traced.
+  - After the curtain: 64-99 ms on the first cold load; 52 and 216 ms on one reload into a room; none on two later reloads (swarm/next one 75 ms).
+  - Load: 8.2-8.5 s against 8.2 s on swarm/next (original 4.2 s, cold 8.7 s). It was there before this task.
+  - Frame time p95 11.8-12.4 ms in the fresh browser and 16.7 ms once; the rest 3.9-9.0 (limit 17).
+  - Vault dial: the camera stands too far back, so the right hand turns in the air just below it (coder's note, not seen by QA).
+  - The TV show, dream, kitchen and hotel do not show your hands. The bull keeps its own arms.
+  - The thief's hand in the arcade's chip tower is still a flat emoji. It is a prop, not your hand.
+  - Hearts, the ammo line, the red hit flash and the "you died" card are still flat. The HUD task owns them. The phone keeps its own hands until the phone task.
+  - An attacker can briefly see a normal hit reaction on a friend who is blocking. The blocker's own game decides, so the hit does not count.
+  - check-rooms fails now and then on timing on both branches (coder: 3 of 14 on each). It passed in QA's one run.
+  - NOT settled, for QA in the retest: Dave's heist (gloves, watch, dial), the bull, holding Dragon Rush's lever, the pong drinking cup, standalone pages, hoodie / tux / tank / bathrobe, long tasks on an outfit change, two real browsers in one room, a real alt-tab or tab switch while blocking, block at 4:3, the console in the touch runs.
+- Sent back to fix:
+  - Gun: about 300 ms freeze on every draw from the second on (289-328 ms), +1 shader program each time. near() is not idempotent.
+  - Beer pong: the same freeze on every throw (263-286 ms), 6 new programs in 4 rounds.
+  - A giant golden gun stays on screen after H, B, B, H, and a second gun shows while it is out.
+  - Hands and forearms are faceted wedges, no nails or knuckles, and blown out in the light.
+  - Block shows open claws and square forearms, not fists.
+  - Looking down, the shirt is torn at the shoulders and chest, and a blue sliver lies over the left forearm at the table.
+  - The caught drink reads as a pink cylinder with a flat grey sheet, too big, in splintered fingers.
+
+## [derby-look] round 1: fix-some
+- Why: Most of notes 7 and 8 is done and stays as it is: 65 real people, five breeds of furry goats, FINISH and CLUB JACKPOT the right way round, p95 5.6-7.9 ms in 9 of 10 races, at most 279 draws in a race, 0 new WebGL contexts, 0 console errors, odds and bets untouched. What goes back is plain to see in normal play: an empty lot if you walk there early (swarm/next has none of that), a track that looks like a wooden floor with holes in it, dust nobody can see, and goats that float. I read the code and the pictures. The grey "stickers" are really holes: the dirt dips up to 14 mm and the turf 20 mm under zero, while the casino's own concrete floor lies only about 7 mm under, so it pokes through. Round 1 of 4.
+- Let through (known issues):
+  - A warm first-visit frame of up to about 100 ms, if some of it is left after the warming fix (now 78-102 ms; swarm/next 0; the original 829 ms plus a WebGL context). Over 150 ms cold is not let through.
+  - Next race: START is accepted after 1.2-1.5 s (swarm/next 0.5-0.7 s). Space before that says "still leading the goats out" while START already looks ready.
+  - Load: Take my money at 8.1-8.5 s (swarm/next 6.6-8.3; baseline 4.2 warm, 8.7 cold). Inside the 10 s budget, mostly there before this task.
+  - One race at p95 9.5 ms and one single frame of 83 ms on a busy CPU. Stepping up to the counter: 75 and 83 ms in 2 of 6 tries on a busy CPU, not traced.
+  - Goat app: 184, 178 and 66 ms in 1 of 6 loads, opened about 22 s after entering. Not traced; QA opens it again in the retest.
+  - Rot app p95 9.6 ms. Beer pong: one 81 ms task just after the bull, not traced to this task.
+  - The simplified people across the track have torn clothes and holes in faces up close. You cannot get there.
+  - The game show goat stops behind your podium, and gameshow3d.js has an unused disposeGoat import. The smiley cardboard audience belongs to another task.
+  - A pennant's pole runs across the middle of the goat's name on some views.
+  - If the people models never load, the derby has no crowd (no fallback).
+  - check-rooms fails now and then on both branches (coder); it passed in QA's run.
+  - NOT settled, for QA in the retest: a friends' race with two browsers, reduce-motion, the back of the rail's FINISH board, every collider, more Rot clips, a headbutt and Dave's run up close, standalone pages.
+- Sent back to fix:
+  - The lot is empty until 9.0-13.6 s after the curtain (swarm/next 0.03-0.05 s), 3 of 3 runs, then pops in with a 123 ms frame. Its shadow shaders are never warmed: first visit 78-102 ms warm, 237-282 ms cold. One cause, one fix.
+  - The track looks like varnished floorboards, and the casino's concrete floor pokes up through the dirt and the turf.
+  - Hoof dust cannot be seen in 22 race pictures and 9 close-ups; the confetti is a few dots.
+  - The goats have no visible shadow and look as if they float.
+  - Floodlight poles stand in front of the K in DAVE'S KEBAB and the D in NO REFUNDS, seen from the counter.
+
+## [own-song] round 2: accept
+- Why: The one point from round 1 is clearly better, and everything else QA ran passed. Only one page is uploaded per frame now. Back to the menu and the second slip have no long tasks in the 6-load A/B, and the first slip went from 65-97 ms to 38-68 ms. What is left is a single task of 52-66 ms, 1-3 dropped frames, the first time you pick a bottle after loading. It is still above swarm/next and misses the task's own 50 ms limit, but it happens once, on a click, while you stand still at a menu. That is the kind of 60 ms first-use hitch the user said not to spend rounds on. The original's bottle menu was never measured in baseline.json, so there is no direct number for it; the original's other first uses are 520-1243 ms. Songs, wall screen, beat and drinks all work, with 0 console errors and 0 new WebGL contexts.
+- Let through (known issues):
+  - First DJ slip after a warm load: longest frame 38-68 ms against 25-38 on swarm/next, long tasks of 52-66 ms in 5 of 6 loads against 0 of 6. It is the left page's upload (28-35 ms) on top of drawing it. If anyone is in js/vip.js again: keep the finished song page in its own texture, made in idle time, and swap it in on the click.
+  - Back to the 'House band' tab when a YouTube song is remembered: frame gaps of 59, 58 and 131 ms in 3 warm loads, no long task logged. Same cause.
+  - The second slip once gave 61 ms, in the 6 loads of the per-page run. The gold bottle's pages cost 16-20 + 22-31 ms to upload.
+  - The first YouTube video of a session stalls: 272 ms uncapped and once 403 ms, above the 150-370 ms let through in round 1. Once per session; a bare page without the game stalled too (136 and 432 ms long tasks), but the two were never fully separated.
+  - One 305 ms frame at the start of a house party on a brand-new browser profile, with 6 ms of script in it (150-215 ms before). Four later parties had at most 52 ms. NOT settled: the final regression should start a house party on a few fresh profiles, and it goes back if it returns.
+  - A few long tasks of 70-505 ms in long, drunk test sessions on a shared machine, and on the first slots and pong visits after them. Clean loads: slots 0 of 6, pong 0 of 2.
+  - Small print on the slip is tiny in a window about 1100 px wide, the same as the old menu.
+  - Still let through from round 1: very long audio files (7 minutes and up) give one 50-80 ms task; the first menu open once gave 65 and 83 ms; YouTube dancers are only on the beat once you tap it; a full-length YouTube song has not been seen to its end; Mystery Wrap still adds a drink level.
+  - Not tested: real speakers, touch, ogg/flac, clicking the wall screen when autoplay is blocked, slip clicks with the mouse captured, whether hands were dealt in the blackjack part of the drinks test. This round's house and file parties were ended early, and YouTube blocked from a fresh session was not rerun; round 1 covered both, and only js/vip.js has changed since.
+- Sent back to fix: none
+
+## [big-casino] round 2: fix-some
+- Why: All six points from round 1 hold, and three open questions are closed: load is level with swarm/integration (8182-8248 ms against 8230-8323 cold), the 258 ms task on the first walk to the slots did not come back in 4 cold runs (82-95 ms), and the heist and happenings work in the new hall. One thing blocks, and it is new: the high table, stools and bench put into beer pong this round stand in the straight line routeFor() (js/main.js) draws from your feet to the archway, and a walk has no way round them. From the map you grind on the spot for about 10 s. If Dave's heist starts while you stand there your keys are locked for about 36 s, you never reach the vault, and one run ended outside the building. swarm/integration gets out from there, so it is a regression, and a locked walk that goes nowhere is a functional bug. I read the code: the cause is as QA wrote. How you got through the back wall is not explained yet. Small, contained fix. Round 2 of 4.
+- Let through (known issues):
+  - Standing still in the heaviest views goes over 9 ms on a 43-97% busy machine: 10.7-12.0 ms p95 at (300, -12) looking west with 502-512 draws, 10.3-14.8 ms in the SE corner with 520. Walking is 4.2-6.5 ms with at most 568 draws. The seat has 387 draws (baseline 430).
+  - Load: the two longest tasks before the curtain add up to about 0.4-1.5 s more than on swarm/integration in the cold pairs. The time until you can play is the same, but both sit at the 8 s curtain cap.
+  - Cold first use right after the curtain: worst 63, 175, 144 and 187 ms (swarm/integration 143, 151, 137).
+  - One-off tasks: derby 60 ms in 1 of 3 walks, one spin with 144/97/97 ms at 97% CPU (not repeated in the next 2), first map open 53-56 ms (swarm/integration 62-69), heist 56 ms, happenings 58 ms.
+  - Clean spins: p95 8.4-11.7 ms, 456 draws at most.
+  - Dave can stop half hidden behind the end of a slot bank when you stand in the slot field. He still talks to you.
+  - The phone map draws every room as the same size pad, so the wider pong room does not look bigger on it.
+  - Coder's simulations, not seen by QA: guests brush the waiter closer than 2.2 units about 3 times in 20 minutes, and running straight at a guest who is turning a corner can bring you under 1 unit. Guests on their rounds do not dodge Dave, the happenings crowd or friends.
+  - check-ball.mjs fails now and then for the coder, on untouched master too. It passed for QA.
+  - Still let through from round 1: only beer pong is enlarged; slots to rodeo takes 16.7 s wall to wall; boxy prize car and plain golden goat; the bass player does not hold his bass; two guests' legs cross at the high-top; a cashier's fingertips poke through the cage counter; map labels cut off at the phone's edge and room signs not clickable; gallery people, side-pit dealers and seated guests are statues; the Style room is an empty shell behind a rope.
+  - Not tested: a punch that lands or a full bar fight, a courier order through the phone app (he was called from the console), a second real player, touch, pong opened standalone, waiter laps with walkers dodging him. The final regression should do the bar fight, the phone order and standalone pong.
+- Sent back to fix:
+  - Automatic walks out of beer pong get stuck on the new furniture: 4 spots on a 0.45 grid, 6 of 6 tries still in the room after 8 s (swarm/integration 0.6-0.7 s).
+  - The heist softlocks you from the same spot (keys dead for about 36 s, never at the vault), and in one run you ended up outside the building through pong's back wall.
+
+## [hands-fight] round 2: fix-some
+- Why: A big step up. The gun freeze and the second gun are gone, the hands look like hands, and block, combos, parry, friends, 20 usable things with 0 stray punches, 0 new WebGL contexts, 0 console errors and +1 draw call all hold. What goes back is small and contained. Two things in the task do not work or look wrong up close: the lever hand never shows, and the uppercut is an open claw. I looked at the pictures and add the gun, which QA had as a lesser note: the task asks for a proper grip, and now a long white handle hangs below two hands that only touch it with the fingertips. The two hitches are new compared with swarm/next (pong 222-266 ms against 63-64, outfits 53-127 ms on every change against mostly none) and have short fixes, so they go along, but the outfit one is not worth a round of its own. Round 2 of 4.
+- Let through (known issues):
+  - Outfit change: a leftover task of up to about 80 ms after the split is fine. Do not chase the last 50 ms.
+  - Pong step-up in a fresh browser: up to 150 ms is fine (swarm/next 63-64 ms).
+  - First sip of a drink: 51 ms, once. Heist walk-in, cold: 69 and 56 ms (not compared with swarm/next).
+  - Bull: 0-135 ms tasks against 0-139 on swarm/next, first ride 104-112 against 106-114. The first, noisy pair had max frames of 306 and 302 ms. No regression shown.
+  - Load: cold 8.2-9.1 s, once 9.9 s on a busy machine (swarm/next 8.2-8.5, limit 10). hands.bin adds 552 kB.
+  - Frame time p95 up to 16.3 ms on first room visits on a busy machine (limit 17); 4.9-13.3 ms in most flows.
+  - The champagne bottle's cap is visibly ten-sided up close.
+  - Tattoos sit on a paler patch than the skin, most visible on pong throws. Same colour line on swarm/next.
+  - check-rooms is flaky on both branches (1 fail in 5 runs here, 1 in 4 on swarm/next).
+  - Not tested: turning the vault dial by hand, the heist past the first lasers, standalone game pages, two real browsers in one room, a real alt-tab between apps, the console in the touch runs. The final regression should do them.
+- Sent back to fix:
+  - Dragon Rush: your hand never goes to the lever (you3d.js lie() overwrites slots3d.js reachLever() every frame).
+  - Uppercut: an open claw at impact instead of a tight fist. In the same pose table: the straight punch's wrist is bent down at impact.
+  - Golden gun: the long ivory grip hangs out below the hands, held by the fingertips. It needs a real grip.
+  - Beer pong: 222-266 ms freeze on the first step-up in 4 of 4 cold runs (swarm/next 63-64). The held ball is warmed with the wrong number of clipping planes.
+  - Outfit change: 53-127 ms task on every change, also for outfits already worn (57-87 ms). Split body and arms over two idle slices.
+  - swarm/next has moved on since QA's run: merge it in. My test merge gives one conflict, in js/waiter3d.js.
+
+## [dragon-look] round 1: fix-some
+- Why: Next to the user's picture the machine is in another class, and performance holds (p95 3.3-4.3 ms, limit 9; 0 long tasks on a first visit; 0 new WebGL contexts; 0 console errors in normal play). I looked at the pictures: all five of QA's points are real, visible and small. The user asked for "SEXIGT", and a black slab in the sky, a sliced dragon head in the wall and grey top multipliers are what a player would call ugly. All five go back, QA's minor notes do not. Round 1 of 4.
+- Let through (known issues):
+  - The gold ingots have an almost black underside and read a bit like dark bowls.
+  - In a 390-wide portrait window BUY BONUS, i and TURBO are outside the view or under the drinks card until you look around.
+  - First hall frame after the curtain with a cold cache: 149, 196, 191 ms, and 207 ms in an earlier run (swarm/next 201, 129, 67 ms). In the hall, once, gone after a warm reload.
+  - One 66 ms task in the 8 s after arriving in Dragon Rush in one cold run (swarm/next 61 ms twice).
+  - One uncapped seated run had 51-98 ms tasks; the repeat had none in 30 s. QA puts it down to the shared CPU.
+  - Not tested: the heist aisle's machines, standalone mode, sound, a friend watching the machine, a real (non-headless) browser. QA's next round or the final regression should do them.
+- Sent back to fix:
+  - Sky: hard black band with a straight seam (rgb 0,0,2 against 12,4,16). New in this task.
+  - The big flying dragon comes through the back wall on wins, sliced off (the path is older than this task).
+  - xN labels slide out of their cells on the lower rows (bottom edge at 0.53-0.65 of a cell in rows 3-6, limit 0.50).
+  - x512 is grey-white and x1024 pale beige: the top values must be the richest molten gold.
+  - BUY BONUS: near-black text on the red cap while its menu is open. In the same go: TURBO and BUY BONUS run right up to the edges of their caps.
+
+## [hands-fight] round 3: fix-some
+- Why: Five of the six points from round 2 hold: closed fists, a real two-handed gun grip, pong step-up with 0 long tasks cold (was 222-266 ms), one 56 ms task in 16 outfit changes, and the merge. Blocks, combos, parry, friends, 18 usable things with 0 stray punches, 0 console errors and 0 new WebGL contexts hold too. The lever is the one thing left. The hand is behind you (128 degrees off) or hangs in the air over MEGA BUCKS, and the second case looks broken on a main machine. I read the code and QA's cause is right: slots3d.js reachLever() uses the camera before world.js seat() has moved it. I add one thing QA did not know: the DRAGON RUSH poster is a flat page element pinned over the 3D picture (slots.js panels, '.dr-right'), so it would cover the hand as well when the lever is down. Small, contained fix. Round 3 of 4: nothing else goes back.
+- Let through (known issues):
+  - One-off hitches in a warm session, not traced: 139 and 85 ms in one run of 10 punches, 172 ms in the block and shot test. Repeats gave one 63 ms frame in 30 punches and none in the block and shot rounds.
+  - One 384 ms frame in the third lever test with 5 ms of script and no long task. Looks like the machine or the GPU, not proven. The final regression should watch for it.
+  - Walk to pong, second cold run: one 218 ms frame with a 59 ms long task.
+  - First use with a cold cache: lever pull 80 ms, sitting at the slots 61, walk into the slots 94/67/62, slots warm-up in the background 151 and 57 ms (that code is not from this task).
+  - Small tasks: 5 pong throws gave one of 61 ms, outfits one of 56 ms (tux, first time), closing the phone one of 63 ms (baseline 90 and 69).
+  - Load: 8.1 and 8.8 s cold, 8.2 s warm (limit 10; baseline 8.7 cold, 4.2 warm). After the curtain 50-142 ms cold, 51 ms warm.
+  - Looks: the back of the gun is a plain flat gold block up close; a lager comes in a tumbler with ice and orange; tattoos sit on a paler patch; the hook's wrist bends 38-55 degrees.
+  - The lever is out of a real arm's reach, so the hand is drawn on the line of sight in front of the ball, and a bit of red may show above the fist.
+  - Still let through from round 2: first sip 51 ms, heist walk-in 69 and 56 ms cold, ten-sided champagne cap, check-rooms flaky on both branches (passed this round).
+  - Not tested: Dave's heist and the vault dial, picking the gun up from its stand, the VIP sofa with the menu, the waiter's own rounds, standalone game pages, two real browsers in one room, a real alt-tab, the console in the touch runs, the champagne bottle this round. The final regression should do them.
+  - For whoever merges: swarm/dragon-look rebuilds the machine and its lever and has no reachLever(). A test merge conflicts in js/slots3d.js and index.html. The hand on the lever must be carried over to the new lever and checked again there.
+- Sent back to fix:
+  - Dragon Rush lever: the hand must be on the ball from wherever you sat down, for a hold and a short click, and must not be hidden by the poster when the lever is down.
+
+## [hands-fight] round 4: accept
+- Why: The lever, the one point sent back, is fixed from all three spots (drawn hand to ball at most 4.5 degrees, was 128), and QA passed the round. Only the merge step stopped, on scripts/check-rooms.mjs "timed out waiting for: a complaint". I read the code: pipeUp() in server/rooms.mjs drops a line when another regular is already typing, so Big Tony's complaint is sometimes skipped by chance, and the check only punches him once. That code is not from this branch, whose only server change is one `block` field in the player state. I ran the check 6 times on each branch: 12 of 12 passed. Nothing to send back. Redo the merge step; if check-rooms.mjs times out on "a complaint" or "the regular bets", run it again instead of stopping. Any other failure there is a real stop.
+- Let through (known issues):
+  - check-rooms.mjs is flaky: "a complaint" (cause above; 1 of 4 runs in the merge step) and "the regular bets" (1 of 3 on swarm/next without this branch; cause not traced). QA had 2 of 4 fail, I had 0 of 6 here and 0 of 6 on swarm/next. Worth a small separate fix to the check: punch again until he answers.
+  - Walk into the slots, warm: one 178 ms frame with no long task and no script; 39, 39 and 33 ms in the next 3 reloads. Probably the machine or GPU, not proven. Watch in the final regression.
+  - One 88 ms task about 3 s after the curtain in 1 of 5 warm loads, not traced. Cold: 78 ms in one run, 69 and 54 in the other.
+  - One 51-53 ms animation frame from props3d.js at the slots, once cold and once warm.
+  - Cold first use: grabbing the mouse 68 ms, idle hall 67, a short lever click 52. First punches, blocks and gun draws: 0 long tasks, max frame 74 ms.
+  - Load 8.2-8.4 s cold, 8.2-8.3 s warm (limit 10; baseline 8.7 cold, 4.2 warm). The warm load is slower than the original, as already noted in round 3.
+  - Lever: a bit of red shows above the fist; the hand can be 7-11 degrees off for a moment if you click within about 0.2 s of sitting down (coder's simulation); sound and spin start about 0.16 s before the lever moves.
+  - The back of the gun is a flat gold block up close.
+  - 18 usable things clicked with 0 stray punches, not the 20 in the criteria.
+  - Not tested: the vault dial, picking the gun up from its stand, standalone game pages, a real alt-tab, two real browsers in one room, the console in the touch runs. Not repeated this round: pong, outfits, drinks, the bull, the heist, 4:3 pictures. The final regression should do them.
+  - For whoever merges swarm/dragon-look: it rebuilds the lever without reachLever(). Carry over reachLever() and the on/grab lines in updateLever(), then test the lever again there.
+- Sent back to fix: none
+
+## [drunk-feel] round 1: fix-some
+- Why: The feel is right: four levels you can tell apart, nothing rocks (roll at most 1.43 degrees), 0.20 ms on the GPU, 0 long tasks at the first drink, no CSS on the stage, bets land where you aim, 0 console errors. But the picture is burnt out. I looked at the shots: Dave's question is pale yellow on white from level 2, your own cards are white blanks at level 4, and a pillar at level 3 fills the view with yellow. That is unreadable and ugly, on the exact note the user complained about. All three come from one line in the shader (js/drunk3d.js FRAG, the glow add). The fourth point, the hand put out to a wall or table, is named in the task and the player never sees it land. So all four QA failures go back (as three jobs), plus a merge: hands-fight is in swarm/next now and js/you3d.js conflicts.
+- Let through (known issues):
+  - Draw calls peaked at 717 on the walk into blackjack at level 4 in one run, 475 in another (limit 650, baseline 742-748). The drunk pass adds 1-2 calls. Watch in the final regression.
+  - Cold first use: 63 and 79 ms after the curtain, 118 ms on the first sober walk (no repeat).
+  - One 58 ms task on the way back to sober, from slots3d.js next() building in the background, not this task.
+  - One 230 ms frame with no long task on casino.go to the slots at level 4. Cause not traced. Watch in the final regression.
+  - Dream to hotel: one 74 ms task when the dream is first drawn (dream build, not this task).
+  - Warm load 8.2 s against 4.2 s in the original (cold 8.3 against 8.7, limit 10). Already noted for hands-fight; not shown to come from this task.
+  - Croupier, pit dealers, boss and cashier comment but can't turn their heads (baked statues). The blackjack regulars don't react to you being drunk. (Coder's report.)
+  - Focus blur uses distances from the floor plan, not real depth, so it is approximate inside rooms. (Coder's report.)
+  - Standalone 2D pages have only the drunk sound, no picture effect. (Coder's report.)
+  - Staff comments are one flat bubble sprite in the 3D scene, and the waiter's bubble is still HTML as before.
+  - Not tested: a second player seeing you reel, regulars turning their heads, people walking round you, Black Coffee from the phone, the VIP video, beer pong and the goat derby while drunk, standalone mode, how the muffled sound sounds, random hiccups and stumbles over a long session. QA's next round or the final regression should do them.
+- Sent back to fix:
+  - Text you look at must be readable at every level: Dave's question 17.7 sober, then 3.8 / 1.9 / 1.3 / 1.05 at levels 1-4; answers 8.9, then 2.3 / 1.4 / 1.06 / 1.05. Target at least 4.5. Same for blackjack cards, totals and felt print from level 2 up, people's comments, Chip's question and the wheel's pale wedges.
+  - The glow must look like warm lamps, not a burnt picture: blown-out pixels 0.3% sober, 5.7% L1, 8.6% L3, 11.3% L4; hands, Dave, pillars and ceiling panels lose all shading.
+  - The hand put out to a wall or rail must be seen landing: all 7 measured targets were below the picture (y -1.11 to -7.19, bottom edge is -1).
+  - Merge swarm/next (now with the finished hands-fight) and solve the conflict in js/you3d.js without losing either side.
+
+## [phone-hand] round 1: accept
+- Why: Everything the user asked for works in QA's run: T and P in the hall, rooms and seats, t stays a letter in the text fields tested, right click still blocks and takes the chip back, all 18 apps open, 0 new WebGL contexts, 0 console errors. I looked at the pictures: the phone sits properly in the new hand and the screen wakes on the way up. The only failure is one hitch of 84-107 ms if you press T in the first seconds after the curtain. It happens once, is far below the original's first open (827 ms and 2 new contexts), and is better than swarm/next at 0.4 s (131-533 ms). Not worth a round.
+- Let through (known issues):
+  - First phone open within about 5 s of the curtain: one long task of 84-107 ms (0.4-3 s after), 0/54/0 ms at 5.5 s, clean from 9 s. This misses the task's own 50 ms limit. Cause (QA's profile): open() comes before the handset is warmed, so its shaders compile on that frame. If anyone is in js/phone3d.js again: when it isn't warmed, start compileQuietly in open() and hold the picture back until it's ready. Re-test: qa/tools/ph-early1.mjs.
+  - One-off tasks in apps: Store 59 ms (first open), Map 90 ms (second pass). App loop: 145 and 57 ms in 1 of 4 unprofiled runs; one 476 ms task in a profiled run, mostly native time, not traced and not seen again. An idle hall had 108-165 ms in the same period. Watch in the final regression.
+  - First room visits with the phone cycled, cold: slots 81 ms, rodeo 62, pong 60. None on the second visit.
+  - Load: 12.3 s on the first cold load with another tester on the machine (limit 10, baseline 8.7), 8.1-8.2 s on reloads (baseline 4.2). The reloads match what earlier tasks measured (8.2-8.3 s). The cold figure was not compared with swarm/next: the final regression must measure it on a quiet machine.
+  - The home screen says "Press T to put your phone away" on touch screens too, and that line sits tight under the GrubGrab and Camera labels (still readable; same position in swarm/next).
+  - Thin slivers of the casino show at the rounded corners of the phone's screen (same shape in swarm/next).
+  - Phone landscape: the phone button lies over the stock ticker (swarm/no-topbar is reworking the bar).
+  - With the phone out at the roulette table, a held right button may take back a chip instead of blocking. (Coder's report.)
+  - The phone can't be opened during the slots bonus, dishwashing, the morning after, or while passed out or dying. If the real people fail to load, the phone floats without hands. (Coder's report.)
+  - Beat tapping at your own party moved from T to M (js/vip.js), because T was taken there. Tested, works.
+  - Not tested: riding the bull with the phone, room chat with a second player, the drum pad click, the bank's card fields, the first-time "Press T" tip, standalone mode, how the sounds sound. The final regression should do them.
+  - For whoever merges: swarm/next has got big-casino since QA's merge (b2e4f35). My trial merge has no text conflicts, but nobody has run the two together: run the checks and a short T/P smoke in the hall and a room. swarm/no-topbar carries the first pass of this work (d126057): keep this branch's hand code in js/phone3d.js, and no-topbar's phone button and cover() changes.
+- Sent back to fix: none
+
+## [show-crowd] round 1: fix-some
+- Why: The audience, wheel, goat, Daves and payouts work, and performance holds (studio p95 4.3-6.3 ms in most stretches, 84-120 draws, 0 new WebGL contexts, 0 console errors). But the open ends of the stands look broken on the walk in and after every show, in a task whose whole point is "nothing flat". I looked at st-0, st-1 and dragx5-0door, and a small node calculation confirms that both end faces in slice() are wound backwards. It is a tiny fix, so it goes back alone.
+- Let through (known issues):
+  - One warm set of three shows had p95 10.0 / 9.7 / 9.9 ms (target 9) with another tester running, and one win reached 10.4 ms under load. The two other warm sets had 6.1-7.9 ms.
+  - Cold first use: tasks up to 119 ms in show 1 and 123 ms in show 2, none in show 3. The slow shader links QA tagged belonged to the phone apps and other rooms, not the studio. In the other cold session: 55-74 ms on the walk, 63 ms in blackjack.js.
+  - 335 ms idle task just after the curtain in the first cold run; the largest in the second was 109 ms. Not attributed. Watch in the final regression.
+  - First warm reload with the profiler on: 56-75 ms shader links and one 174 ms task. Another warm load: 149 ms about 3.4 s after the curtain. One 60 ms task after a show ended.
+  - Scattered 60-288 ms frames at the podium, and one 819 ms frame on a walk to the studio, while other testers were running. QA infers contention, not proven; the 819 ms one did not return in the next 3 shows. Watch in the final regression, on a quiet machine.
+  - Load: cold 8.8-9.0 s (limit 10, baseline 8.7), warm 8.2-8.4 s (baseline 4.2). The warm figure matches what earlier tasks measured (8.1-8.3 s), so it is not put on this task, but it is still about twice the original: the final regression must look at it.
+  - Chip's face and the Daves' white shirts wash out nearly white under the key light.
+  - The brown trousers on the hoodie man in the front row look like bare legs at a glance.
+  - People in rows 2 and 3 away from the podium use the simpler bodies and may show small seams close up. No real-time shadows in the studio. No fallback audience if the people files fail to load. (Coder's report.)
+  - Not tested: DEAL with D, cookies and car in QA's own runs, a real touch device, standalone mode, sound (so nobody has heard the flapper click). DEAL with D should go into the short retest, the rest into the final regression.
+- Sent back to fix:
+  - The outer ends of the raked stands have no side wall: rows 2 and 3 look like thin purple sheets floating over the floor. js/showkit3d.js slice(), the end-face loop at lines 79-83.
+
+## [dragon-look] round 2: fix-some
+- Why: The machine is in another class than the user's picture, all but one of round 1's points are confirmed fixed (the flying dragon was not filmed for a full lap), and performance holds (seated p95 6.6-7.6 ms, biggest win 5.9-7.5, limit 9; 0 new WebGL contexts; 0 console errors in normal play). One thing goes back: the big-win banner lies on top of BONUS COMPLETE. I looked at b-super-epic1.png: the title is a ghost, the total is cut off and the ingot covers the banner's title. The timing is older than this task, but it is unreadable text at the best moment of the game, in a task about looks, and QA's simulation puts it in 29% of normal and 50% of super bonuses. I read the code and QA's cause is right. I add one thing: in the gap before the collect screen, SPIN or Space can start a paid spin (busy is false, free is 0, spin() does not look at inBonus), so a longer wait needs a guard. Round 2 of 4: nothing else goes back.
+- Let through (known issues):
+  - Warm load 8.1-8.4 s against 4.2 s in the original. Same figure as earlier tasks measured, so not put on this one, but still about twice the original. Cold 11.1 s once (limit 10, baseline 8.7) with the CPU shared. The final regression must measure both on a quiet machine.
+  - Cold first use: 300, 130, 134 and 58 ms in the hall after the curtain, 90 and 50 ms on the first walk into the slots (original 2060 ms). Gone after a warm reload. The 300 ms one is above the 250 ms line, but it is one time, cold cache only, with the CPU shared. Watch in the final regression.
+  - Warm: 140 and 65 ms tasks in the 8 s after arriving at the slots in 1 of 2 runs; one 53-54 ms idle task from vip.js in 2 of 3 loads; one 52-70 ms idle task from props3d.js. The last two files are not from this task.
+  - First bonus: one 222 ms render task in one session. In 7 more after fresh reloads: 82, 62 and 115 ms in one, 50 ms in another, no slow render frame in the rest. QA reads it as CPU contention, not proven. Watch in the final regression.
+  - Paytable's first opening 150 ms and buy menu 60 and 55 ms in one contended run, not seen on two fresh reloads. Watch in the final regression.
+  - p95 9-16 ms (one spin 20.3) with other testers on the CPU; 4.9-8.1 ms on the quieter machine. Worst 0.8 s slice of a whole bonus 7.7-11.4 ms.
+  - Roulette 543 draws (baseline 456-539). Blackjack and the slots are far below their baselines.
+  - Holding the lever and pressing F exactly between two turbo spins starts to stand you up, then sits you down again. Same logic in swarm/next.
+  - Getting up between rounds leaves the paytable showing on the machine.
+  - After a super bonus an admirer's chat bubble can cover the top of the FREE SPINS screen (not from this task).
+  - In a free spin that wins 8x or more and also gives extra spins without 3 pearls, the "+N SPINS" banner replaces the win banner at once. The win still shows on the deck. (My reading of the code, not tested.)
+  - The deck buttons go down by themselves, with no finger on them. The lever overshoots about 7% at the bottom.
+  - Not tested: standalone mode, sound, a friend watching the machine, the heist aisle's machines, a real (non-headless) browser, a full lap of the flying dragon. The hall machines got only two pictures. The final regression should do them.
+- Sent back to fix:
+  - The big-win banner covers the BONUS COMPLETE screen (over 50% opaque for 1634 ms at BIG WIN, 2637 ms at DRAGON JACKPOT). Only one of them on the glass at a time, and no paid spin may start while the collect screen is on its way.
+
+## [dragon-look] round 3: fix-some
+- Why: Everything sent back in round 2 works (0 ms of banner over BONUS COMPLETE in three real bonuses, no paid spin in the gap), the machine looks excellent, and performance holds (seated p95 5.1-6.1 ms, limit 9; 0 new WebGL contexts; 0 console errors). Two deck buttons do not know that the collect screen is up. I looked at gJ-buy.png and gI.png and read the code: QA's causes are right. One shows two screens drawn through each other, the other spends the player's money behind a screen and can hide a win. Both are functional bugs in this task's own flow, so I do not waive them, even though swarm/next has the same conditions. The fix is a few words in js/slots.js. Nothing else goes back, and the next round needs only a short retest.
+- Let through (known issues):
+  - Load: warm 8.2-8.6 s (baseline 4.2), same as earlier tasks measured, so not put on this one but still about twice the original. Cold 9.1-9.2 s (baseline 8.7, limit 10). The final regression must measure both on a quiet machine.
+  - Cold first use: 173 and 212 ms in the hall after the curtain. The slots walk and first 8 s: max 116 and 301 ms in one session, 67 and 68 ms in the other (original 2060 ms). The 301 ms task is above the 250 ms line, was seen once and has no known cause. Watch in the final regression.
+  - Warm first walk into the slots: up to 312 ms in earlier runs at high CPU load, none in the last run. No matching GL call or game function found. Watch in the final regression.
+  - Real bonus p95 6.2-9.9 ms and long tasks up to 216 ms with the CPU at 85-100%. The trace shows 1-5 ms of CPU in each of the ten it caught. A later repeat had none, and one of 51 ms.
+  - Biggest win p95 9.8 ms in one run at 85-93% CPU (limit 9); 5.3-6.0 ms in the others apart from one 7.7.
+  - First buy menu 113 ms in one contended run, none in the last run.
+  - Long tasks from vip.js (not this task's file).
+  - Roulette hall 551 draws on arrival (baseline 456-539 in spins). Blackjack max 326 against 742-748.
+  - Getting up between rounds leaves the paytable showing on the machine.
+  - A chat bubble can cover the top of a bonus screen, this time a bet offer over BONUS COMPLETE (not from this task).
+  - Holding the lever more than 0.45 s during the last big-win banner replaces it with the TURBO banner. (Coder's report.)
+  - While BONUS COMPLETE is up, the round deck button says START though the screen says COLLECT. It does collect. (Seen by me in QA's pictures.)
+  - The smaller items let through in round 2 still stand.
+  - Not tested: standalone mode, sound, a friend watching the machine, the heist aisle's machines, a visible browser window. The right side was seen only as part of the front views, and the lever was not retested from four sides. For the final regression.
+- Sent back to fix:
+  - BUY BONUS works while BONUS COMPLETE is up, and the menu and the collect screen are drawn through each other. canBuy() in js/slots.js does not check epicDone.
+  - AUTO pressed while BONUS COMPLETE is up plays paid spins behind the screen (in 5 of 5 runs; two of $20 in the first), and a $205 win there got no banner. auto() in js/slots.js does not check epicDone.
+
+## [style-room] round 1: fix-some
+- Why: The boutique does its job: everything wearable is there, buying, saving and reloading work, no console errors, no new WebGL contexts, p95 4.4-7.3 ms at the mirror (limit 9). But a click through solid wood can overwrite a saved look, and the mirror never looks you in the eye, which is what the mirror is for. Two small, visible text faults go along in the same round. I read the code and QA's pictures; I ran nothing myself.
+- Let through (known issues):
+  - Warm first walk in: one long task of 59-70 ms in 6 of 8 walks (the task's own limit was 50). QA traced it to the first upload of the 1024x1024 price-tag canvas (42-46 ms). Happens once per page load. The coder may fix it while in the file, but it does not decide the next round.
+  - One second visit had four long tasks of 51-54 ms with no script attached; the other three had none.
+  - Cold first use: up to 323 ms in the hall, 368 ms on the walk and 183 ms in the shop in one session; 51-76 ms in the other. The 323 and 368 ms tasks are above the 250 ms line, were seen once and are unexplained. Watch in the final regression.
+  - Cold, while shaders were still arriving: p95 13.4 at the door, 15.7 at the barber, 11.3 at the hats, 9.7 in the corner. Warm is fine.
+  - Load: cold 8.2-8.4 s (baseline 8.7), warm 8.1-8.2 s (baseline 4.2). Same as earlier tasks, so not put on this one, but still about twice the original when warm. For the final regression.
+  - In the mirror the archway is a flat, blurry painted picture of the hall. Clearly visible from the mirror and the barber's chair, and the user has said "inget 2D", so tell the user about it.
+  - Your fists are up in front of you, but in the mirror your arms hang by your sides unless you punch or block.
+  - Friends in the boutique do not appear in the glass, and friends see only what you own, not what you try on. (Coder's report, not tested.)
+  - Glasses, necklaces, held things, capes/wings and tattoos have no free spots for new items. scripts/check-style.mjs fails with a message when that happens. (Coder's report.)
+  - Already in swarm/next, not from this task: the phone's Style turntable often stays an empty black box on first opening (over 13 s, 3 of 3 runs on swarm/next, 5 of 5 here). It looks broken and needs its own fix before the final PR.
+  - Not tested: standalone mode, a friend in the shop, shooting at the tailor, sound, touch, a visible browser window, quick change on the phone.
+- Sent back to fix:
+  - You can aim and click through solid furniture (27 of 813 aimable directions), and one stray click can overwrite a saved look. StyleRoom.aim() in js/style3d.js never checks what is in front.
+  - Your reflection looks 12-19 degrees down whatever you do, so there is no eye contact in the mirror.
+  - The till counts locked things: "Pay $50 for 2 things" when one can be bought, then "Pay $0 for Leather Jacket". label() in js/style.js.
+  - Three of the five tattoo cards cut off their outer letters (DAVE 4 EVER, NO RAGRETS, ALWAYS RED).
+
+## [lookfix-1] round 1: fix-some
+- Why: A real step forward: the walk back into the hall is clean, getProgramInfoLog is gone from the frames, and heist and show have a lower worst case than swarm/next. But the kitchen, the first item on the list, still freezes on a cold cache on a quiet machine (187 and 179 ms; original 0-92) and now takes 1.3 s longer to open. QA has one clear cause with a small fix: up to 14 shaders in the making at once, and slots3d.js and vip.js compiling outside the shared line. I checked both in the code: myTurn/handedOver only look at a GPU fence, and those two files never call them. Round 1 of 4. I read the code and QA's data; I ran nothing myself.
+- Let through (known issues):
+  - First walk into blackjack, cold: one 103-115 ms task in 9 of 10 runs (67 in the other), one big picture sent while shaders are being made (js/world.js upload()). swarm/next 96-127, original 520. Once per fresh browser.
+  - Heist and show called 1 s after the curtain, cold: quiet runs 80-106 ms and 70-109 ms. With another tester on the CPU up to 140 and 152 (167 once in a later batch); swarm/next up to 230 and 118 in the same batch, 901 and 235 in the second. The task's 100 ms target is not met, but it is a one-time hitch. The cap may improve it.
+  - Kitchen runs of 294, 248, 241, 216 and 193 ms were measured with another tester on the CPU. The 294 is above the 250 ms line. Judge by quiet runs after the fix.
+  - One cold tour on a busy machine: the walk into blackjack 210, 163, 115 and 107 ms, the arcade 108 ms, one 145 ms frame at pong.
+  - Shortly after the curtain, cold: 0-102 ms normally, 384 ms once in an uncapped run and 182 ms once, neither traced. The 384 is above the 250 ms line and unexplained. Watch in the final regression.
+  - Picture sending in vip.js takes 32-43 ms a go cold and gave one 54 ms task after a warm reload. Other warm tasks 51-52 ms (limit 50, profiler attached).
+  - Load: cold 8.2-9.2 s, once 10.6 on a busy machine (original 8.7); warm 8.2 s (original 4.2). Level with swarm/next. The warm load is still about twice the original: for the final regression.
+  - 5 canvases, the same as swarm/next (original 2 at rest). No new WebGL contexts when the phone opens.
+  - Shader errors are silent unless localStorage['fr.shaderlog'] is 'true' (by design, noted in CLAUDE.md).
+  - Not tested: the archways after 20 s of standing still, the standalone kitchen, a friend turning up, a big win right after walking in, changing shirt or phone case, waking from the hangover, phone apps right after the curtain. For the retest.
+- Sent back to fix:
+  - Too many shaders in the making at once: up to 14 at T0+1 s and 14 again at T0+10 s in a cold kitchen visit (179 ms frame with 3 ms of CPU). One cap for the whole casino, with js/slots3d.js, js/vip.js and js/screen3d.js under it, and the phone's apps waiting until an event is over.
+  - The kitchen takes 6.8-7.2 s to open against 5.5-5.7 s on swarm/next.
+  - swarm/next has moved on: merge it and resolve the conflict in js/slots3d.js (prepaint is gone there).
+
+## [lookfix-2] round 1: fix-some
+- Why: Everything on the list is gone in QA's browser run: kitchen, arcade signs, dream, secret room, and the blackjack hands stay on the felt. No console errors, no new WebGL contexts, draw calls under the limit. One thing goes back: at the far-left blackjack stool the table's limit sign stands in your own cards every round. It was there before this task, but it looks broken, it sits in the layout this task drew, and it is a small fix. I looked at QA's blackjack pictures and read the code; I ran nothing myself.
+- Let through (known issues):
+  - Stool 82: the shoe hides about half of hand 1's cards and part of its bet. Corner numbers and total stay readable, and QA finds it better than swarm/next.
+  - Middle stool: three hands of five cards run together into one strip. All on the felt, each with its own total. The check only promises three clear cards a hand there (five from a side stool).
+  - From a side stool, a split hand's total sign can hover close to the middle player's cards (coder's note).
+  - Cold cache, once each: 193 and 128 ms (session 1) and 265 ms (session 2) in the hall just after the curtain; 131 and 151 ms at the start of the first kitchen walk. None on the clean warm runs. The 265 is above the 250 ms line and was not traced: watch in the final regression.
+  - First walk into blackjack: up to 708 ms in cold session 2 with the CPU near 100% (original 520). None on the clean warm visits. Not measured cold on a quiet machine: for the final regression.
+  - Dream: one-time tasks of 92 and 77 ms in one first dream and 57 ms in a fourth, none in the two between (swarm/next 53 and 59). Max 431-476 draws (swarm/next 427).
+  - Under load (CPU 90-100%): up to 364 ms in the arcade, roulette, blackjack and kitchen; swarm/next up to 442 in the same conditions. One was this task's code: 192 ms in busts3d.js next(), cold. One head timed alone takes 9-14 ms.
+  - Load: cold 8.2-9.2 s (original 8.7); warm 8.1-8.2 s (original 4.2), level with swarm/next at 8.1-8.5. The warm load is still about twice the original: for the final regression.
+  - 5 canvases, the same as swarm/next (original 2).
+  - Still pictures on purpose: the arcade cabinets' screens, the secret room's board and the goat painting.
+  - When swarm/powerups-world is merged: its pay-out for ties in js/blackjack.js uses the old fixed offset and should use SPOTS.pay(hand, hands), or the chips can land wrong from the side stools.
+  - Not tested: stool -60 (mirrors 60 in the code), splitting by the button, washing a plate all the way to the rack, your actual date's head, friends at the table, sound, standalone mode.
+- Sent back to fix:
+  - The limit sign stands in hand 1 at blackjack stool -82. Move both its pieces (the gold foot and the face are separate meshes in js/blackjack3d.js) clear of every hand, bet and pay-out, and have scripts/check-felt.mjs cover it.
+
+## [no-topbar] round 1: fix-all
+- Why: The bar and the ticker strip are gone and desktop looks good, but the thing that replaces them does not work yet: when your money changes the watch rises outside the window (2-7% of the dial in view on desktop, 24% in portrait), and Tab is covered at blackjack and the derby. The blackjack plate is buried, portrait has buttons on the bets, and its ticker still reads as a strip along the top, which the user called a hard no. All nine QA findings go back: seven are plainly broken or in the way, and the other two (the clipped roulette plate, the Drinks app's margins) are small fixes in the same round. I looked at QA's pictures and read the code; I ran nothing myself.
+- Let through (known issues):
+  - Long tasks on a busy machine (CPU 65% in one sample), on both builds, not traced to this task's files. Spins: up to 547 and 424 ms here, 428 and 207 on swarm/next (original up to 143 ms during a spin, 542 at YOU DIED). These are above the 250 ms line, so they are unconfirmed, not cleared: measure on a quiet machine in the retest.
+  - Walk to Dragon Rush: 491 and 211 ms here (82 in an earlier run), swarm/next 70 ms and none (original 2060). Heist start: 101 and 135 ms here (522 and 535 in an earlier run), swarm/next 52 ms and none. swarm/next looked calmer in both: measure these two first in the retest. If they repeat on a quiet machine they go back.
+  - Money changes: 20 bets gave no long task, max frame 28 ms, 25 layouts costing 22 ms in total. Not literally zero layout, but nothing you can feel.
+  - Draw calls: hall 433-439 (original 430, swarm/next 432-433), blackjack 239 (original 742), Dragon Rush 272 (swarm/next 266), spin 448-466 (original 456-539).
+  - Load: 8.13-8.42 s to Take my money (original 4.2 warm, 8.7 cold), level with swarm/next at 8.15-8.96. The warm load is still about twice the original: for the final regression.
+  - 5 canvases, the same as swarm/next (original 2 at rest). No new WebGL contexts.
+  - During the first minutes the result card covers half of the controls card. Readable.
+  - Dragon Rush's plate headings are small at 1366x768; the sums are readable.
+  - By design: on foot the balance shows on Tab or when it changes. On the bull, or with your hands busy, Tab gives a slip of card. Pong and the heist use their own arms without a watch. Pong, the bull and the derby have no brass plate.
+  - The controls card does not come up by itself in portrait or on touch; it is in the phone's Settings.
+  - Speech bubbles are drawn over the scene, so a pillar does not hide them. Some bubbles and the name tags are camera-facing sprites. The HTML consoles pinned to the furniture stay.
+  - Blackjack in portrait: the console is wider than the window, so DEAL and the small chips are off the sides until you look along the rail. This task did not change the console's layout.
+  - casino.booze.add() without abv breaks the game loop. Console only; every real caller passes it.
+  - Not tested: riding the bull, a full pong match, a derby race, friends in a room, clicking the ticker, renaming the casino, texting while drunk, the takeover card, standalone mode, and the watch on foot in portrait outside blackjack and Dragon Rush. For the retest.
+- Sent back to fix:
+  - The watch rises outside the window when money changes (and in portrait the fist hangs over the wheel).
+  - Tab: the consoles cover the dial at blackjack and the derby, and a corner of it at pong. In portrait the dial is cut at the left edge at blackjack and Dragon Rush.
+  - The blackjack plate is buried in the rail on 4 of 5 stools.
+  - Portrait: the watch and phone buttons lie on the bets, CLEAR, Rebet and the reels.
+  - Portrait: the LED ticker looks like a strip along the top.
+  - The roulette plate is cut by the left edge at 1366x768 and 1920x1080.
+  - Chip counts and the bet label show through the raised arm.
+  - The phone's Drinks app has no side margins.
+
+## [powerups-core] round 1: fix-all
+- Why: The branch does not merge into swarm/next (f516944), so nothing about the power-ups has been tested yet. I repeated the merge without touching the worktree: 1 conflict in js/blackjack.js and 3 in js/brawl.js, as QA said. The branch last merged swarm/next at 45f8bd9 and swarm/lookfix-2 landed after that. The fix is small and the way through each hunk is clear. This says nothing about the quality of the power-ups. I read code and ran check-felt.mjs on a temporary copy of the half-merged tree (it passed; it does not load the two conflicted files). No browser.
+- Let through (known issues):
+  - None. Nothing was tested, so nothing is waived. The coder's own gaps (beer pong 120.8% with a perfect robot arm and blackjack 100.8% with card counting, both with no cards; the simulation compares no cards with all cards, not every subset) are still to be judged after QA has run.
+- Sent back to fix:
+  - Merge the current swarm/next and resolve js/blackjack.js: every pay-out, ties included, on SPOTS.pay / SPOTS.seatPay, with the tie-breaker and its 1500 ms wait kept.
+  - Resolve js/brawl.js: swarm/next's treasury, with this branch's gun rules and bullet count on the PLEASE TOUCH sign.
+  - Run every check script again on the merged tree, check-felt.mjs included, and commit a tree that merges cleanly.
+
+## [lookfix-1] round 2: fix-some
+- Why: The main goal is met: the kitchen is quiet on a calm machine (110, 50, 0, 0, 0 ms; round 1 187 and 179) and opens in 5.6 s, the heist is at 50-69 ms, and the hall is clean from every archway after a short wait. Three things go back. Win and level-up effects are starved for about two minutes, so a new player's first level-up shows nothing: that is new with this branch. The first walk into blackjack still stops for 216-260 ms in 10 of 21 cold runs, with a known cause in lookRound(). A phone app opened straight away stays an empty box, and the Map now comes later than on swarm/next. All three have small fixes in files this task already owns. I read the code and QA's pictures; I ran nothing myself.
+- Let through (known issues):
+  - Kitchen, cold: 152, 120 and 114 ms with another tester on the CPU. One 472 ms task 13 s in, once, also with the other tester active and not traced. It is above the 250 ms line: watch in the final regression.
+  - Show called 1 s after the curtain, cold: 175 ms once with the CPU at 96%, otherwise 0-66 (swarm/next 110-128). Opens in 18.0-18.3 s (swarm/next 17.7-18.0). Heist opens in 15.1-16.2 s (15.0). 6 cold runs each, not 10.
+  - First walk into blackjack, cold: 96-114 ms from one big picture (accepted in round 1, original 520).
+  - Walking back into the hall without standing still first: derby 91 and 77 ms, arcade 112 and 60. One 215 ms task just after leaving blackjack in about 25 cold walks, not traced.
+  - Just after the curtain, cold: 155-317 ms in all 10 quiet runs, swarm/next 190 in its one quiet run, up to 339 busy. Part of this is above the 250 ms line. Let through because it is point (d), known and level with master in the task (224-246 there), and happens once per fresh browser. The coder got a hint for a cheap try. For the final regression.
+  - Phone opened straight after the curtain, cold: one freeze of 822-945 ms (swarm/next 891-1035, original first open 727); 567-591 ms at 3 s (594-648); none at 25 s. Well above the 250 ms line, but level with swarm/next and only in the first seconds of a fresh browser. For the final regression.
+  - Map on a cold cache: one 131-170 ms task when its picture arrives (swarm/next 78-109, original phone first open 727). The hitch is let through, the delay is not.
+  - Cold first use of other rooms: derby 149, arcade 112, slots 61 ms. Warm: kitchen 62 ms, otherwise one 51-72 ms task per run, mostly the boutique's price tags.
+  - At the till, about 7.1 s in, the kitchen wall changes in one step (rail gone, lighter tiles, a blue panel). Same on swarm/next as tested, but the kitchen has been rebuilt there since: look again after the merge.
+  - Load: cold 8.2-9.7 s (original 8.7), warm 8.2-8.4 s (original 4.2). The warm load is still about twice the original: for the final regression.
+  - 5 canvases, the same as swarm/next (original 2). No new WebGL contexts.
+  - Not tested: a friend turning up, the standalone kitchen, changing shirt or phone case with the phone out, an app during an event, paying at the till, washing a plate to the end and walking out, a VIP bottle with crew, a real win's effect in pictures, heist and show in pictures, sound, touch, a visible browser window. For the retest or the final regression.
+- Sent back to fix:
+  - Win and level-up effects: 35 of 37 jobs still queued at 96 s, not done at 116 s (swarm/next done at 88 s), and the LEVEL 12 medal never shows. js/flair3d.js pump() and want().
+  - Blackjack, cold: 216-260 ms in 10 of 21 runs, a blocking shader wait inside lookRound() for a late guest's shader nobody asked for. js/world.js.
+  - Phone apps: the first app stays an empty box if the phone is opened straight on it (also on swarm/next), and the Map comes at 7.5 s against 2.3-4.7 s. js/phone3d.js, js/screen3d.js.
+  - Merge the current swarm/next (f516944) first: the kitchen was rebuilt there, so its warm-up must cover the new materials. A trial merge had no conflicts.
+
+## [no-topbar] round 2: fix-some
+- Why: The bar is gone in every state QA tested, the look is right and nothing measured is clearly worse than swarm/next. But the watch replaces the balance, and it tells you that you won when you lost: surrender $100 and it lights up a green +$50 for a $50 loss, and a lost hand or pull never shows at all. That is a functional bug in the core of this task. The strap is visibly broken in the block and gun poses, the Dragon Rush plate never shows a normal bet, and in phone landscape the buttons cover the amount on the result card. All are contained fixes. I checked the causes in the code and looked at QA's pictures; I ran nothing.
+- Let through (known issues):
+  - Phone portrait 390x844: the raised forearm crosses the left rim of the wheel (by eye 10-20 px of its 190) and hides the leftmost number columns for about 2.4 s after every result. This breaks the letter of "never cover the wheel or the bets". Let through because QA marked it minor, the fist is clear of the wheel now, it goes away by itself, and the pose is what gives 100% of the dial in view at five window sizes: tuning it without a browser risks that.
+  - Cold cache, the very first load with the CPU busy: one 428 ms and one 96 ms frame just after the curtain, not repeated in two more cold loads. The first is above the 250 ms line: for the final regression.
+  - The ad for broke players: one 560 ms and one 130 ms frame about 8 s in, seen once, not compared with swarm/next, cause unknown. Above the 250 ms line, so unconfirmed, not cleared: measure in the final regression.
+  - Cold long tasks after the curtain 59-62 ms (swarm/next 52-84), warm none. Spin: longest task 60 ms (swarm/next 66, original 61-143). One 52 ms task in steady blackjack with the CPU at 90%. 20 bets in a row: no long task, max frame 58 ms, 24 layouts costing 10 ms in total.
+  - Heist, first 21 s: one run with 104 ms plus seven of 52-70 ms with the CPU at 90%; three more runs on each build had none.
+  - Load to Take my money: warm 8.15-8.21 s (swarm/next 8.15-8.18, original 4.2), cold 8.37-9.08 s (swarm/next 8.63-8.70, original 8.7). The warm load is still about twice the original: for the final regression.
+  - Draw calls: hall 438 (swarm/next 434, original 430), spin 451-461 (446-460, original 456-539), blackjack 237 (252, original 742), Dragon Rush 272 (266). 5 canvases, no new WebGL contexts.
+  - Looking straight down (pitch -1.2) your belly covers half the Tab dial. On foot with a level gaze the forearm covers the bottom edge of the watch's frame; the numbers stay readable.
+  - "F · stand up" is shown to touch players, who have no F key. Older than this branch.
+  - Portrait: the stick and the punch and block buttons lie over the Dragon Rush deck. From the CSS it looks the same on swarm/next; not compared live.
+  - "Click to play" covers the top of the roulette plate until the mouse is grabbed.
+  - Not tested: a second player in a room, a full beer pong match, a real push at blackjack (now asked for in the retest), the watch over every sleeve in this round, sound.
+- Sent back to fix:
+  - The watch shows returned stakes as winnings: surrender $100 shows +$50 for a $50 loss, a $25 blackjack win shows +$50, a $20 pull that pays $13 shows +$13. js/main.js worth.
+  - A net loss never reaches the watch when you sit anywhere but roulette (6 lost hands watched, and lost pulls). js/watch3d.js.
+  - The Dragon Rush plate says ON THE TABLE $0 during a normal pull (11 of 11). js/main.js, js/slots.js.
+  - The strap is a stiff ring wider than the wrist: a gap in the block pose, and the forearm pokes through it in the gun pose. js/watch3d.js.
+  - Phone landscape 844x390: the result card slides under the touch buttons, which cover the end of the amount.
+
+## [powerups-core] round 2: fix-some
+- Why: The rules, the saving, the draw, the cap and the simulation hold up, and the show looks good with no console errors, no new WebGL contexts and no long tasks in 12 profiled shows. But this is the moment the user asked to be beautiful, and at blackjack and beer pong the betting console lies over the cards' text, the card you keep is cut off at the roulette table (the default view) with fingertips through its face, and on a slowed machine the cards take 46 s or more to turn up. All are contained fixes. I looked at QA's pictures and read the code; I ran nothing. While reading I found one more: the Goals app sends you to the wrong wall for your collection.
+- Let through (known issues):
+  - Phone Goals app with all 46 cards owned: first open 67 and 53 ms on two warm loads, 122 ms once when the machine was slower; none in 6 opens with no cards. Original phone first open 727 ms. One 344 ms frame on the first scroll in 1 of 2 runs, no long task, not traced. That frame is above the 250 ms line, so unconfirmed, not cleared: for the final regression.
+  - Blackjack, first run at the side stools: tasks up to 371 ms (+60) and 218 ms (-60), not traced. 6 profiled ties on two fresh loads had none. QA puts it down to load on the machine, without proof. The first is above the 250 ms line: for the final regression.
+  - Real level ups, warm: 53, 59 and 74 ms profiled (no power-up code in them), 62, 89 and 126 ms unprofiled and not traced. Cold cache, first level up: 90 and 100 ms. Treasury: one 51 ms task. Doing nothing for 45 s: one 50 ms task in 1 of 2 runs.
+  - Level up to choice on a normal machine: 3.51-4.15 s (design 4), jackpot 5.81 s (design 6), up to 7.4 s in profiled runs, 7.45 s in a cold first session. The slowed machine is not let through.
+  - Load to Take my money: warm 8.12-8.29 s (original 4.2), cold 8.69-8.90 s (original 8.7). The warm load is still about twice the original, as on swarm/next: for the final regression.
+  - Draw calls: table 451-459 with the show up (original 430 steady, 456-539 in a spin), entourage 488, collection wall 452, blackjack 253-306 (original 742). 5 canvases, the same as swarm/next (original 2).
+  - Simulation with NO cards: counting at blackjack 100.8%, a perfect robot arm at beer pong 120.8%. The base games, not the cards (99.9% and 98.0% with all of them). A trained or champion derby goat also earns $41 or $112 a race without cards.
+  - Card Shark: the first card you keep flies up behind the other two and the level sign.
+  - With a free mouse the first click on the pack of late cards only grabs the mouse, though its label says click to pick up.
+  - The Goals app has a horizontal scrollbar (372 px in 370), with and without cards; not compared with swarm/next.
+  - CLAUDE.md's list of checks does not mention powerups, powershow, worldcards or felt.
+  - CRLF line endings were not independently confirmed by QA (the coder reports no damage).
+  - Not tested: the 0 and +82 stools for the card effects, whether the golden ball looks gold, level ups during a bull ride, pong match, derby, heist or show, the effects in those games and in the bar, VIP and dream, friends in a room, sound, standalone mode. For the retest or the final regression.
+- Sent back to fix:
+  - Blackjack and beer pong: the console (and the BEER PONG sign) is drawn over the three cards and hides their text and 1-2-3 badges. js/room3d.js pins.
+  - The card you keep is cut off by the top of the window at the roulette table (pitch -0.62) at 1366x768, 1920x1080 and 1116x794. js/powerups3d.js SHOW.
+  - 3-4 fingertips stick out through the kept card's face, everywhere. js/powerups3d.js HELD_AT, SHOW.
+  - CPU slowed 4x: 46.0 and 51.9 s from level up to choice, a third try not open after 60 s. js/powerups3d.js prepare() on js/props3d.js later().
+  - "It did its job" message: gold text on the raised watch arm (Tie Breaker, Rewind); Blind Eye's line goes behind the console and its sunglasses behind the controls card. js/cardfx3d.js, js/blackjack.js.
+  - Goals app: says the collection hangs on the east wall between Dragon Rush and the parking lot; it is on the south wall between beer pong and the kitchen. js/goals.js:246. Found by reading, not by QA.
+
+## [no-topbar] round 3: fix-some
+- Why: The task itself works now: no bar anywhere, the watch matched the saved balance in every round QA settled, losses show while seated, the Dragon Rush plate is right, no console errors and no new WebGL contexts. Two small things go back. Every time you block a punch in a long sleeve, your wrist has a slab of leather inside the cuff and a strap like a rubber tyre round it, in the middle of the view: that looks broken, and the watch is the centrepiece of this task. The result card on top of the wheel is rare, but it breaks "never cover the wheel" and is a few lines in one function. QA did not fail the strap's thickness; I added it after looking at the pictures. I checked both causes in the code; I ran nothing. Everything else stays as it is.
+- Let through (known issues):
+  - Long tasks are not cleared. The CPU was at 71-100% in nearly every sample: stalls of 50-560 ms at random on this branch, up to 662 ms on swarm/next, and somewhat more of them here, mostly in the first 9 s and the heist (heist run 1: 430 and 325 ms against none; other runs level). QA blames the busy machine, without proof. Above the 250 ms line: measure on a quiet machine in the final regression.
+  - Heist: a 419 ms texture upload and a 448 ms draw (js/flair3d.js:747), not explained by the busy machine. Buying a bonus in Dragon Rush: up to 533 ms, not compared with swarm/next. Both for the final regression.
+  - One 89 ms task shared by floorplan.js prepare and a canvas getContext. Cold cache, first use after the curtain: 69, 74 and 68 ms.
+  - Load to Take my money: warm 8.12-8.29 s (swarm/next 8.16-8.28, original 4.2), cold 8.90 s (original 8.7). The warm load is still about twice the original: for the final regression.
+  - Draw calls: hall 435-438 (swarm/next 432-433, original 430), spin 450-462 (444-458, original 456-539), blackjack 238-275 (225-258, original 742), Dragon Rush 273, up to 291 on autoplay (266). 5 canvases on both builds.
+  - matchMedia('prefers-reduced-motion') is asked about 5 times a frame (swarm/next about 1): about 6 ms per second in total, 0.5 ms at most.
+  - "Drag to look" touches the wheel's left edge at 667x375 until the first drag.
+  - After a quick re-deal the last round's figure stays on the dial for up to 3 s.
+  - Portrait 390x844: the raised forearm still crosses the wheel's left rim for about 2.4 s after a result (let through in round 2). The tent still covers part of the roulette plate.
+  - Found by the coder in the code, older than this branch, not tested: at an online blackjack table, walking away in mid-hand and then being knocked out could refund the bet and still pay the hand. Worth its own check.
+  - Not tested: a second player in a room, a full beer pong match, the game show's money, insurance and split on the dial, 568x320, sound, standalone mode, a visible browser window. The heist watch was not compared.
+- Sent back to fix:
+  - Watch over a long sleeve: the leather pad under the case shows inside the cuff in the block pose (about 50x20 px, 6 of 6 long-sleeve combinations), the strap's edge shows as a hairline inside the cuff, and the strap is as thick as a tyre. js/watch3d.js PAD, js/body3d.js strapOn().
+  - Phone landscape: after 844x390 is resized to 667x375 the result card lies over the wheel (2 of 2) until the next resize. js/paper3d.js column().
+
+## [lookfix-1] round 3: fix-some
+- Why: All three returned points are fixed (win effects show at once, blackjack 10 of 10 cold runs at 94-106 ms, the phone's picture comes on the first opening), and the task's own list is as good as or better than swarm/next. One thing goes back: walking into the boutique right after the curtain in a fresh browser can stop the game for 760-915 ms. It is older than this branch, but it is over three times the 250 ms line, on a normal walk into a room, and it is the blocking shader wait this task is about. The cause is traced and the fix is a small guard in one place, so it is cheaper to do here than as a new task. While reading I found the same unguarded draw when you walk out of the shop. I read the code and QA's data; I ran nothing.
+- Let through (known issues):
+  - Map on a cold cache, frame-rate limit off: 214, 260, 279, then 129-186 ms when its picture arrives (swarm/next 85-89, but 3 s later; original phone first open 827). Two are above the 250 ms line. Let through because at 60 Hz, 25 s in, four openings gave none, none, 65 and 96+53 ms. Not measured at 60 Hz in the first seconds: for the final regression.
+  - Phone opened just after the curtain, cold: 581 ms at 0.2 s (swarm/next 611), 484-507 at 3 s (500-534). Above the 250 ms line but not worse than swarm/next, and better than the original's first open (827). Tapping Map from the home screen: 169-209 (204-226). For the final regression.
+  - Just after the curtain, cold: 109-309 ms, the task's point (d), once per fresh browser. Partly above the 250 ms line: for the final regression.
+  - Rooms not built behind the curtain are bare when you arrive, at 60 Hz: boutique 2.0-3.0 s (swarm/next 2.8-5.1), derby 1.1 s (0.4). With the frame-rate limit off the boutique was empty for 33.4 s (34.5), and still bare after 11 s in 2 of 2 runs (1 of 2). For the final regression, at 60 Hz.
+  - First walk into blackjack, cold: 94-106 ms from one big picture (original 520).
+  - Kitchen, cold: 57 ms and none; 240 ms at the start of the walk in a third run slowed by constant screenshots. Only 3 runs, not 10.
+  - Heist 53-55 ms, opens in 15.3-15.7 s. Show 63-68 ms, opens in 18.0 s. 2 runs each, not 10.
+  - Walking back into the hall, cold: slots 84+59, boutique 88+76 ms, the other rooms none. Into Dragon Rush 70 ms.
+  - Level up during the cold walk to blackjack: medal from 0.9 s, no sparks seen, 103 ms. Standing still both show, 73-74 ms.
+  - Warm reload: boutique 129 ms once, then 51-64 (swarm/next up to 258); walk back from it 63. Map opened for the first time after the reload, frame-rate limit off: 167 and 221 ms.
+  - Load: cold 8.2-9.6 s (original 8.7), warm 8.3 s (original 4.2). The warm load is still about twice the original: for the final regression.
+  - 5 canvases, the same as swarm/next (original 2). No new WebGL contexts.
+  - The kitchen wall at the till still changes from beige to white tiles at about 7-8 s, also on swarm/next and after the kitchen's rebuild.
+  - Not tested: a friend turning up, standalone mode, a real win's effects, trophies, washing a plate to the end, an app during an event, heist and show in pictures, sound, touch, a visible browser window, whether a guest in 'shutters' glasses was there in the blackjack runs.
+- Sent back to fix:
+  - Boutique, cold: one 760-915 ms freeze (swarm/next 823-915). The mirror draws the shop before the shop's shaders are made. js/style.js, the frame hook at line 265 and leave() at line 256 (the second found by reading, not by QA).
+
+## [powerups-show] round 1: fix-some
+- Why: The show works and beats preview.html everywhere except inside the picture windows, but there half a gold star and a ring lie across the object on every card, in every show. That looks broken, and so does the picture's box sticking out of the back of the jackpot card as it turns. On a portrait phone buttons cover card text and take the taps. The rest sent back is small and has a known cause: a hitch that comes back at level ups, the 4 s limit, the crowd that never looks, and the broken console handle. I read the code and looked at QA's pictures; I ran nothing. The branch is identical to swarm/next (9f51113), so these faults are already in there and the fixes come as new commits.
+- Let through (known issues):
+  - The first 0.65 s: LEVEL n is gold on a gold medal and hard to read, its last digit goes into the spinning medal at 0.30 s ("LEVEL 1" for level 10), and the empty plaque outline crosses the medal. It lasts half a second, and the same text is clear over the cards afterwards.
+  - p95 is not under 9 ms in every part of the show: intro 7.0-9.4 ms, waiting 7.6-12.0, choice and hand 7.2-12.7, against 8.3-10.3 in the hall at rest. CPU at 70-100% from other agents. For the final regression on a quiet machine.
+  - Long tasks other than the slip: warm 0-148 ms per segment with changing causes; one 332 ms frame without a long task, not traced. The 332 ms is above the 250 ms line but was seen once: for the final regression.
+  - Cold cache, first level up: 53+59 and 54 ms in the intro; 84, 74 and 79+123 ms at the choice, partly late shaders, not all traced.
+  - Load to Take my money: warm 8.22-8.31 s (original 4.2), 9.4 s once with the checks running; cold 8.88-9.12 s (original 8.7). The warm load is still about twice the original: for the final regression.
+  - Hall 435-440 draws at rest (original 430), 452-460 with the show up; the show itself adds 17 at most (limit 25). 5 canvases (original 2), no new WebGL contexts.
+  - One 60 and one 146 ms task on the way back to roulette from the other rooms.
+  - Walk off with the cards up and they hang low to the right, partly outside the window, until you look at them.
+  - Beer pong: the chosen card goes to your pocket because your hand holds the ball, so you never see it held.
+  - The pit's baked, statue-like staff do not react to anything.
+  - Not tested: sound by ear or from the live output (only the offline recording: peak 0.663-0.692, never clips), friends in a room, bull ride, derby, heist, show, dream, choosing with a drink or the gun in your hand, standalone mode, a visible browser window.
+- Sent back to fix:
+  - All 46 cards: the star and ring from the back show inside the picture window, also on the card in your hand and at the edge on portrait cards. js/powerprops.js cardFrame().
+  - The picture's box sticks out behind the card when it is nearly edge-on, in the turn and in the flight to your hand (QA called it small; same code, and it shows in the jackpot turn). js/powerups3d.js uDeep.
+  - Long task when the card lands: the level-up slip's text fitting takes 34-186 ms, in 9 of 18 profiled level ups (whole task cold up to 231 ms, warm up to 125). js/paper3d.js fit().
+  - Portrait 390x844: buttons over cards 2 and 3 (62 and 90 of 1275 points not tappable), footers cut by the bottom rail, long lines starting under the window frame.
+  - Level up to choice 4.18-4.57 s in 9 of 9 unprofiled runs (limit 4.0); jackpot 5.99-6.17 s (limit 6.0). js/powerups.js.
+  - Nobody turns to look when the lights go down, and a bronze or silver level up gets no reaction at all.
+  - casino.powerups.show is overwritten by js/cardfx3d.js:80, so .now(), .freeze(), .draws() and .listen() are gone.
+
+## [lookfix-1] round 4: fix-some
+- Why: The returned point is fixed: the boutique's 760-915 ms freeze is gone (5 valid cold runs, nothing of 60 ms or more once inside), and so is the draw on the way out. But the branch can't go in as it is: powerups-core landed during the test and the merge now conflicts. I repeated it without touching the worktree: two hunks, js/vip.js and scripts/check-style.mjs, nothing else. Since it goes back anyway, one small thing goes with it: in a fresh browser the picture stops for 95-192 ms several times while you just stand in the hall, more often than on f516944, and that is stutter during play and the very thing this task is about. I read the code and it fits QA's reading (firstDraws only ends its frame when a shader is made or a draw takes over 12 ms, so many first uses can land together), but nobody has proven it is the cause. One try only: if the gaps are still there but no worse than swarm/next, they are let through. This was round 4 of 4: if there is no round left, the lead has to do the merge and leave the gaps as a known issue. I ran nothing in a browser.
+- Let through (known issues):
+  - Just after the curtain, cold: one task of 158 and one of 170 ms at 60 Hz, the task's known point (d). With the frame-rate limit off and the CPU at 91-100%: up to 279 ms in the first 2.5 s, above the 250 ms line. For the final regression.
+  - First walk into blackjack, cold: 110 ms (original 520). Dragon Rush 69 ms (original about 2060).
+  - Boutique, cold: empty for 1.4-2.2 s when you arrive (earlier 2.0-3.0). With the frame-rate limit off 33.0-34.5 s, as before. For the final regression, at 60 Hz.
+  - Boutique, trying clothes on at the mirror, cold: one 56 ms task. You appear in the glass 0.07-0.36 s after the shop does.
+  - Boutique p95 14.8 ms in the smoke tour, 8.1-8.5 ms steady at the mirror.
+  - Two spins under heavy load: 153+103 and 197+184 ms (f516944 had 389 ms under the same load). The other spins mostly none.
+  - One 235 ms frozen frame next to a texture upload in Primer.work, seen once, cause not proven. Watch in the final regression.
+  - Warm, 45 s standing still: one 101 ms frozen frame from lookRound in js/world.js (f516944 none). Seen once.
+  - Kitchen, cold: 66 ms on the walk, 60 ms at the sink. Only 1 run with numbers.
+  - Warm reload: one 52 ms task on one walk to the boutique; p95 15.6 ms just after the curtain.
+  - Load: cold 9.2-9.4 s (original 8.7), warm 8.14-8.18 s (original 4.2). The warm load is still about twice the original: for the final regression.
+  - 5 canvases (original 2 at rest). No new WebGL contexts.
+  - The task's 10 cold runs of each flow were not done, and its target of no task over 100 ms is not met everywhere (see above).
+  - Not tested this round: heist, show, the kitchen wall change, phone apps other than Map, friends in a room, standalone mode, sound, touch, a visible browser window.
+- Sent back to fix:
+  - Merge swarm/next (9f51113 or later) and solve js/vip.js and scripts/check-style.mjs, keeping both sides. Then a short retest, the power-ups' first level up on a cold cache included, because their shaders now go through this branch's line.
+  - Repeated frozen frames, cold, standing still in the hall: gaps over 90 ms 5 and 6 per run (f516944 1 and 3); with 3 spins, gaps over 60 ms 7, 9 and 16 (2, 1 and 7), three of them back in 3 of 3 runs at 145-192 ms. js/screen3d.js firstDraws(): a limit on how many never-drawn programs go in one frame.
+
+## [no-topbar] round 4: fix-some
+- Why: Both points from round 3 are fixed, the merge with the power-ups holds, there is no bar in any state QA checked, and the money on the watch matched the balance in all 14 blackjack hands. One thing goes back. On a portrait phone in a long sleeve, a black spike comes up through the watch's glass and touches the figures at every result (2 of 2 real losses, three kinds of sleeve, 360-430 wide). It looks broken, it is on the centrepiece of this task, and it is new from last round's fix. I looked at QA's pictures and read foot() in js/watch3d.js: the middle ring of the leather is lifted with no upper limit. It should be a few lines. I ran nothing. This was round 4 of 4: if there is no round left, the lead makes this fix before the merge; it should not go out as a known issue.
+- Let through (known issues):
+  - Cold cache, new GPU process, just after the curtain: long tasks of 209+154, 305, 117+145 and 55 ms in 4 runs (swarm/next 138, 146 and 210 in 3). The 305 ms is above the 250 ms line, once in 4, CPU at 69-90%; fitting the strap is only 17-28 ms of it. For the final regression on a quiet machine. Warm: none.
+  - Load to Take my money: warm 8.14-8.23 s, about twice the original's 4.2 s; cold 8.58-9.06 s (swarm/next 8.75-9.07, original 8.7). For the final regression.
+  - Draw calls: hall 434-439 (original 430), spin 457-461 (original 456-539), blackjack 269-279 (original 742), Dragon Rush 312 during a bonus. 5 canvases, no new WebGL contexts.
+  - Small long tasks: 76 ms in a cold spin (original 61-143), 66 ms in the goat race, 77 ms in 1 of 2 level-up draws, 125 and 83 ms in bought Dragon Rush bonuses. Blackjack: 16 of 50-71 ms in one 4-minute run, but level with swarm/next side by side (1 and 0 against 2 and 1 in 75 s).
+  - Holding Tab while the three level-up cards are up puts the watch behind them: you cannot read your balance until you have picked. Not compared with swarm/next.
+  - 1366x768: the result and news cards run to the window's edge, so their right border is cut. The text is readable.
+  - The power-up card show was ready only about 25 s after entering in the headless browser with no frame-rate limit; cards earned before that wait and then show. Not this branch's code: check at 60 Hz in the final regression.
+  - FLAT-LIST.md does not cover what the power-ups added. QA saw no flat DOM after a level-up draw, but nobody has gone through that code. To be completed before the PR.
+  - Portrait: the raised arm still crosses the left side of the table for a moment after a result. 'Click to play' still covers the top of the roulette plate until the mouse is grabbed.
+  - check-rooms.mjs fails now and then, on untouched swarm/next too (the coder: 1 of 3 runs there). It passed in QA's one run.
+  - casino.booze.add(0.05) with a wrong argument gives an error: console only, no player can reach it.
+  - Not tested: a second player in a room, a full beer pong match, insurance and split, the game show, the heist, standalone mode, sound, a visible browser window.
+- Sent back to fix:
+  - Phone portrait, long sleeve: the leather under the watch comes up through the glass in the raised pose (max z 0.0559 tux, 0.059 hoodie, 0.0854 blackjack; the glass is at 0.0262). js/watch3d.js foot(): keep the lifted ring below the back of the case.
+
+## [powerups-games] round 1: fix-some
+- Why: QA found nearly all the cards working, with fps, draw calls and WebGL contexts fine. But Bankrupt Insurance stops the whole game show every time, and Audience Favourite gives a console error and no prop. I read the code: both come from the same name clash (Studio's this.ready flag hides Stage3D's ready() method). Two heist looks go back in the same round, because I looked at QA's pictures and they look broken: the Sticky Gloves chips are big discs floating in front of a black hand, and the nitro is two solid white shapes over the lower part of the view while you steer. All of it is small. I ran nothing. The faulty code is already in swarm/next (9f51113), so the fix must be merged there before the PR.
+- Let through (known issues):
+  - Long tasks of 50-370 ms in runs with and without cards, on a shared machine at 73-85% CPU. Blackjack 19 without cards and 0 with; the derby race 142-252 ms and then 0 on a warm reload; pong clean on the repeat. QA judged it contention, not proven for each one. For the final regression on a quiet machine.
+  - First seconds after the curtain, cold cache: up to 461 ms while the check scripts were running. Above the 250 ms line, not repeated on a quiet machine. For the final regression.
+  - First visit, cold: Dragon Rush 69+144 ms (original 2060), blackjack 51+64 ms (original 860), once each. Heist arms 52-57 ms once per night.
+  - Load: cold 8.4 s (original 8.7), warm 8.4 s (original 4.2). The warm load is still about twice the original: for the final regression.
+  - 5 canvases (original 2 at rest), same as swarm/next. No new WebGL contexts.
+  - Draw calls: hall 441 (original 430), the rest at or under the original where there is a figure. No original figures to hand for Dragon Rush, pong, heist, derby and studio.
+  - js/blackjack.js sleeve() throws if the card is taken away while a hand waits at insurance: only casino.powerups.reset() in the console does that, no player can reach it.
+  - By design: Loose Sleeve and Blind Eye only work at your own blackjack table, and Golden Hay and Stampede do nothing in a room's shared derby.
+  - Not tested yet, for the retest: two browsers in a room (only check-rooms and the code), a second BANKRUPT the same day, the umbrella in a picture, the turbo button and Rewind's hourglass by mouse, Steady's sway measured, reduced motion.
+- Sent back to fix:
+  - Bankrupt Insurance: the show stops before the buy-in with "this.stage.ready is not a function" (js/cardroom3d.js:37, js/gameshow3d.js:252 and :781), 4 of 4 tries.
+  - Audience Favourite: the same error as an unhandled rejection at every show, and the television never appears.
+  - Sticky Gloves: the gloves stay black (0 glove vertices found in js/heist3d.js buildArms()) and the four chips float in front of the hand.
+  - Grandma's Turbo: the nitro flames burn out to solid white and cover much of the lower view for 2-3 s (js/heist3d.js stepTurbo()).
+
+## [lookfix-1] round 5: accept
+- Why: Both returned points are done: swarm/next is merged in (I checked: it still merges cleanly), and frozen frames while standing still are fewer than on swarm/next (0, 1, 0 against 0, 3, 2 over 90 ms). The one failure is a freeze at blackjack when Crypto Kevin joins while you walk there with an empty shader cache. It is a close call, because two of the three seen (268 and 289 ms) are above the 250 ms line. Let through because it is a one-time first use, came in 3 of 39 first walks, is no regression (swarm/next 210-249 ms in 2 of 13 walks), and the original froze for 520, 220 and 193 ms on that first walk every time. This was round 5 of 4 and the merge makes the game better now. The shades should be a small task of their own. I read the code and QA's data; I ran nothing in a browser.
+- Let through (known issues):
+  - Blackjack, cold: 233, 268 and 289 ms when Crypto Kevin joins on your way there, 3 of 39 first walks. With a forced join 246 and 441 ms in 2 of 5 runs (swarm/next 277 and 256 in 2 of 3). Partly above the 250 ms line. Follow-up task: the see-through frame of the 'shutters' glasses (js/avatar.js) gets its shader on the frame it is first drawn. halfMade() in js/compile.js lets through a material nobody has asked a shader for, and wardrobe() in js/blackjack3d.js evidently does not cover it. Keep a newcomer (addBot, addPerson) hidden until notYet() is false for everything on them. The pit boss wears the same glasses: test him too. QA's tools: qa/tools/lk5-seat2.py and lk5-bjjoin.mjs.
+  - First walk into blackjack, cold: 100-124 ms from one big picture, up to 151 on a busy machine (original 520). First hand and cards 101, 105 and 149 ms, 1 run. Rodeo 60 ms.
+  - Phone opened 0.3 s after the curtain, cold: 535+142 ms (swarm/next 562, original first open 827). Above the 250 ms line; no long task at 6 s and 25 s. For the final regression.
+  - Phone Map, cold: longest task 50-76 ms (swarm/next up to 331), but frozen frames of 269-289 ms (276-367). Above the 250 ms line, 1 run per case. For the final regression.
+  - Phone Style app on the third opening, cold: frozen frames up to 225 ms, slightly worse than swarm/next (174); 174-176 ms at 6 s and 25 s (167-168). 1 run per case. Original 835.
+  - Kitchen, cold: 52-53 ms, and one frozen frame of 132-147 ms at the till in each of 3 runs.
+  - Heist called at 1 s, cold: 57-65 ms, opens in 14.5-14.9 s. Show 50-64 ms, opens in 16.5-18.0 s.
+  - Back into the hall, cold: no long task, frozen frames up to 129 ms. Standing still: one of 119 ms from lookRound in 3 runs.
+  - Power-ups, cold: 56-72 ms (swarm/next 70). Asked for 0.3 s after the curtain, the cards come after 3.6 s.
+  - Boutique, cold: 53 ms (swarm/next 111 and 224). Its big shelf looks almost empty from where you arrive, the same on swarm/next: not this task, but look at it before the PR.
+  - Warm reload: 50-64 ms tasks, 1 run.
+  - Load: cold 8.2-9.0 s (original 8.7), warm 8.3 s (original 4.2). The warm load is still about twice the original: for the final regression.
+  - 5 canvases, the same as swarm/next (original 2 at rest). No new WebGL contexts.
+  - The task's 10 cold runs were not done (kitchen, heist and show 3 each, archways 1-3 each), and its target of no task over 100 ms is not met everywhere.
+  - Not tested: the VIP bottle with the crew and their speech after the vip.js merge (QA's click on 'Pop it!' did not register; in the diff against swarm/next the speech code is unchanged). Check by hand in the final regression. Also a friend turning up, standalone mode, sound, touch, a visible browser window.
+  - What was let through in rounds 1-4 still stands.
+- Sent back to fix: none
+
+## [no-topbar] round 5: fix-some
+- Why: The leather spike from round 4 is gone, there is no bar in any state QA checked, the console is clean, and nothing QA compared was worse than swarm/next. Two things go back, both on a portrait phone while you are seated. The raised watch stands on a post, or floats off its strap in the default t-shirt, at every blackjack and Dragon Rush result QA saw. And a news card covers the balance for about 1.9 of 2.3 s. I looked at QA's pictures: it looks broken, on the centrepiece of this task, and an unreadable balance fails the acceptance criterion. Both should be small changes in js/hands3d.js and js/paper3d.js. I read the code and ran nothing in a browser. This was round 5 of 4. If there is no round left, the branch is still clearly better than swarm/next on the same screen (there the dial is half off the view), so it can be merged with these two as the first follow-up.
+- Let through (known issues):
+  - Cold cache, first second after the curtain: longest task per load 309, 310, 642, 284, 259, 99 and 242 ms (swarm/next 290, 147, 230 and 224). In the alternating runs the two are level, CPU at 26-99%. Five of the seven are above the 250 ms line; the 642 ms came once, cause unknown. For the final regression on a quiet machine.
+  - Cold, a browser that had been open a while, 1 run: 253 and 138 ms at 8-12 s in the hall, and 128, 96 and 58 ms in a spin (original spin 61-143). The 253 ms is just above the line. For the final regression.
+  - Cold: seven tasks of 51-65 ms on one walk to Dragon Rush, five of 51-54 ms in one spin. First visit to blackjack 53 ms (original 520), Dragon Rush 69 ms (original 2060).
+  - Warm, each seen once: 84 ms on sitting down at Dragon Rush (none in two repeats), 171 ms at 3.8 s in the hall (none in the next load).
+  - Load to Take my money: warm 8.12-8.25 s, about twice the original's 4.2 s; cold 8.11-8.23 s (original 8.7). For the final regression.
+  - Draw calls: hall 437-440 (original 430), spin 461-462 (original 456-539), blackjack 239 (original 742), Dragon Rush 273. 5 canvases (original 2 at rest), no new WebGL contexts.
+  - Portrait: the arm crosses the left side of the table for a moment after a result. The room's own sign (BEER PONG, BLACKJACK) can lie over the edge of the raised dial, mostly with a forced pose; the number stays readable.
+  - 'Click to play' covers the top of the roulette plate until the mouse is grabbed.
+  - 1366x768: the result and news cards run to the window's right edge.
+  - 'F - stand up' is shown at blackjack, also to touch players, who have no F key (older than this branch).
+  - From the coder: at the case's outermost edge a sliver of leather can show over the gold rim (at most 27 of 3960 sample points, mostly a tracksuit on a big build). At 768x1024, hands lying on something, looking about 50 degrees down with Tab held, the strap can cross the dial. Measured in node, not seen in a browser.
+  - FLAT-LIST.md does not cover the power-ups. To be completed before the PR.
+  - Not tested: a second player in a room, a full beer pong match, insurance and split, the game show, the heist, standalone mode, sound, a visible browser window, the gun pose over a long sleeve. Only one Dragon Rush result was seen in portrait: in the hoodie run QA's four pulls did not register, and nobody knows why. Check that touch pulls work in the retest.
+  - What was let through in rounds 1-4 still stands.
+- Sent back to fix:
+  - Phone portrait, seated: the watch must sit on its strap in the raised pose. Case to strap at 390x844 in a tux: blackjack 0.195, Dragon Rush 0.199, pong 0.119; roulette 0.078 looks right. js/hands3d.js, P.glance and square().
+  - Phone portrait, seated: a news card must not cover the dial while the arm is up (1915 of 2300 ms and 1947 of 2342 ms). js/paper3d.js noteSpot().
+  - Merge swarm/next in first: it has 12 newer commits (lookfix-1 and powerups-show). My trial merge had no text conflicts, but nobody has run the two together.
+
+## [powerups-world] round 1: fix-some
+- Why: The rules, the money, the daily cap and the collection after a reload all hold in QA's tests, the console is clean, and draw calls (+3 to +4) and frame times are fine. All four of QA's failures go back, though, because each one is plainly visible: faces that tear when the hall dances, a cookie buried in the table, cards cut off at both ends of the collection, and a jackpot card's storm that hangs in mid-air. The user asked for these cards to look great, and each fix is small. I looked at QA's pictures, read the code and worked out the card wall's sizes in node; nothing was run in a browser. The faults are already in swarm/next (fff93e8, the same commit QA tested), so the fix has to be merged there.
+- Let through (known issues):
+  - Long tasks QA could not trace to this task: 217 ms once in cold run 2, about 0.4 s after clicking play; 71 ms once in cold run 1; 55 ms once warm at 7.7 s; 60 ms once when a party started without the card; 68 and 93 ms once in a long mixed run. For the final regression on a quiet machine.
+  - Phone's first open: 89 ms once (original 827 ms).
+  - Load: cold 8.9-9.3 s (original 8.7), warm 8.1-8.2 s (original 4.2-4.3). The warm load is still about twice the original, already logged for the whole integration: for the final regression.
+  - Draw calls with all cards: table 456, pit 458, wall 223 (original hall 430; 452, 454 and 220 with no cards). 5 canvases, no new WebGL contexts.
+  - Life of the Party: with the card a party lasted 95.5 s when QA left the VIP room and 76.4 s when QA stayed. Cause unknown, not compared without the card.
+  - The dance sway is subtle and hard to see from a distance.
+  - From the coder: with a YouTube song the video is not extended, the house band plays the extra half. Midas pays on roulette and blackjack only. The wild hour can carry over into the next day. The "card money today" bar in Goals may not move live while the page is open.
+  - Not tested: Smooth Talker (code read only), Lucid Dreamer without the card (only check-dream), Golden Reload by walking into the secret room, the torn faces during a live party (seen at frozen beats through the same dance() call).
+- Sent back to fix:
+  - Life of the Party: faces tear at the pit tables, because js/groove.js takes the dance phase per vertex. It must be per person.
+  - Grandma's Interest: the cookie lies about 0.4 units under the rail's surface (js/worldcards.js, home).
+  - Card wall: the end cards are cut off by 0.3-0.36 units (js/cardwall3d.js). The cards are wider than the velvet, so a smaller gap alone would make them overlap.
+  - Wild Night: the storm stops 39 units short of the atrium's ceiling, and neither cloud nor lightning can be made out (js/storm3d.js).
+
+## [powerups-games] round 2: fix-some
+- Why: All four points from round 1 are fixed, the console is clean, frame times are fine and there are no new WebGL contexts. Three things go back, all small. Steady Hand takes card money and says it helped while you are sober, when there is no sway to take away. The other two QA put under notes as not caused by this branch, but I looked at the pictures and both block the player's view, which is never waived: the left hand hides the heist code completely at 1366x768, and in a room you stand inside your friend's head at the roulette table. No other open branch touches js/heist3d.js or js/others3d.js, and the code for a side step is already in others3d.js, so it is cheapest to do them here. I read the code and pictures and ran beer pong in node; nothing was run in a browser.
+- Let through (known issues):
+  - Heist arms 55-78 ms once per heist, with and without cards.
+  - Cold cache: 55 and 67 ms on the walk to the first show. First nitro banner 59 and 68 ms, none in the two heists in between.
+  - First win in the show: 223 and 128 ms, seen once, not repeated. Just under the 250 ms line. For the final regression.
+  - Scattered long tasks up to 559 ms, with and without cards, at 73-100% CPU with other testers running. Above the 250 ms line. QA's profiles point to a busy machine, not proven for each one. For the final regression on a quiet machine.
+  - First seconds after the curtain, cold: up to 332 ms (warm: none in one reload, 52-54 ms in others). Above the 250 ms line, for the final regression.
+  - Load: cold 8.2-8.7 s (original 8.7), warm 8.1-8.8 s (original 4.2). The warm load is still about twice the original: for the final regression.
+  - Draw calls: hall 434-437 (original 430), roulette spins 455-529 (456-539), blackjack 270-293 (742). Rodeo 501-584, against 355 steady and 867 on the first visit in QA's original figures: above steady, so compare the same view in the final regression.
+  - One blackjack hand at p95 16.2 ms, the others 6-10 ms.
+  - 5 canvases (original 2 at rest), no new WebGL contexts.
+  - What was let through in round 1 still stands (sleeve() only from the console; Loose Sleeve, Blind Eye, Golden Hay and Stampede do nothing at a shared table or derby).
+  - Not tested: Steady Hand rank 3 drunk, Second Chance, Dragon's Mercy and Dragon's Egg solo this round, Tie Breaker on a push in a room, the lasers, dial and getaway played by hand (QA skipped through them from the console), standalone mode, sound, touch, a visible browser window.
+- Sent back to fix:
+  - Steady Hand (js/pong.js steadyUp()): quiet and free until your aim really sways, and 'drunk or not' out of the text. NOT by scaling the release shake with the same factor: in my node run (5000 games each) a decent arm then wins 51, 68 and 86% at ranks 1-3 instead of 35% without the card (40, 45 and 49% with the card as it is now), far more than the 0.10/0.18/0.26 of the stake it is booked at.
+  - Heist dial (js/heist3d.js moveArms()): the left hand covers the napkin with the code at 1366x768, with and without cards. At 500x860 the napkin's first number is off the screen and the hand covers part of the dial.
+  - Friends in a room (js/others3d.js): a friend at the same spot by the roulette table is drawn round your camera, two big pink eyeballs over the felt and the buttons. The side step that exists only works when a game has you (how && myGame). Let through as pre-existing in two earlier entries; with the new people it looks far worse, so it is taken now.
+
+## [no-topbar] round 6: fix-some
+- Why: Both points from round 5 are fixed and measured in real rounds (the watch sits on its strap, no news card over the balance), the console is clean and nothing QA measured points to a new slowdown. One thing goes back: on a portrait phone the room's flat BLACKJACK sign is drawn on top of the raised watch, right through the LEVEL line. In round 5 I let it through because I took it for mostly a forced pose and an edge. QA now saw it in 4 of 4 real hands on the stool that 5 of 6 sit-downs gave, for the whole 2.3 s, and the pictures look broken: a flat label over the one object this task is about, when the user asked for nothing flat. The fix is a few lines in js/watch3d.js and style.css. This is round 6 of 4: if there is no round left, merge the branch as it is, with this as the first follow-up. The dollar amount can be read in every picture. I looked at the pictures and read the code; nothing was run in a browser.
+- Let through (known issues):
+  - After the curtain: 71 ms once in 3 runs (swarm/next none). Walk to Dragon Rush: 114 ms once in 3 (swarm/next 93 ms once, original 2060).
+  - One burst of 52-193 ms tasks in a spin and on Tab, CPU at 85-100% as another tester's browser started. Not repeated in 9 later spins; put down to load by timing, not by a profile. For the final regression on a quiet machine.
+  - Side by side with swarm/next: 3 spins p95 8.2-10.0 against 7.4-8.2 ms, Tab 6.8-9.8 against 6.5-8.1 ms. Slightly higher, not something you can feel. Phone warm p95 15.0-20.1 ms in the loaded run, 8-10.1 cold.
+  - Load: warm 8.14-8.24 s, level with swarm/next (8.15-8.23) but about twice the original's 4.2 s; cold 8.17 s (original 8.7). For the final regression.
+  - Draw calls: hall 433-436 (original 430), spin 457-463 (456-539), blackjack 236-263 (742), Dragon Rush 273-300. 5 canvases (original 2 at rest), not growing, no new WebGL contexts.
+  - While the arm is still rising, an unfolding news card overlaps the dial's lower part for 119-190 ms, a 'lose' card for 218-286 ms (forced cards only; settled it is clear).
+  - A level-up show dims the dial while the arm is up; the number is still legible.
+  - From the coder: the gaps round the news card are 3-8 px, and on a phone shorter than about 700 px it can touch the dial's edge or WIN. Roulette in portrait, big build in a tracksuit, looking steeply up: about 0.09 off the strap. Not seen by QA.
+  - Portrait: the arm crosses the left side of the table for a moment after a result. 1366x768: the result card runs to the window's right edge. At blackjack the controls card and the room's HTML consoles stay.
+  - Touch pulls at Dragon Rush work: 12 of 14 taps in the hoodie. The other 2 went to level-up cards waiting for a choice.
+  - FLAT-LIST.md does not cover the power-ups. To be completed before the PR.
+  - Not tested: heist start (I asked for a re-measure, still owed: final regression), a full beer pong match, the bull, a derby race, the game show, insurance and split, a second player in a room, clicking the ticker, standalone mode, sound, a visible browser window, real Dragon Rush pulls outside portrait, leather over the glass during the whole arm movement (0 of 48 settled samples).
+  - What was let through in rounds 1-5 still stands, except the room's sign over the raised dial.
+- Sent back to fix:
+  - Phone portrait, blackjack: the room's flat sign (.bj-title) must not be drawn over the raised watch. Overlap 102x26 px at 390x844 in 4 of 4 real hands on the side stool. body.watch-up is only set for the 'watch' pose, and its rule leaves .bj-title out. Same for .pg-title at beer pong (forced pose only).
+
+## [powerups-world] round 2: accept
+- Why: All four points from round 1 are fixed and checked by QA in the browser (faces, cookie, card wall, storm), the console is clean and no new functional bug was found. I looked at the pictures and they hold up. The only thing that stopped the merge is scripts/check-ball.mjs:92, which fails now and then on swarm/next too (1 of 12 for QA, 0 of 15 for me); this branch touches neither that script nor any js/ball*.js. Reading the code: planner() returns at once when one of its first tries happens to land in the right pocket, which is correct, and the test's shared random stream depends on how fast the machine ran the time-limited steps before it. So the test is flaky, not the ball. Nothing for this coder to do: run the merge step again, and rerun check-ball if that one assertion fails.
+- Let through (known issues):
+  - check-ball.mjs:92 ('a 1 ms slice hands back before the job is done') fails at random: on this branch in the first full run, then 1 of 3, then 0 of 12; on swarm/next 1 of 12. It can block any task's merge. Follow-up on swarm/next, test only: give that block its own seed and a pocket the first tries miss, or try several asks and require that at least one hands back.
+  - Cold cache, all 46 cards given at once by cheat plus a jump to the wall: over 150 ms in 4 of the first 7 runs (worst 403, 260, 240, 163 ms), swarm/next 0 of 6 (worst 106). Not repeated in a balanced 5+5 (worst 92 against 123 ms), and no changed code in the profiles. Never measured on a quiet machine: final regression, cold start, all cards, first visit to the wall.
+  - Load to Take my money: 8.0-8.9 s on the less busy runs (original cold 8.7, warm 4.2), 9.7-13.0 s at 91-100% CPU (swarm/next 10.2-13.0). Already on the final regression's list.
+  - Small one-offs: 54 ms when the drinks menu opens (same on swarm/next), one 59 ms at a Wild Night pick, 53-79 ms in one early warm run with all cards, one 179 ms frozen frame without a long task.
+  - Draw calls: hall 437-442 (original 430), up to 527 in one frame while things load (swarm/next 522-524), pit in a party 461-481, blackjack 237 (742), rodeo 262 (355). 5 canvases, 0 new WebGL contexts.
+  - Straight up from under the storm, the lightning shows square ends and open joints for a fraction of a second.
+  - While the card wall is rebuilt the frames show empty windows for a moment; on a cold start with all 46 at once it still showed question marks after 9 s.
+  - The cookie slides partly behind your hand while you eat it.
+  - The storm swallows the chandeliers at (0, -92) and (0, 76) as it passes (from the coder).
+  - casino.wild.at() right after casino.wild(300) answers 'no storm yet' (test handle only).
+  - Life of the Party: 76.5 s with the card, 52.5 without (x1.46, the card says 50% longer); 95.5 s in the run where level-up cards came up during the party, cause not confirmed.
+  - Reported heap grows to about 1.9 GB over repeated reloads in one tab, on swarm/next too. Cause unknown: worth a look in the final regression.
+  - Not tested: Smooth Talker, Lucid Dreamer without the card, Golden Reload by walking into the secret room, sound, touch, standalone mode, a second player. The other cards' effects at every rank were tested in round 1 and not again.
+  - What was let through in round 1 still stands, except the torn faces in a live party, which are now seen whole.
+- Sent back to fix: none
+
+## [last-small] round 1: fix-some
+- Why: The gun tag and the kitchen tablet are done, and the trophy is right in every seated case. But on foot at Dragon Rush it still stands over BONUS COMPLETE and its payout for its full 3 s (4 of 4 bonuses), which is exactly what this task was to stop. The fix is small, and a one-word fix for trophies over the level-up cards goes with it.
+- Let through (known issues):
+  - 390x844: every win lifts the watch into the trophy's roof spot (3 of 3 wins). For up to 3 s the trophy's base covers the top right corner of the dial and touches the LEVEL line. Balance and win amount stay readable.
+  - 390x844: the raised arm covers part of the MEGA WIN amount on the glass. Not part of this change.
+  - 390x844: with your head turned well to the right no spot fits, so the trophy waits until you look back or get up (from the coder).
+  - 390x844: at the roulette rail the gun tag lies over the rail and your body, not over a chip, number or button.
+  - 390x844: the small clock during the dish shift runs past the right edge, and at 1366x768 its top is close to the edge (from the coder's numbers, already so before, not checked by QA).
+  - Long tasks in the bonus flow: 54-133 and 56-258 ms, swarm/next 60-99 and 51-162 ms; up to 319 ms while profiling. No code from this task in the profile, shared CPU at 66-82%. Not measured on a quiet machine.
+  - One 5 s blackjack sample had p95 20.7 ms under load (original 21.8); otherwise 7.2-13.9 ms.
+  - Load to Take my money: cold 8.2-9.0 s (original 8.7), warm 8.2-8.5 s (original 4.2, swarm/next 8.3). The slower warm load is already on swarm/next, not from this task: final regression.
+  - Hall 378-455 draw calls (original 430); Dragon Rush 276-298, blackjack 285-314 (742). 0 new WebGL contexts, 5 canvases.
+  - A trophy still waiting when the page is closed is not shown later; the achievement is saved and on the shelf (from the coder).
+  - At other games the trophy still appears in the middle, or in the corner under a WIN banner, as before. The level-up medal still appears in the middle at Dragon Rush once you own every card. A trophy earned with the phone out can be partly hidden behind it (all from the coder).
+  - Not tested: winning the dish shift by scrubbing, blackjack and Dragon Rush with the gun at 1920x1080, touch, standalone mode, sound, a second player.
+- Sent back to fix:
+  - The trophy over BONUS COMPLETE, its payout or a win banner at Dragon Rush when you have got up, including one that was already up beside the machine as you got up (the last case and the plain BIG/MEGA WIN banner are from reading the code, not seen by QA).
+  - The trophy over the level-up cards when the achievement's own +150 XP levels you up (about 1 s over the middle card).
+
+## [last-style-app] round 1: fix-some
+- Why: The one thing the task was for has not changed: the first cold opening of Style still freezes for 265-315 ms in most runs (up to 370), the same as swarm/next and above the 250 ms line. It is in normal play, QA has now found the real cause (the browser's own 2D paint shaders for the page's gradients, not three.js), and the fix is small. The branch also makes the figure come about 0.4 s later when everything is ready, with nothing gained, so that goes back too. Next round I will let a remaining one-off through if it is clearly down, roughly under 200 ms.
+- Let through (known issues):
+  - T pressed 3 s after a cold curtain: one frame of about 570-700 ms while the phone comes up (4 of 5 runs here, 5 of 5 on swarm/next); 122-145 ms at 40 s. Style called about 1 s after the curtain: 650-790 ms on both. Original first open 827 ms (warm or cold not stated). Already on swarm/next and not this task, but far above the 250 ms line: it should get its own task or a place on the final regression.
+  - Style called about 1 s after the curtain: the figure comes after 1773-2424 ms (swarm/next 1396-1940). Rare, and no black box that stays. Its 269-347 ms frames (swarm/next 314-432) are not let through as such: measure again after the fix.
+  - At 3 s the figure comes after 834-1106 ms (swarm/next 654-856), inside the 1.5 s limit, and 8-16 new shader programs are still made after the tap (swarm/next 9-15).
+  - Load to Take my money: cold 8.6-10.5 s, median about 9.2 on both builds (original 8.7); one run of 10460 ms was over the 10 s bar. Warm 8.2-8.3 s (swarm/next 8.0-8.2, original 4.2). Already on the final regression's list.
+  - Hall, cold: one frame of 242 ms 15.2 s after the curtain, 1 of 5 runs, cause not found. Otherwise up to 110 ms after the first second (swarm/next up to 79). Frames over 45 ms: 107 against 103 in 5 runs.
+  - Map: one frame of 125 ms, p95 20.8 ms. One 50 ms long task in the roulette spin, 52-59 ms in Style when warm, 58-86 ms in the first 2 s in the hall.
+  - Not tested: hats and glasses in the Store, Quick change with a saved look, a trophy earned with the app open, the Rot app, the balance after the spin. The first three go through code this branch changed, so they belong in the retest.
+  - The 835 ms for the original's Style app comes from the task text; baseline.json lists that app as not measured.
+- Sent back to fix:
+  - The freeze on the first cold opening of Style: 267/309/315/370/151 ms at 3 s and 265/150/290/284/284 ms at 40 s, and 297 ms on a warm reload if Style has never been opened. Two paint shaders of about 130-160 ms each: the page's radial gradient (style.css line 2119) and the gold button's rounded linear gradient (line 56).
+  - The figure's new wait for the page paint: first picture 463-518 ms after the tap at 40 s, swarm/next 108-122 ms (settled() in js/screen3d.js).
+
+## [last-small] round 2: fix-some
+- Why: Both points from round 1 are fixed, and the gun tag and the kitchen tablet are done. But showing the trophies one after the other has made a new clash in ordinary play: at blackjack a natural puts the second trophy over the level medal and the middle card (2200 ms, 3 of 3; swarm/next 0 ms). And the trophy that waited for the cards comes up over the card you have just picked, 4 of 4. Both look broken, and one small rule fixes them: a trophy and the cards are never up at the same time, whichever came first.
+- Let through (known issues):
+  - If you get up while a trophy stands beside the machine at Dragon Rush, it is only about 35 px wide from where you end up, so most of its 3 s is hard to see. That comes from keeping it off the glass.
+  - A trophy already up in the middle when you walk into the slot room during your own free spins stays in the middle for the rest of its 3 s (from the coder, not seen by QA).
+  - The one-time x1024 joke has a gap of about 0.1 s between its two banners, where a waiting trophy could in theory come up on foot (from the coder, not seen by QA).
+  - Single long tasks under load: free spins up to 221 ms, one of 548 ms in the cold session, kitchen verdict up to 231 ms, blackjack flow up to 563 ms (swarm/next up to 227 ms in the same flow). Two attributed bonus runs gave none and 53/50 ms. No repeated pattern, shared CPU (93% in one reading), but the big ones were not traced: the blackjack flow should be measured again next round.
+  - Load to Take my money: cold 8.2 and 9.7 s (original 8.7), warm 8.2-8.3 s (original 4.2). The slower warm load is already on swarm/next: final regression.
+  - Hall p95 15.4 ms and 437 draw calls (original 13.9 ms, 430). Dragon Rush 277-308, blackjack 437-466 (742), rodeo 284 (355). 0 new WebGL contexts, 5 canvases.
+  - Not tested: the gun tag at the roulette rail this round (code unchanged since it was approved), a real BIG/MEGA WIN landing while on foot (the banner was forced), the trophy at 390x844 this round, touch, standalone mode, sound, a second player, the balance after the smoke spin.
+  - What was let through in round 1 still stands.
+- Sent back to fix:
+  - A trophy and the level-up cards (medal included) up at the same time: blackjack natural 2200 ms (3 of 3, new on this branch), and two achievements in one event at the roulette rail 2680 ms (2 of 2 with a made-up event, swarm/next 2480 ms; rare and not new, but the same fix covers it).
+  - The waiting trophy over the card you have just picked, 1.2 s after the pick, while your hand still holds it up to be read (4 of 4).
+
+## [last-style-app] round 2: fix-some
+- Why: Style itself is done: 58-105 ms in 10 of 10 cold runs (swarm/next 272-301), and the figure is there after about 0.1 s at 40 s. But the browser's paint cost has moved to Goat: opened after Style it freezes for 230-328 ms in 4 of 6 runs, where swarm/next has 0-122 ms. That is over the 250 ms line in 3 of 6 runs, in normal play, and new compared with swarm/next. The cause is isolated and the tool for the fix is already in the branch, so one small round is worth it. No hunt through the other apps after this: Goat under about 200 ms is enough, and a single first-use frame under about 200 ms in any other app is let through.
+- Let through (known issues):
+  - T pressed 3 s after a cold curtain: one frame of 545-604 ms (swarm/next 552, 622); 125-137 ms at 40 s. Already on swarm/next, still wants its own task or a place on the final regression.
+  - Style called 1 s after a cold curtain: 215, 130, 340 ms (swarm/next 243, 293, 302), the phone itself 600-773 ms (swarm/next 584-670), the figure after 1076-1838 ms (swarm/next 1739-2485). Rare, and level or better.
+  - 3 s after the curtain: 8-13 new shader programs after the tap (swarm/next 11-18), the figure after 453-621 ms (swarm/next 720-744).
+  - First cold opening of other apps after Style: Bank 125-160 ms (swarm/next 124-139), Store 112-162 (110-133), Goals 90-115 (91-99), Map 52-64 (53-75). One-time, about the same on both builds.
+  - Hall, cold: one frame of 351 ms 21.5 s after the curtain, 1 of 9 long task runs (round 1 had one of 242 ms), 0 of 6 on swarm/next. Cause not captured, machine at 79-90% CPU. Watch it in the retest and the final regression.
+  - Load to Take my money: cold 8.7-9.7 s (swarm/next 8.3-9.3, original 8.7), warm 8.1-8.2 s (swarm/next 7.8-8.5, original 4.2). Already on the final regression's list.
+  - Warm: scattered frames of up to 116 ms on both builds, one 61 ms long task on Style's first tap, one 123 ms frame in Map with an 80 ms long task. Three frames of 56-87 ms after a trophy with Goals open, seen once.
+  - Hall p95 15.0 ms and 454 draw calls (original 13.9 ms, 430).
+  - Not tested: the first opening of CabCab, GrubGrab, Stonks and Arcade, the Soon page, the gold button's keyboard focus ring (now square, from the coder), the standalone path in a browser.
+- Sent back to fix:
+  - Goat's first opening after Style: 129, 137, 328 ms cold (swarm/next 58, 0, 0) and 307, 230, 262 ms after a warm reload (swarm/next 122, 0). Caused by the radial glow of .v-goat (style.css line 2924) and a linear gradient on the page, most likely the gold Adopt button.
+
+## [last-style-app] round 3: accept
+- Why: What the task was for is met: Style opens in 62-115 ms in 10 of 10 cold runs (limit 150, swarm/next 151 and 269, original 835), with the figure there after 98-535 ms. Goat after Style, sent back last round, is fixed (46-108 ms, was 129-328). What's left is one frame on the first Adopt click: median 183 ms over 9 runs, 8 of 9 at 206 ms or less, one at 278 ms. It is really worse than swarm/next (51-135 ms) and the 278 is over the 250 ms line, but it was 1 of 9, on an empty shader cache, on a click you make once. The goat pen's shadow shader is made in the same moment on both builds. Two rounds running, moving one paint cost has made it turn up at the next place, so another round for this is the hitch-chasing the user doesn't want.
+- Let through (known issues):
+  - First click on Adopt a goat, no shader cache: longest frame 187, 206, 278, 177, 183, 182, 187, 183, 136 ms, with long tasks of up to 211 ms (swarm/next 68, 84, 112, 82, 135, 51). Not measured on the original. If somebody is in this CSS anyway: the linear gradients on .gt-stat bars and the gold derby button are the likely trigger (without them 66, 64, 190 ms).
+  - First cold opening after Style: Arcade 136, 148 ms (swarm/next 0, 95), Stonks 99, 101 (0, 105). One-time.
+  - T pressed 3 s after a cold curtain: one frame of 548-620 ms (swarm/next 550); 120-148 ms at 40 s (133). Already on swarm/next and not this task, but well over the 250 ms line: still wants its own task or a place on the final regression.
+  - Load to Take my money: cold 8.6-9.1 s (swarm/next 8.6-8.8, original 8.7), warm 8.3-8.7 s (swarm/next 8.3, original 4.2). The warm load is about twice the original's: final regression.
+  - Warm: scattered frames up to 125 ms in the Store and 114 ms in Rot (swarm/next 137 and 131), the phone's opening 145 ms (original's first open 827).
+  - Blackjack: one 262 ms frame while standing still, in 1 of 7 runs, cause not found. Look for it in the final regression.
+  - Hall: p95 15.5 ms and 447 draw calls (original 13.9, 430), one 52 ms long task; cold, up to 88 ms while Style is prepared (swarm/next 60, 1 run). The 351 and 242 ms frames from rounds 1 and 2 did not come back in 5 runs. Roulette 471 draw calls (original 456).
+  - Not tested: Style called 1 s after a cold curtain (this round), first opening of CabCab and GrubGrab, the Soon page, the gold button's keyboard focus ring (square), the TAP! training page, the standalone path in a browser.
+  - QA tested before the three [last-small] commits reached swarm/next. They merge without conflicts (git merge-tree), but the two have not been run together: a trophy with the phone open belongs in the final regression.
+  - What was let through in rounds 1 and 2 still stands.
+- Sent back to fix: none

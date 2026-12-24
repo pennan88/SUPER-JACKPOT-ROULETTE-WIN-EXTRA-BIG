@@ -1,6 +1,6 @@
 // 💥 Self-check for the brawl's maths: node scripts/check-brawl.mjs
 import assert from 'node:assert/strict';
-import { aimAt, punchAt, gunState, takeGun, fired, dropped, clock, hurt, healed, deathLines, HP, BULLETS, GUN_BACK_MS, REGEN_MS } from '../js/brawl-math.js';
+import { aimAt, punchAt, gunState, takeGun, fired, dropped, clock, hurt, healed, deathLines, HP, BULLETS, GUN_BACK_MS, REGEN_MS, PUNCH_S, PARRY_MS, nextSwing, sideOf, thrown, outcome } from '../js/brawl-math.js';
 
 const k = 4; // a person: about 4 units a leg, hips 6 up
 const at = (x, z, y = 6) => ({ at: { x, y, z }, k });
@@ -53,6 +53,34 @@ assert.equal(hurt(0, 'punch'), 0);
 assert.equal(hurt(HP, 'shot'), 0);
 assert.equal(healed(1, REGEN_MS - 1), 1);
 assert.equal(healed(1, REGEN_MS * 5), HP);
+
+// 👊 right, left, right, left, for ever: past the thousandth, and whatever you shot in between
+{
+  let n = 0, want = 0;
+  for (let i = 0; i < 2500; i++) {
+    if (i % 7 === 3) {
+      const m = nextSwing(n, true);
+      assert.equal(thrown(n, m, true), 1); // one shot's one bang
+      n = m;
+    }
+    const m = nextSwing(n);
+    assert.ok(m >= 0 && m < 1000 && m !== n);
+    assert.equal(thrown(n, m), 1);
+    assert.equal(sideOf(m), want, `punch ${i}`);
+    n = m;
+    want = 1 - want;
+  }
+}
+assert.equal(thrown(998, 1), 3); // round the corner
+assert.equal(thrown(4, 5, true), 1); // (somebody on the old version: their shots count for one)
+assert.ok(PUNCH_S * 1000 > 250); // (server/rooms.mjs SWING_GAP)
+
+// 🛡️ arms up stop a fist, not a bullet; just in time is better than all day
+assert.equal(outcome('punch', null, 5000), 'hit');
+assert.equal(outcome('punch', 5000 - PARRY_MS, 5000), 'parry');
+assert.equal(outcome('punch', 5000 - PARRY_MS - 1, 5000), 'block');
+assert.equal(outcome('punch', 0, 5000), 'block'); // (up since the very beginning)
+assert.equal(outcome('shot', 4990, 5000), 'hit');
 
 // something stupid, with their name in it
 for (let i = 0; i < 20; i++) {

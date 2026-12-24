@@ -1,4 +1,4 @@
-// 🕹️ THE ARCADE: two cabinets in a little neon room by the cashier's cage (arcade3d.js). Walk in,
+// 🕹️ THE ARCADE: two cabinets in a little neon room past the slots (arcade3d.js). Walk in,
 // step up to one (click it, or F) and play it from your own eyes, with the crosshair:
 //   👊 SPOT ME, BRO: $20 for 30 seconds of whack-a-Dave. Daves pop out of nine tiny slot machines
 //      asking to borrow money; bonk them before they grab. Don't bonk Grandma. Don't bonk your date.
@@ -10,7 +10,7 @@
 import { emit } from './events.js';
 import { inWorld, standUp, sitDown, EYE_H } from './world.js';
 import { immerse } from './room3d.js';
-import { ArcadeRoom } from './arcade3d.js';
+import { ArcadeRoom, warmHeads } from './arcade3d.js';
 import { BONK, pace, popKind, prize, STACK, stackMult, slideSpeed, dropDelay, toppled, swayStep } from './arcade-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -53,6 +53,8 @@ export function createArcade({ sound, toast, levels, booze, dave, gf, getBalance
     const w = room?.wing;
     return !!w && w.inside && w.seat > 0.5;
   };
+
+  if (inWorld()) warmHeads(); // (the Daves in the machines, before the room's wanted)
 
   // ---------- 🏗️ the room (the casino builds it when you're near, or when it's idle, and keeps it) ----------
   function open() {
@@ -103,6 +105,7 @@ export function createArcade({ sound, toast, levels, booze, dave, gf, getBalance
   // ---------- 🖥️ the screens and the deck (each redrawn only when what it says has changed) ----------
   function paint() {
     if (!room) return;
+    if (gf.dating()) room.date(gf.look()); // (it's them in the machine, in whatever you've bought them)
     const bal = getBalance();
     const ball = rolling();
     // 👊
@@ -213,7 +216,7 @@ export function createArcade({ sound, toast, levels, booze, dave, gf, getBalance
       bonk.up.set(i, pop);
       pop.timer = later(() => grab(i, pop), up * 1000);
       const say = { dave: pop.ask + '…', gold: 'Paying you back!', grandma: pick(GRANDMA_HI), date: pick(DATE_HI) }[kind];
-      room?.pop(i, kind, say, gf.emoji());
+      room?.pop(i, kind, say);
       sound.blip(kind === 'gold' ? 1500 : 820, 0.04, 'sine', 0.04);
     }
     later(spawn, gap * 1000);
@@ -437,20 +440,20 @@ export function createArcade({ sound, toast, levels, booze, dave, gf, getBalance
     id: 'arcade',
     label: 'Arcade',
     emoji: '🕹️',
-    html: (header) => `${header('Arcade', 'two cabinets by the cashier')}
+    html: (header) => `${header('Arcade', 'two cabinets past the slots')}
       <div class="ph-scroll ar">
         <button type="button" class="ar-card bonk" data-ar="go"><span>👊</span><b>SPOT ME, BRO</b><small>Daves pop out of slot machines asking to borrow money. Bonk them first. ${money(BONK.entry)} · ${BONK.secs} seconds.</small></button>
         <button type="button" class="ar-card tower" data-ar="go"><span>🗼</span><b>STACK THE HOUSE</b><small>Drop chips on a wobbly tower: +${STACK.step}× a chip, up to ×${STACK.cap}. Push it to the cage before it falls.</small></button>
         <p class="ar-owed">🍺 Dave owes you <b>${money(dave.owed())}</b></p>
         <button type="button" class="btn gold wide" data-ar="go">🚶 Walk me to the arcade</button>
-        <p class="ar-foot">The cabinets are in the 🕹️ ARCADE, the little neon room by the cashier's cage. Skill games! The house still has an edge. It's called "you".</p>
+        <p class="ar-foot">The cabinets are in the 🕹️ ARCADE, the little neon room off the west wall, past the slots. Skill games! The house still has an edge. It's called "you".</p>
       </div>`,
     click(t) {
       if (t.dataset.ar !== 'go') return false;
       const why = blocked('arcade');
       if (why) toast(why);
       else if (go) go();
-      else toast("🕹️ The arcade is the little neon room by the cashier's cage.");
+      else toast("🕹️ The arcade is the little neon room off the west wall, past the slots.");
       return true;
     },
   };

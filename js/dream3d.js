@@ -10,6 +10,10 @@
 import * as THREE from 'three';
 import { texFrom } from './kitchen3d.js';
 import { buildAvatar, animateAvatar } from './avatar.js';
+import { finish } from './decor3d.js';
+import { MAPS, welded } from './roomkit.js';
+import { blockText } from './letters3d.js';
+import { DECK, DECK_SIZE, balloonTail, card, chipClay, chipInlay, cloud, daveBalloon, die, drawDeck, martiniGlass, martiniIn, painted, speech, tray, yarn } from './dreamprops3d.js';
 import { ORDER, RED, R_OUT, R_P0, R_P1, R_HUB, BALL, SLICE, OMEGA, heightAt, newDream, step, pocketAt } from './dream-math.js';
 
 const TAU = Math.PI * 2;
@@ -34,7 +38,6 @@ const PASTEL = [0xff9ec8, 0x9ef0d0, 0xc6a8ff, 0xffe28a];
 const NONE = [];
 const BLANK = new THREE.Scene();
 const CHIP_COLOURS = [0xd0203a, 0x1d4fd1, 0x11a64a, 0x111111, 0xe2b14a];
-const CARDS = ['A♠', 'K♥', '7♦', 'Q♣', 'J♥'];
 
 // scratch, so a frame allocates nothing
 const o3 = new THREE.Object3D();
@@ -43,6 +46,12 @@ const vb = new THREE.Vector3();
 const v2 = new THREE.Vector2();
 const ball0 = new THREE.Vector3();
 const hitBall = new THREE.Sphere();
+
+// one of Grandma's: a long steel pin along x, its point at the hub's end, a bead on the other
+const needle = (l) => {
+  const g = new THREE.LatheGeometry([[0.001, -l / 2], [0.035, -l / 2 + 0.12], [0.08, -l / 2 + 0.34], [0.08, l / 2 - 0.2], [0.13, l / 2 - 0.19], [0.18, l / 2 - 0.1], [0.19, l / 2], [0.15, l / 2 + 0.12], [0.001, l / 2 + 0.17]].map(([x, y]) => new THREE.Vector2(x, y)), 14);
+  return g.rotateZ(-Math.PI / 2);
+};
 
 export class DreamScene {
   /**
@@ -83,6 +92,12 @@ export class DreamScene {
     this.lastPocket = null;
     this.anims = [];
     this.jobs = [];
+    // what most of it's made of (the colours are in the geometry), so it's a handful of shaders
+    this.mats = {
+      gold: std(0xe8b048, { metalness: 1, roughness: 0.2 }),
+      paint: std(0xffffff, { vertexColors: true, roughness: 0.3 }), // enamel, clay, ivory, rubber
+      soft: std(0xffffff, { vertexColors: true, roughness: 1, emissive: 0x6a2a7a, emissiveIntensity: 0.3 }), // wool and cloud
+    };
     this.made = null; // built, not yet sent to the GPU
     this.ray = new THREE.Raycaster();
     this.steps = [
@@ -106,7 +121,7 @@ export class DreamScene {
       this.made = null;
       const r = this.renderer;
       made.traverse((o) => {
-        for (const m of [].concat(o.material || [])) for (const t of [m.map, m.emissiveMap]) if (t) r.initTexture(t);
+        for (const m of [].concat(o.material || [])) for (const t of new Set(MAPS.map((k) => m[k]))) if (t) r.initTexture(t);
       });
       // (an empty draw first sets the renderer up the way the dream's drawn: nothing clipped)
       r.clippingPlanes = NONE;
@@ -142,16 +157,55 @@ export class DreamScene {
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(90, 32, 16), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false }));
     g.add(this.sky);
     const pts = [];
-    for (let i = 0; i < 500; i++) {
+    const tints = [];
+    const c = new THREE.Color();
+    for (let i = 0; i < 600; i++) {
       const v = new THREE.Vector3().randomDirection();
       if (v.y < -0.1) v.y = -v.y;
       pts.push(v.multiplyScalar(80));
+      c.setHex([0xffe9a8, 0xffffff, 0xffb8e0, 0xa8d8ff][i % 4]).multiplyScalar(rand(0.35, 1));
+      tints.push(c.r, c.g, c.b);
     }
+    const dot = texFrom(paint(32, 32, (x) => {
+      const gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+      gr.addColorStop(0, '#fff');
+      gr.addColorStop(0.25, 'rgba(255, 255, 255, 0.85)');
+      gr.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      x.fillStyle = gr;
+      x.fillRect(0, 0, 32, 32);
+    }), this.renderer);
     this.stars = new THREE.Points(
-      new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.PointsMaterial({ color: 0xffe9a8, size: 0.5, fog: false, transparent: true, opacity: 0.85 })
+      new THREE.BufferGeometry().setFromPoints(pts).setAttribute('color', new THREE.Float32BufferAttribute(tints, 3)),
+      new THREE.PointsMaterial({ map: dot, vertexColors: true, size: 0.9, fog: false, transparent: true, opacity: 0.95, depthWrite: false })
     );
     g.add(this.stars);
+    // 🌕 the moon's a poker chip. nobody's ever mentioned it
+    const [clay, inlay] = [chipClay(), chipInlay()];
+    const k = clay.attributes.color;
+    c.setHex(0xd0203a);
+    for (let i = 0; i < k.count; i++) k.setXYZ(i, c.r, c.g, c.b);
+    this.moon = new THREE.Group();
+    const face = std(0xffffff, { vertexColors: true, roughness: 0.45, fog: false, emissive: 0x7a3a50, emissiveIntensity: 0.35 });
+    this.moon.add(new THREE.Mesh(clay, face), new THREE.Mesh(inlay, face));
+    this.moon.scale.setScalar(26);
+    this.moon.position.set(-34, 34, -46);
+    this.moon.lookAt(0, 0, 0);
+    this.moon.rotateX(Math.PI / 2);
+    g.add(this.moon);
+    // ☁️ and there are clouds, all the way round, below you as much as above
+    const n = 16;
+    const clouds = (this.clouds = new THREE.InstancedMesh(cloud(3), this.mats.soft, n));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU + rand(-0.15, 0.15);
+      const d = rand(24, 46);
+      o3.position.set(Math.cos(a) * d, i % 3 ? rand(-9, 0) : rand(9, 17), Math.sin(a) * d);
+      o3.rotation.set(0, rand(0, TAU), 0);
+      o3.scale.setScalar(rand(1.2, 2.8));
+      o3.updateMatrix();
+      clouds.setMatrixAt(i, o3.matrix);
+    }
+    clouds.computeBoundingSphere();
+    g.add(clouds);
     this.scene.add(g);
     return g;
   }
@@ -159,65 +213,88 @@ export class DreamScene {
   // ---------- 🎡 the planet-sized wheel ----------
   buildWheel() {
     const w = (this.wheel = new THREE.Group());
-    // the bowl, rim and a wooden underside deep enough to be a small moon
+    // the bowl and a wooden underside deep enough to be a small moon: walnut, french polished
     const hR = heightAt(R_OUT);
     const prof = [[R_P1, -0.02], [R_OUT, hR], [R_OUT + 0.15, hR + 0.35], [R_OUT + 0.7, hR + 0.2], [R_OUT + 0.8, -3], [R_OUT * 0.6, -9], [0.01, -10]];
-    w.add(new THREE.Mesh(
-      new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 96),
-      std(0x5c1c12, { roughness: 0.35, metalness: 0.1, side: THREE.DoubleSide })
-    ));
-    const gold = std(0xe2b14a, { metalness: 0.9, roughness: 0.25 });
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(R_OUT + 0.4, 0.22, 12, 120), gold);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = hR + 0.35;
-    w.add(rim);
-    // the cone and the turret, with Grandma's yarn ball on top (she lent the needles)
-    const cone = new THREE.Mesh(
-      new THREE.LatheGeometry([[R_P0, -0.02], [R_HUB, heightAt(R_HUB)], [R_HUB * 0.5, heightAt(R_HUB) + 0.3], [0.01, heightAt(R_HUB) + 0.3]].map(([x, y]) => new THREE.Vector2(x, y)), 64),
-      gold
-    );
-    w.add(cone);
-    const yarn = (this.yarn = new THREE.Group());
-    yarn.position.y = heightAt(R_HUB) + 1.2;
-    const wool = std(0xff7fb0, { roughness: 1 });
-    yarn.add(new THREE.Mesh(new THREE.SphereGeometry(0.95, 24, 16), wool));
-    const loopGeo = new THREE.TorusGeometry(0.97, 0.05, 6, 40);
-    for (let i = 0; i < 5; i++) {
-      const loop = new THREE.Mesh(loopGeo, wool);
-      loop.rotation.set(rand(0, 3), rand(0, 3), 0);
-      yarn.add(loop);
+    const wood = finish('wood', { repeat: [14, 1 / 5], rough: 0.16, color: [2.6, 1.35, 1.2] });
+    wood.side = THREE.DoubleSide;
+    const bowl = new THREE.LatheGeometry(prof.map(([x, y]) => new THREE.Vector2(x, y)), 128);
+    // (its uvs: once round, and then as far as you've come along it, so the grain's never stretched)
+    const along = prof.map(() => 0);
+    for (let i = 1; i < prof.length; i++) along[i] = along[i - 1] + Math.hypot(prof[i][0] - prof[i - 1][0], prof[i][1] - prof[i - 1][1]);
+    const uv = bowl.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, along[i % prof.length]);
+    w.add(new THREE.Mesh(bowl, wood));
+    // all the gold on it: the rim, two rings and eight diamonds let into the wood, the cone and the turret
+    const ring = (r, t, y) => new THREE.TorusGeometry(r, t, 10, 128).rotateX(Math.PI / 2).translate(0, y, 0);
+    const au = [ring(R_OUT + 0.4, 0.22, hR + 0.35), ring(R_P1 + 0.03, 0.05, 0), ring(R_P0, 0.05, 0), ring(7.3, 0.022, heightAt(7.3)), ring(9.3, 0.022, heightAt(9.3))];
+    for (let i = 0; i < 8; i++) {
+      const g = new THREE.OctahedronGeometry(1, 0).scale(i % 2 ? 0.62 : 0.3, 0.03, i % 2 ? 0.2 : 0.55);
+      au.push(g.rotateZ(Math.atan2(hR, R_OUT - R_P1)).translate(8.3, heightAt(8.3), 0).rotateY((i / 8) * TAU));
     }
-    w.add(yarn);
+    const hH = heightAt(R_HUB);
+    au.push(new THREE.LatheGeometry(
+      [[R_P0, -0.02], [R_HUB, hH], [R_HUB, hH + 0.12], [R_HUB * 0.86, hH + 0.2], [R_HUB * 0.86, hH + 0.32], [0.5, hH + 0.42], [0.3, hH + 0.55], [0.55, hH + 0.68], [0.01, hH + 0.7]].map(([x, y]) => new THREE.Vector2(x, y)), 96));
+    for (let i = 0; i < 4; i++) {
+      // (the turret's handles)
+      const a = (i / 4) * TAU;
+      au.push(new THREE.CylinderGeometry(0.06, 0.09, 1.1, 12).rotateZ(Math.PI / 2).translate(0.85, hH + 0.55, 0).rotateY(a), new THREE.SphereGeometry(0.15, 16, 12).translate(1.42, hH + 0.55, 0).rotateY(a));
+    }
+    w.add(welded(au, this.mats.gold));
+    // 💡 bulbs round the rim, like any sign on the Strip
+    const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false }), 60);
+    o3.rotation.set(0, 0, 0);
+    o3.scale.setScalar(1);
+    for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * TAU;
+      o3.position.set(Math.cos(a) * (R_OUT + 0.4), hR + 0.58, Math.sin(a) * (R_OUT + 0.4));
+      o3.updateMatrix();
+      bulbs.setMatrixAt(i, o3.matrix);
+    }
+    bulbs.computeBoundingSphere();
+    w.add(bulbs);
+    // Grandma's wool on top of the turret (she lent the needles, and left two in)
+    this.yarn = new THREE.Group();
+    this.yarn.position.y = hH + 1.6;
+    this.yarn.add(new THREE.Mesh(yarn(0.95), this.mats.soft));
+    const stuck = [];
+    for (const s of [-1, 1]) stuck.push([needle(3.2).rotateZ(-Math.PI / 2 + s * 0.5).rotateY(0.6).translate(s * 0.35, 0.75, 0), s > 0 ? 0x9ef0d0 : 0xffe28a]);
+    this.yarn.add(new THREE.Mesh(painted(stuck), this.mats.paint));
+    w.add(this.yarn);
     this.scene.add(w);
     return w;
   }
 
-  // the pocket ring: one strip of 37 painted pockets wrapped round (a cell per pocket, each number
-  // painted twice: once for looking out from the hub, once upside down for looking in from the bowl)
+  // the pocket ring: 37 enamelled pockets, and every number twice in raised gold (once for looking out
+  // from the hub, once upside down for looking in from the bowl)
   buildRing() {
     const g = new THREE.Group();
-    const CW = 104, CH = 208;
+    const CW = 16, CH = 64;
     const tex = texFrom(paint(CW * ORDER.length, CH, (x, w, h) => {
-      x.textAlign = 'center';
-      x.textBaseline = 'middle';
-      x.font = `bold ${Math.round(CH * 0.3)}px Georgia, serif`;
       ORDER.forEach((n, i) => {
-        const left = i * CW;
         x.fillStyle = n === 0 ? '#11a64a' : RED.has(n) ? '#d0203a' : '#1a1430';
-        x.fillRect(left, 0, CW, h);
-        x.fillStyle = 'rgba(255, 233, 176, 0.22)'; // the outer lip catches the light
-        x.fillRect(left, 0, CW, 7);
-        x.fillStyle = 'rgba(0, 0, 0, 0.3)';
-        x.fillRect(left, h - 7, CW, 7);
-        x.fillStyle = '#ffe9b0';
-        x.fillText(String(n), left + CW / 2, h * 0.28);
-        x.save();
-        x.translate(left + CW / 2, h * 0.72);
-        x.rotate(Math.PI);
-        x.fillText(String(n), 0, 0);
-        x.restore();
+        x.fillRect(i * CW, 0, CW, h);
       });
+      // (deeper towards the lips)
+      const gr = x.createLinearGradient(0, 0, 0, h);
+      gr.addColorStop(0, 'rgba(0, 0, 0, 0.45)');
+      gr.addColorStop(0.16, 'rgba(0, 0, 0, 0)');
+      gr.addColorStop(0.84, 'rgba(0, 0, 0, 0)');
+      gr.addColorStop(1, 'rgba(0, 0, 0, 0.45)');
+      x.fillStyle = gr;
+      x.fillRect(0, 0, w, h);
     }), this.renderer);
+    const numbers = [];
+    const m = new THREE.Matrix4();
+    ORDER.forEach((n, i) => {
+      const a = (i + 0.5) * SLICE;
+      for (const [r, s] of [[R_P1 - 0.46, 1], [R_P0 + 0.42, -1]]) {
+        // (lying on the ring: its top points out, or in)
+        m.makeBasis(va.set(-Math.sin(a) * s, 0, Math.cos(a) * s), vb.set(Math.cos(a) * s, 0, Math.sin(a) * s), new THREE.Vector3(0, 1, 0)).setPosition(Math.cos(a) * r, 0.012, Math.sin(a) * r);
+        numbers.push(blockText(String(n), { size: 0.4, weight: 0.2, depth: 0.05, gap: 0.34 }).applyMatrix4(m));
+      }
+    });
+    g.add(welded(numbers, this.mats.gold));
     // u runs round the wheel (pocket i is i/37 … (i+1)/37, the same angles dream-math.js uses), v out
     const segs = ORDER.length * 4;
     const pos = [], uv = [], nor = [], idx = [];
@@ -236,7 +313,7 @@ export class DreamScene {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
-    this.ringMat = std(0xffffff, { map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.8 });
+    this.ringMat = std(0xffffff, { map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.22 });
     g.add(new THREE.Mesh(geo, this.ringMat));
     // the pocket you're in, lit up gold (a wedge for pocket 0, turned to whichever)
     const wedgeGeo = new THREE.RingGeometry(R_P0, R_P1, 8, 1, -SLICE, SLICE).rotateX(-Math.PI / 2);
@@ -248,15 +325,14 @@ export class DreamScene {
     return g;
   }
 
-  // Grandma's knitting needles, as frets: two draws for all 37 (instanced, a pastel each)
+  // Grandma's knitting needles, as frets: one draw for all 37 (instanced, a pastel each)
   buildNeedles() {
     const g = new THREE.Group();
     const n = ORDER.length;
-    const mat = std(0xffffff, { roughness: 0.3, metalness: 0.2 });
-    const needles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.08, 0.08, R_P1 - R_P0 + 0.5, 8).rotateZ(Math.PI / 2), mat, n);
-    const knobs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 12, 8), mat, n);
+    const L = R_P1 - R_P0 + 0.7;
+    const needles = new THREE.InstancedMesh(needle(L), std(0xffffff, { roughness: 0.24, metalness: 0.65 }), n);
     const col = new THREE.Color();
-    const mid = (R_P0 + R_P1) / 2;
+    const mid = (R_P0 + R_P1) / 2 + 0.1;
     for (let k = 0; k < n; k++) {
       const a = k * SLICE; // between pocket k-1 and pocket k
       o3.rotation.set(0, -a, 0);
@@ -264,14 +340,9 @@ export class DreamScene {
       o3.position.set(Math.cos(a) * mid, 0.1, Math.sin(a) * mid);
       o3.updateMatrix();
       needles.setMatrixAt(k, o3.matrix);
-      o3.position.set(Math.cos(a) * (R_P1 + 0.25), 0.1, Math.sin(a) * (R_P1 + 0.25));
-      o3.updateMatrix();
-      knobs.setMatrixAt(k, o3.matrix);
-      col.setHex(PASTEL[k % PASTEL.length]);
-      needles.setColorAt(k, col);
-      knobs.setColorAt(k, col);
+      needles.setColorAt(k, col.setHex(PASTEL[k % PASTEL.length]));
     }
-    g.add(needles, knobs);
+    g.add(needles);
     this.wheel.add(g);
     return g;
   }
@@ -281,42 +352,15 @@ export class DreamScene {
     const g = new THREE.Group();
     const n = this.calm ? 40 : 80;
     const r = this.renderer;
+    const { paint: enamel } = this.mats;
+    const deck = std(0xffffff, { roughness: 0.35, map: texFrom(paint(...DECK_SIZE, drawDeck), r) });
     const kinds = [
-      { geo: new THREE.CylinderGeometry(0.5, 0.5, 0.12, 24), mat: std(0xffffff, { roughness: 0.4 }), colours: CHIP_COLOURS },
-      ...CARDS.map((label) => ({
-        geo: new THREE.PlaneGeometry(0.7, 1),
-        mat: new THREE.MeshStandardMaterial({
-          side: THREE.DoubleSide,
-          roughness: 0.6,
-          map: texFrom(paint(140, 200, (x, w, h) => {
-            x.fillStyle = '#fffaf0';
-            x.fillRect(0, 0, w, h);
-            x.strokeStyle = '#c9a24a';
-            x.lineWidth = 6;
-            x.strokeRect(6, 6, w - 12, h - 12);
-            x.fillStyle = /[♥♦]/.test(label) ? '#c8102e' : '#111';
-            x.font = 'bold 64px Georgia, serif';
-            x.textAlign = 'center';
-            x.textBaseline = 'middle';
-            x.fillText(label, w / 2, h / 2);
-          }), r),
-        }),
-      })),
-      {
-        geo: new THREE.BoxGeometry(0.6, 0.6, 0.6),
-        mat: std(0xffffff, {
-          roughness: 0.3,
-          map: texFrom(paint(64, 64, (x) => {
-            x.fillStyle = '#fff';
-            x.fillRect(0, 0, 64, 64);
-            x.fillStyle = '#c8102e';
-            [[16, 16], [48, 48], [32, 32], [48, 16], [16, 48]].forEach(([px, py]) => (x.beginPath(), x.arc(px, py, 6, 0, 7), x.fill()));
-          }), r),
-        }),
-      },
+      { geo: chipClay(), mat: enamel, colours: CHIP_COLOURS, inlay: chipInlay() },
+      ...DECK.map((_, k) => ({ geo: card(k), mat: deck })),
+      { geo: die(0.6), mat: enamel },
     ];
     // a third chips, a third cards (of five kinds), a third dice
-    const which = (i) => (i % 3 === 0 ? 0 : i % 3 === 1 ? 1 + (((i / 3) | 0) % CARDS.length) : kinds.length - 1);
+    const which = (i) => (i % 3 === 0 ? 0 : i % 3 === 1 ? 1 + (((i / 3) | 0) % DECK.length) : kinds.length - 1);
     const counts = kinds.map(() => 0);
     for (let i = 0; i < n; i++) counts[which(i)]++;
     const meshes = kinds.map((k, j) => {
@@ -324,6 +368,13 @@ export class DreamScene {
       m.count = counts[j];
       m.frustumCulled = false; // (they tumble about: their bounds would go stale)
       g.add(m);
+      if (k.inlay) {
+        // (goes wherever its chip goes: the very same places)
+        const inlay = new THREE.InstancedMesh(k.inlay, k.mat, m.count);
+        inlay.instanceMatrix = m.instanceMatrix;
+        inlay.frustumCulled = false;
+        g.add(inlay);
+      }
       return m;
     });
     const used = kinds.map(() => 0);
@@ -376,7 +427,12 @@ export class DreamScene {
 
   // ---------- 🎱 you ----------
   buildBall() {
-    this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL, 32, 16), std(0xfff6e6, { roughness: 0.12, metalness: 0.15, emissive: 0x6b4a20, emissiveIntensity: 0.4 }));
+    // (ivory, with a gold band round it: so you can see yourself roll)
+    const band = new THREE.TorusGeometry(BALL * 0.985, BALL * 0.035, 8, 48);
+    this.ball = new THREE.Mesh(
+      painted([[new THREE.SphereGeometry(BALL, 40, 24), 0xfff6e6], [band, 0xe0a030], [band.clone().rotateY(Math.PI / 2), 0xe0a030]]),
+      std(0xffffff, { vertexColors: true, roughness: 0.1, metalness: 0.1, emissive: 0x6b4a20, emissiveIntensity: 0.4 })
+    );
     this.ball.visible = false; // (falling, you're all eyes)
     this.scene.add(this.ball);
     return this.ball;
@@ -384,70 +440,27 @@ export class DreamScene {
 
   // ---------- 🎈 Dave, as a balloon ----------
   buildDave() {
-    const face = texFrom(paint(512, 256, (x, w, h) => {
-      x.fillStyle = '#f1c27d';
-      x.fillRect(0, 0, w, h);
-      const cx = w * 0.25; // +z faces you
-      x.fillStyle = '#c8102e'; // his cap, which he never takes off
-      x.fillRect(0, 0, w, h * 0.3);
-      x.fillStyle = '#111';
-      [-28, 28].forEach((dx) => (x.beginPath(), x.arc(cx + dx, h * 0.48, 9, 0, 7), x.fill()));
-      x.lineWidth = 8;
-      x.beginPath();
-      x.arc(cx, h * 0.56, 40, 0.15 * Math.PI, 0.85 * Math.PI);
-      x.stroke();
-    }), this.renderer);
     const dave = (this.dave = new THREE.Group());
-    dave.add(new THREE.Mesh(new THREE.SphereGeometry(2.2, 32, 20), std(0xffffff, { map: face, roughness: 0.25, metalness: 0.05 })));
-    const knot = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.4, 10), std(0xc8102e));
-    knot.position.y = -2.3;
-    knot.rotation.x = Math.PI;
-    dave.add(knot);
-    dave.add(new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([0, 1, 2, 3, 4, 5].map((i) => new THREE.Vector3(Math.sin(i) * 0.25, -2.5 - i, 0))),
-      new THREE.LineBasicMaterial({ color: 0xffffff })
-    ));
-    this.bro = this.bubble('bro');
-    this.bro.position.set(2.4, 2.2, 0);
+    const { geometry, material, foot } = daveBalloon();
+    const tail = new THREE.Mesh(balloonTail(), this.mats.paint);
+    tail.position.y = foot;
+    dave.add(new THREE.Mesh(geometry, material), tail);
+    this.bro = new THREE.Mesh(speech('BRO', 0.8), this.mats.paint);
+    this.bro.position.set(3.6, 1.9, 0.6);
     dave.add(this.bro);
     this.scene.add(dave);
     return dave;
   }
 
-  bubble(text) {
-    const tex = texFrom(paint(256, 128, (x, w, h) => {
-      x.fillStyle = '#fff';
-      x.beginPath();
-      x.roundRect(8, 8, w - 16, h - 40, 30);
-      x.fill();
-      x.beginPath();
-      x.moveTo(50, h - 34);
-      x.lineTo(30, h - 6);
-      x.lineTo(84, h - 34);
-      x.fill();
-      x.fillStyle = '#2a0a40';
-      x.font = 'bold 54px system-ui, sans-serif';
-      x.textAlign = 'center';
-      x.textBaseline = 'middle';
-      x.fillText(text, w / 2, (h - 32) / 2 + 4);
-    }), this.renderer);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, fog: false }));
-    sp.scale.set(3, 1.5, 1);
-    return sp;
-  }
-
   // ---------- 🤵 the waiter, walking on the ceiling of the sky ----------
   buildWaiter(look) {
     const g = (this.waiter = new THREE.Group());
-    // the clouds he walks on
-    const puff = new THREE.MeshStandardMaterial({ color: 0xfff0f8, roughness: 1, transparent: true, opacity: 0.85 });
-    const puffGeo = new THREE.SphereGeometry(1, 12, 8);
-    for (let i = 0; i < 7; i++) {
-      const p = new THREE.Mesh(puffGeo, puff);
-      p.scale.setScalar(rand(0.7, 1.3));
-      p.position.set(rand(-2.5, 2.5), rand(0.2, 0.6), rand(-1, 1));
-      g.add(p);
-    }
+    // the cloud he walks on
+    const puff = new THREE.Mesh(cloud(5), this.mats.soft);
+    puff.position.y = 0.95;
+    puff.rotation.x = Math.PI; // (its best side's down: that's his floor)
+    puff.scale.set(1.1, 1, 1.2);
+    g.add(puff);
     const a = (this.waiterBody = buildAvatar({ ...look, top: 'tux', shirt: '#ffffff', hat: null, held: null, back: null, glasses: null, facial: 'mustache', hair: 'short', hairColor: '#1b1b1b' }));
     a.root.rotation.z = Math.PI; // upside down: his feet are on the sky
     a.root.scale.setScalar(1.3);
@@ -455,19 +468,12 @@ export class DreamScene {
     a.root.position.y = this.waiterY;
     g.add(a.root);
     // a martini on a tray, held out to you (the right way up, somehow)
-    const tray = new THREE.Group();
-    tray.add(new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.04, 20), std(0xd8d8e0, { metalness: 0.9, roughness: 0.2 })));
-    const glass = new THREE.MeshStandardMaterial({ color: 0xcfefff, transparent: true, opacity: 0.6, roughness: 0.05 });
-    const bowl = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.32, 16, 1, true).rotateX(Math.PI), glass);
-    bowl.position.y = 0.42;
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.26, 6), glass);
-    stem.position.y = 0.15;
-    const olive = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), std(0x6a9a2a));
-    olive.position.y = 0.4;
-    tray.add(bowl, stem, olive);
-    tray.position.set(1, -2.5, 0.9);
-    g.add(tray);
-    this.offer = this.bubble('drink? 🍸');
+    const drink = new THREE.Group();
+    const glass = new THREE.Mesh(martiniGlass(), std(0xe8f6ff, { transparent: true, opacity: 0.32, roughness: 0.03, metalness: 0.1, envMapIntensity: 2, side: THREE.DoubleSide, depthWrite: false }));
+    drink.add(new THREE.Mesh(tray(), std(0xd4d8de, { metalness: 1, roughness: 0.16, side: THREE.DoubleSide })), new THREE.Mesh(martiniIn(), this.mats.paint), glass);
+    drink.position.set(1, -2.5, 0.9);
+    g.add(drink);
+    this.offer = new THREE.Mesh(speech('DRINK?', 0.42), this.mats.paint);
     this.offer.position.set(-1.9, -2.2, 0.4);
     this.offer.visible = false;
     g.add(this.offer);
@@ -551,6 +557,8 @@ export class DreamScene {
     // the sky keeps drifting no matter what
     this.sky.rotation.y += dt * 0.01;
     this.stars.rotation.y -= dt * 0.006;
+    this.clouds.rotation.y += dt * 0.012;
+    this.moon.rotateY(dt * 0.05);
     this.updateJunk(dt, t);
     this.yarn.rotation.y += dt * 0.3;
     this.ringMat.emissiveIntensity = 0.35 + (this.calm ? 0.1 : 0.2 * (1 + Math.sin(t * 2.2)));
@@ -718,8 +726,7 @@ export class DreamScene {
       o.geometry?.dispose();
       if (o.isInstancedMesh) o.dispose();
       [].concat(o.material || []).forEach((m) => {
-        m.map?.dispose();
-        m.emissiveMap?.dispose();
+        for (const k of MAPS) m[k]?.dispose();
         m.dispose();
       });
     });

@@ -6,12 +6,17 @@
 // House rules: a bounce shot counts double, one re-rack at three cups, and if you sink his last cup
 // while he's properly gone he might offer double or nothing. Win pays 2×. The maths: pong-math.js.
 
-import { PongRoom, STAND_SPOT, STAND_Z } from './pong3d.js';
+import * as THREE from 'three';
+import { PongRoom, STAND_SPOT, BOX } from './pong3d.js';
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
 import { immerse } from './room3d.js';
-import { standUp } from './world.js';
-import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel, nearestCup, AIM_X } from './pong-math.js';
+import { standUp, toWorld } from './world.js';
+import { CardRoom } from './cardroom3d.js';
+import { acted, spent } from './cardfx3d.js';
+import * as powerups from './powerups.js';
+import { notice, speech } from './paper3d.js';
+import { rack, launchTo, simulate, aimFromDrag, landing, wobble, tremble, daveAim, daveLevel, nearestCup, AIM_X, BOARD_AT, IN_THE_WAY } from './pong-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -43,6 +48,8 @@ const SAY = {
   offer: ["double or nothing. I've never lost a double or nothing. (I've never won one either.)"],
 };
 
+const KING = ['THREE?! since WHEN. who says THREE', 'that is cheating. that is literally cheating.', 'three cups. ok. so we are just making things up now.'];
+
 /**
  * @param onOpen / onClose  only one 3D room renders at a time
  * @param onGame({ net, staked, multiple })  a game is over (XP, the loyalty card…)
@@ -60,6 +67,10 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   let daveStart = 0; // what Dave had before you sat down
   let misses = 0;
   let reracked = false;
+  let sway = 1; // 🎯 Steady Hand: how much of the wobble's left, this game
+  let steadied = false; // (and it's had its say about this game: a yes or a no, once)
+  let props = null; // 🃏 what your power-ups leave in here (cardroom3d.js)
+  let rig = ''; // 🧪 casino.pong.next('bounce')
   let drag = null; // the wind-up: { x0, y0, id, h, moved, p, hist: [[ms, p]…] }
   let kb = null; // keyboard aim { u, p }
   // 🖐️ the mouse, as a point on the screen: the real one with a free mouse, or (pointer locked, the
@@ -80,26 +91,60 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   const later = (ms, fn) => timers.push(setTimeout(() => el && fn(), ms));
 
   function banner(text, cls = '') {
-    const b = $('.pg-banner');
-    b.className = `pg-banner on ${cls}`;
-    b.textContent = text;
-    clearTimeout(banner.t);
-    banner.t = setTimeout(() => b.classList.remove('on'), 1400);
+    notice(`🍺 ${text}`, { ms: 1800, tone: cls });
   }
 
+  const talk = speech((v) => !!room && !!el && room.daveHead(v));
   function say(line) {
     if (!el || !room) return;
-    const b = $('.pg-bubble');
-    const h = room.daveHead();
-    b.style.left = `${clamp(h.x, 120, innerWidth - 120)}px`;
-    b.style.top = `${Math.max(70, h.y)}px`;
-    b.textContent = line;
-    b.classList.remove('on');
-    void b.offsetWidth; // restart the pop
-    b.classList.add('on');
-    clearTimeout(say.t);
-    say.t = setTimeout(() => b.classList.remove('on'), 2400);
+    talk.say(line, 2.4);
     sound.blip(260 + Math.random() * 80, 0.06, 'square', 0.03); // "bro"
+  }
+
+  // ---------- 🃏 your power-ups at the table ----------
+  const inRoom = (x, y, z) => (room?.wing ? toWorld(room.wing, new THREE.Vector3(x, y, z)) : null);
+  const mySway = () => {
+    const w = wobble(drunk(), performance.now() / 1000);
+    return { x: w.x * sway, dist: w.dist * sway };
+  };
+  /** 🎯 Your turn, and the reticle's wandering for the first time this game: does today's card money run
+   *  to a steady hand? (Sober there's nothing to steady: the card keeps quiet, and costs nothing.) */
+  function steadyUp() {
+    const c = !steadied && drunk() > 0 && powerups.fx('steady');
+    if (!c) return;
+    steadied = true;
+    if (powerups.allow(c.worth * bet, 'steady')) {
+      sway = c.sway;
+      const at = new THREE.Vector3(0, 1.22, -0.55);
+      acted('steady', { line: `${Math.round((1 - c.sway) * 100)}% less wobble this game`, from: inRoom(0, 1.2, -0.5) });
+      props?.pop('target', { at, size: 0.26, secs: 2.4, rise: 0.05 });
+      [1047, 1047, 1568].forEach((f, i) => sound.blip(f, 0.07, 'sine', 0.07, 0.2 + i * 0.12)); // locked on
+      room.steady = true;
+      room.setSteady(powerups.rank('steady'));
+    } else spent('steady');
+  }
+  /** A new rack: whatever it did for the last game is over. */
+  function unsteady() {
+    sway = 1;
+    steadied = room.steady = false;
+    room.setSteady(0);
+  }
+  /** 🏓 The house rules on the wall, as they are for you. */
+  function rules() {
+    const s = el && $('.pg-title small');
+    const t = `vs Dave · bounce = ${powerups.fx('bounce')?.cups ?? 2} cups · win pays 2×`;
+    if (s && s.textContent !== t) s.textContent = t;
+    if (room && (powerups.has('bounce') || powerups.has('steady'))) (props ??= new CardRoom(room)).prep('target');
+  }
+  powerups.onPick(() => setTimeout(rules, 1500));
+  /** 🧪 An aim that bounces in, if there is one. */
+  function bounceAim() {
+    for (let d = 0.7; d < 1.4; d += 0.01)
+      for (let x = -0.14; x <= 0.14; x += 0.02) {
+        const s = simulate(launchTo(1, x, d), cups.dave);
+        if (s.sunk >= 0 && s.bounces) return s;
+      }
+    return null;
   }
 
   // ---------- 🖥️ the scoreboard and the bar ----------
@@ -159,6 +204,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     room.daveDrunk = dLevel();
     misses = 0;
     reracked = false;
+    rules();
+    unsteady();
     sound.blip(523, 0.08, 'triangle', 0.07);
     sound.blip(784, 0.1, 'triangle', 0.07, 0.08);
     yourTurn();
@@ -172,13 +219,14 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     ptr.y = 0;
     room.rest();
     room.drunk = drunk();
+    steadyUp();
     render();
   }
 
   /** The aim right now, with the drunk wobble on it: where the reticle is. */
   function aimNow(u, p) {
     const a = aimFromDrag(u, p);
-    const w = wobble(drunk(), performance.now() / 1000);
+    const w = mySway();
     return { x: a.x + w.x, dist: a.dist + w.dist };
   }
 
@@ -206,7 +254,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
       hand.y += hand.vy * h;
     }
     // the room's hand, with the reticle's figure-8 on top (so the two sway together)
-    const wb = wobble(drunk(), performance.now() / 1000);
+    const wb = mySway();
     room.handX = hand.x + wb.x / AIM_X;
     room.handY = hand.y + wb.dist * 3;
   }
@@ -273,7 +321,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     if (p < DEAD_ZONE) return room.aim(null);
     const a = aimNow(u, p);
     const tr = tremble(drunk());
-    const sim = simulate(launchTo(1, a.x + tr.x, a.dist + tr.dist), cups.dave);
+    const sim = (rig === 'bounce' && bounceAim()) || simulate(launchTo(1, a.x + tr.x, a.dist + tr.dist), cups.dave);
+    rig = '';
     store.set('fr.pong', { throws: ++thrown });
     phase = 'flying';
     drag = kb = null;
@@ -305,17 +354,25 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     }
     plop();
     // a bounce shot is two cups (house rules): the one it went in, and the nearest other
-    const n = sim.bounces && cups[target].length > 1 ? 2 : 1;
+    let n = sim.bounces && cups[target].length > 1 ? 2 : 1;
+    // 🏓 Bounce King: yours take three, if there's a third (and it fits under today's cap)
+    const king = who === 'you' && n === 2 && cups.dave.length > 2 && powerups.fx('bounce');
+    if (king) powerups.allow(king.worth * bet, 'bounce') ? (n = king.cups) : spent('bounce');
     const hit = cups[target][sim.sunk];
     removeCup(target, sim.sunk);
-    if (n === 2) {
-      const near = nearestCup(cups[target], hit);
-      later(350, () => removeCup(target, near));
-      banner('BOUNCE! ×2', 'win');
+    if (n >= 2) {
+      for (let k = 1; k < n; k++) later(350 * k, () => cups[target].length && removeCup(target, nearestCup(cups[target], hit)));
+      banner(`BOUNCE! ×${n}`, 'win');
       if (who === 'you') emit('pong', { type: 'bounce' });
+      if (n > 2) {
+        acted('bounce', { line: 'Three cups! Dave calls it cheating', from: inRoom(hit.x, 1.0, hit.z) });
+        const at = new THREE.Vector3(0, 1.25, -0.8);
+        props?.pop('pongball', { at, from: new THREE.Vector3(hit.x, 0.9, hit.z), size: 0.28, secs: 2.6, spin: 2, rise: 0.2 });
+        [784, 988, 1175, 1568].forEach((f, i) => sound.blip(f, 0.12, 'triangle', 0.08, 0.2 + i * 0.17)); // one, two, three!
+      }
     } else banner(who === 'you' ? 'IN THE CUP!' : 'DAVE SINKS ONE', who === 'you' ? 'win' : 'lose');
     render();
-    later(n === 2 ? 450 : 50, () => {
+    later(n >= 2 ? 100 + 350 * (n - 1) : 50, () => {
       render();
       if (who === 'you') daveDrinksUp(n, sim.bounces);
       else youDrinkUp(n);
@@ -334,7 +391,7 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     room.daveDrinks(dLevel());
     [220, 200, 180].forEach((f, i) => sound.blip(f, 0.12, 'sine', 0.08, 0.3 + i * 0.25)); // glug glug glug
     const after = dLevel();
-    later(400, () => say(pick(after > before && after === 2 ? SAY.zone : after > before && after >= 3 ? SAY.past : bounced ? SAY.bounce : SAY.youSink)));
+    later(400, () => say(pick(after > before && after === 2 ? SAY.zone : after > before && after >= 3 ? SAY.past : n > 2 ? KING : bounced ? SAY.bounce : SAY.youSink)));
     if (!cups.dave.length) return later(1400, () => over(true));
     later(1700, daveTurn);
   }
@@ -592,10 +649,6 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
   }
 
   // ---------- 🚪 the room ----------
-  function fitTop() {
-    if (el) el.style.top = `${Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0)}px`;
-  }
-
   function open() {
     if (el) return;
     el = document.createElement('div');
@@ -607,8 +660,6 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
         <span>You <b class="pg-you"></b></span>
         <span>Dave <b class="pg-dave"></b> <em class="pg-dlevel"></em></span>
       </div>
-      <div class="pg-banner"></div>
-      <div class="pg-bubble"></div>
       <div class="pg-bottom">
         <div class="pg-phase"></div>
         <div class="pg-bar">
@@ -619,22 +670,20 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
       </div>`;
     document.body.appendChild(el);
     document.body.classList.add('in-pong');
-    fitTop();
-    addEventListener('resize', fitTop);
     onOpen?.();
-    room = new PongRoom($('.pg-stage'));
+    room = new PongRoom($('.pg-stage'), { look: store?.get('fr.look', undefined) });
     room.onTick = tick;
     room.controls = controls; // (the controls card in the corner reads this)
     room.wantsMouse = throwing; // true: the mouse is your throwing hand, not your head (fpcontrols.js)
     // the chalkboard you bet on: on a stand at your left hand, just off the corner of the table
-    const BOARD = [-0.47, room.eye - 0.68, STAND_Z - 0.95];
+    const BOARD = [BOARD_AT[0], room.eye - 0.68, BOARD_AT[1]];
     view3d = immerse(room, el, {
       // 🚶 walk round the back room between games (say hi to Dave). To play you step up to your end
       // of the table (click it, or F) and stand there: the game's view is your own eyes, and F again
       // steps you back, once the game's over
       walk: {
-        floor: 0, eye: room.eye, speed: 1.5, run: 3.2, back: 1.3, bounds: { rect: [-1.7, -2.4, 1.7, 5] },
-        colliders: [{ rect: [-0.36, -1.27, 0.36, 1.27] }, { circle: [0, -1.64, 0.3] }, { circle: [BOARD[0], BOARD[2], 0.12] }],
+        floor: 0, eye: room.eye, speed: 1.5, run: 3.2, back: 1.3, bounds: { rect: BOX },
+        colliders: IN_THE_WAY,
         seat: { at: STAND_SPOT, stand: true, label: '🍺 <b>Step up to the table</b>', busy: '🍺 Finish the game. Dave is watching your cups.' },
       },
       canWalk: () => phase === 'bet',
@@ -646,8 +695,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
       panels: [
         { sel: '.pg-bottom', at: BOARD, world: true, width: 0.5, px: 560, tilt: 0.7, seated: true, glow: 0x3fe0ff },
         // on the back wall, either side of Dave: the house rules, and the score
-        { sel: '.pg-title', at: [-0.95, 1.85, -2.33], world: true, width: 1, px: 320, tilt: 0, turn: -0.2, stand: false, glow: 0xff3fa8 },
-        { sel: '.pg-score', at: [0.95, 1.85, -2.33], world: true, width: 0.8, px: 200, tilt: 0, turn: 0.2, stand: false, glow: 0x3fe0ff },
+        { sel: '.pg-title', at: [-0.95, 1.85, -2.14], world: true, width: 1, px: 320, tilt: 0, turn: -0.2, stand: false, glow: 0xff3fa8 },
+        { sel: '.pg-score', at: [0.95, 1.85, -2.14], world: true, width: 0.8, px: 200, tilt: 0, turn: 0.2, stand: false, glow: 0x3fe0ff },
       ],
     });
     const st = $('.pg-stage');
@@ -665,6 +714,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     room.setCups('you', cups.you);
     room.setCups('dave', cups.dave);
     room.drunk = drunk();
+    props = null;
+    rules();
     phase = 'bet';
     bet = Math.min(lastBet, Math.floor(getBalance()));
     render();
@@ -711,7 +762,6 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     document.removeEventListener('pointerlockchange', onLockChange);
     timers.forEach(clearTimeout);
     timers = [];
-    removeEventListener('resize', fitTop);
     dying.classList.remove('on');
     setTimeout(() => {
       r?.dispose();
@@ -730,6 +780,8 @@ export function createPong({ sound, toast, store, getBalance, adjust, onOpen, on
     busy: () => !!el && phase !== 'bet',
     refresh: render,
     showBalance,
+    /** 🧪 casino.pong.next('bounce'): your next throw bounces in, wherever you aim it */
+    next: (how = 'bounce') => ((rig = how), `next throw: ${how}`),
     pause: () => (room?.pause(), onCancel()),
     resume: () => room?.resume(),
   };

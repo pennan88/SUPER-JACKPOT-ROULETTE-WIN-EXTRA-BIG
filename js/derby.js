@@ -11,12 +11,16 @@
 // other lanes), the room server picks the lanes, the start and a seed, and every browser runs the
 // identical race from it. Cheering can't be shared live, so online it's a 🗣️ pep talk before the start.
 
-import { DerbyTrack, DERBY, WEAR } from './goat3d.js';
+import { DerbyTrack, DERBY, WEAR, OPEN } from './goat3d.js';
 export { DERBY }; // (main.js: the way in, for the walk out to the lot)
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit } from './events.js';
 import { immerse } from './room3d.js';
-import { makeField, goatRunner, newRace, stepRace, cheer, boardSteps, settle, refuses, purse, raceXp, seeded, roomField, roomRace, cleanName, cover, ENTRY, CHEER, RACE_COST, LANES, COATS, DT, clamp } from './goat-math.js';
+import { behindCurtain, toWorld } from './world.js';
+import { CardRoom } from './cardroom3d.js';
+import { acted, spent } from './cardfx3d.js';
+import * as powerups from './powerups.js';
+import { makeField, goatRunner, newRace, stepRace, cheer, boardSteps, settle, refuses, purse, raceXp, seeded, roomField, roomRace, cleanName, cover, ENTRY, CHEER, RACE_COST, LANES, COATS, DT, TRACK, clamp } from './goat-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -107,32 +111,35 @@ function priceAsync(field, n = ODDS_N) {
     if (!worker) return sliced(field, n, done);
     const id = ++jobs;
     // (plain data only: what goes to a worker is copied)
-    const plain = field.map(({ name, speed, stamina, stub, cheers, you }) => ({ name, speed, stamina, stub, cheers: cheers || 0, you: !!you }));
+    const plain = field.map(({ name, speed, stamina, stub, cheers, you, hay, yell }) => ({ name, speed, stamina, stub, cheers: cheers || 0, you: !!you, hay: !!hay, yell: yell || 0 }));
     waiting.set(id, { field: plain, n, done });
     worker.postMessage({ id, field: plain, n });
   });
 }
 
 // ---------- 🧱 building the lot, a bit at a time ----------
-// The lot's built while the browser's got nothing better to do (or as you walk up to it): a few
-// milliseconds at a go between frames, so standing at the roulette table you never feel it happen.
+// The lot goes up behind the loading curtain, in whatever gaps the other rooms leave (world.js
+// prebuild() waits for it at the end). Anything after that (the next race's goats, or a lot the curtain
+// couldn't wait for) is done while the browser's got nothing better to do: a few milliseconds at a go
+// between frames, so standing at the roulette table you never feel it happen.
 const soon = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 150 }) : setTimeout(fn, 16));
-/** Run the generator `it` in small slices; done() once it's finished, unless alive() says stop. */
-function bitByBit(it, alive, done) {
+/** Run the generator `it` in small slices; done() once it's finished, unless alive() says stop.
+ *  hurry(): ms a go if it can't wait for a quiet moment (0: it can). said(): what it yields. */
+function bitByBit(it, alive, done, { hurry = () => 0, said = null } = {}) {
+  const next = () => (hurry() ? setTimeout(go, 0) : soon(go));
   const go = (deadline) => {
     if (!alive()) return;
     const t0 = performance.now();
     // (an idle gap says how long it's got; squeezed in on a timeout, a few ms and no more)
-    const budget = deadline && !deadline.didTimeout ? Math.max(3, Math.min(8, deadline.timeRemaining())) : 4;
+    const budget = hurry() || (deadline?.timeRemaining && !deadline.didTimeout ? Math.max(3, Math.min(8, deadline.timeRemaining())) : 4);
     do {
       const r = it.next();
       if (r.done) return done();
-      // a shader on its way to the graphics card (goat3d.js compile()): the next bit once it's there
-      if (r.value?.then) return void r.value.then(() => soon(go), () => soon(go));
+      said?.(r.value);
     } while (performance.now() - t0 < budget);
-    soon(go);
+    next();
   };
-  soon(go);
+  next();
 }
 
 // ---------- 🎙️ the commentator ({a}, {b}: goats) ----------
@@ -145,6 +152,8 @@ const SAY = {
   dave: ["Is that… DAVE? Somebody's run onto the track! It's Dave!", "A man in a tie is on the track! Security! He's holding a beer! He's fine!"],
   ribbon: ["{a} is EATING THE FINISH RIBBON! Three metres from the line!", "{a} stops… to eat the ribbon. A choice. A delicious choice."],
   cheer: ['The owner of {a} is SCREAMING! It seems to be working!', '{a} heard that! {a} is responding!', 'Listen to that crowd! (It is one person. It is you.)'],
+  hay: ["{a} doesn't even LOOK at the ribbon! What are they feeding it?!", 'Straight through the ribbon! {a} is not hungry! {a} has had GOLDEN HAY!'],
+  stampede: ['{a} HAS A CAPE AND IT IS NOT AFRAID TO USE IT!', 'STAMPEDE! From one goat! I didn\'t know that was possible!'],
   win: ['{a} WINS IT!', "IT'S {a}! WHAT A GOAT!", '{a} by a beard!'],
   photo: ['PHOTO FINISH! Get the camera! Somebody get Kevin with the camera!'],
   next: ["Next race! The bookie's taking bets. He's also taking a nap. Wake him up.", 'Clear the track! Fresh goats coming out! Get your bets in!', "Next race, folks. Somebody's swept the ribbon up. Somebody's eaten the broom.", "The track's been raked. By a goat. Bets at the counter!"],
@@ -177,6 +186,9 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
   let leader = -1;
   let countdown = 0;
   let cheersUsed = 0;
+  let props = null; // 🃏 the golden bale by your goat's stall (cardroom3d.js)
+  let bale = null; // …and how to take it away again
+  let baleOn = -1; // which lane it's at
   let timers = [];
   let met = false;
   let wasInside = false;
@@ -186,7 +198,6 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
   let lining = false; // the next race's goats are being led out (a goat at a time, between frames)
   let lineJob = 0; // (a newer field stops an older one being led out)
   let toteT = 0; // when the big screen's running order may next be redrawn (performance.now())
-  let toteKey = ''; // …and what it says now
   // 👯 online
   let room = null; // the room's derby (cleanDerby), while you're in a room: null is single-player
   let myId = 0; // you, in the room
@@ -220,7 +231,7 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     const b = $('.gt-say');
     b.textContent = text; // goat names are text, never HTML
     b.classList.add('on');
-    fitScreen(b, 19, 13);
+    track?.screen.set({ say: text });
     hush = performance.now() + Math.min(ms, 2200);
     clearTimeout(say.t);
     // (on the big screen the last line stays up; on its own screen it fades)
@@ -233,16 +244,13 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     const b = $('.gt-banner');
     b.className = `gt-banner on ${cls}`;
     b.textContent = text;
-    fitScreen(b, 38, 20);
+    track?.screen.set({ banner: text, win: cls === 'win' });
     clearTimeout(banner.t);
-    banner.t = setTimeout(() => el && b.classList.remove('on'), 1600);
-  }
-  // 📺 the big screen's one fixed size: a long line (a long goat name) comes down a size at a time
-  // till all of it's on there, rather than trailing off the edge. (Its own screen lets it run on)
-  function fitScreen(box, big, small) {
-    box.style.fontSize = '';
-    if (!inCasino()) return;
-    for (let px = big; px > small && (box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1); ) box.style.fontSize = `${--px}px`;
+    banner.t = setTimeout(() => {
+      if (!el) return;
+      b.classList.remove('on');
+      track.screen.set({ banner: '' });
+    }, 1600);
   }
 
   // ---------- 🐐 a new field, and the bookie's sums ----------
@@ -261,6 +269,72 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     });
   }
 
+  // ---------- 🃏 your power-ups at the track ----------
+  // Golden Hay and Stampede go on your own goat, in your own races (in a 👯 room it's everybody's race:
+  // nobody's cards run in that one). The bookie prices them in, and they keep to today's card money.
+  const onGoat = (i) => {
+    const p = track?.over(i);
+    return p && track.wing ? toWorld(track.wing, p) : null;
+  };
+  /** What your goat gets for the next race. */
+  function goatCards() {
+    const out = {};
+    let left = powerups.capLeft();
+    const hay = powerups.fx('hay');
+    const cape = powerups.fx('stampede');
+    if (hay) left >= hay.worth ? ((out.hay = true), (left -= hay.worth)) : spent('hay');
+    if (cape) left >= cape.worth ? ((out.yell = cape.yell), (out.cape = true)) : spent('stampede');
+    return out;
+  }
+  /** They're off: book what the cards on it are worth. false: today's money ran out since the odds went up. */
+  function bookCards() {
+    const r = field[mine()];
+    if (!r || !(r.hay || r.yell)) return true;
+    const cards = [r.hay && 'hay', r.yell && 'stampede'].filter(Boolean);
+    if (powerups.capLeft() >= cards.reduce((a, id) => a + (powerups.fx(id)?.worth ?? Infinity), 0)) return cards.every((id) => powerups.allow(powerups.fx(id).worth, id));
+    delete r.hay;
+    delete r.yell;
+    delete r.cape;
+    Object.assign(r, goatCards());
+    leadOut();
+    reprice();
+    render();
+    return false;
+  }
+  /** 🌾 The bale's by your goat's stall till they're off. */
+  function setBale() {
+    const lane = track && ready && phase === 'bet' ? field.findIndex((r) => r.you && r.hay) : -1;
+    if (lane === baleOn) return;
+    bale?.();
+    bale = null;
+    baleOn = lane;
+    if (lane < 0) return;
+    props ??= new CardRoom(track);
+    bale = props.swarm('haybale', {
+      n: 1,
+      path(i, t, o) {
+        const g = track?.goats[lane]?.root.position;
+        if (!g) return void o.scale.setScalar(0);
+        o.position.set(g.x + 0.95, 0.3, g.z);
+        o.rotation.y = 0.5;
+        o.scale.setScalar(0.55);
+      },
+    });
+  }
+  // (kept one with your goat already at the gate? On it goes, and your bets are off: the odds aren't the same any more)
+  powerups.onPick(({ card }) => {
+    if (!['hay', 'stampede'].includes(card.id) || !el || phase !== 'bet' || !entered || room) return;
+    const r = field[mine()];
+    if (!r) return;
+    Object.assign(r, goatCards());
+    if (bets.size) toast("🃏 Your goat's got something new, so the bookie's giving your bets back and doing its odds again.");
+    bets = new Map();
+    if (ready) leadOut();
+    else stale = true;
+    reprice();
+    render();
+  });
+
   function drawField() {
     const old = field;
     if (room) {
@@ -271,7 +345,7 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
       for (const k of [...bets.keys()]) if (old[k.split(':')[0]]?.name !== field[k.split(':')[0]].name) bets.delete(k);
     } else {
       const g = entered ? goat.get() : null;
-      field = makeField(g ? { ...goatRunner(g), wear: g.wear } : null).map((r) => (r.you ? r : { ...r, wear: pick(RACE_WEAR) }));
+      field = makeField(g ? { ...goatRunner(g), wear: g.wear, ...goatCards() } : null).map((r) => (r.you ? r : { ...r, wear: pick(RACE_WEAR) }));
       bets = new Map();
     }
   }
@@ -442,10 +516,9 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     if (scratch && g) scratch.textContent = room ? (entered ? `🐐 Take ${g.name} out` : `🏁 Race ${g.name} vs friends · ${money(ENTRY)}`) : entered ? `🐐 Scratch ${g.name}` : `🐐 Enter ${g.name} · ${money(ENTRY)}`;
   }
   /** 📺 The big screen's tote board, under the commentator: the field and its odds before a race, the
-   *  running order during it (redrawn twice a second at most), the placings after. */
+   *  running order during it (looked at twice a second or so), the placings after. */
   function tote(now = false) {
-    const box = $('.gt-tote');
-    if (!box || !inCasino() || (!now && performance.now() < toteT)) return;
+    if (!track || (!now && performance.now() < toteT)) return;
     toteT = performance.now() + 400;
     let head;
     let rows;
@@ -459,13 +532,7 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
       head = done ? '🏆 Result' : countdown > 0 ? "🏁 They're under starter's orders" : '📺 Running order';
       rows = [...race.order, ...rest].map((i, k) => [i, done && k < 3 ? ['🥇', '🥈', '🥉'][k] : ORD[k]]);
     }
-    const key = head + rows.join('|');
-    if (key === toteKey) return;
-    toteKey = key;
-    box.innerHTML = `<div class="gt-thead"></div>${rows.map(([i, right]) => `<div class="gt-trow${field[i]?.you ? ' you' : ''}"><i class="gt-sw" style="background:${field[i]?.color}">${i + 1}</i><b></b><em>${right}</em></div>`).join('')}`;
-    // (goat names are text, never HTML)
-    box.querySelector('.gt-thead').textContent = head;
-    box.querySelectorAll('.gt-trow b').forEach((n, k) => (n.textContent = field[rows[k][0]]?.name || '?'));
+    track.screen.set({ head, rows: rows.map(([i, right]) => ({ n: i + 1, right, name: nameOf(i), color: field[i]?.color || '#fff', you: !!field[i]?.you })) });
   }
 
   const left = () => Math.max(0, Math.ceil((endsAt - performance.now()) / 1000));
@@ -481,6 +548,7 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     if (!s) return toast('🏁 Bet on a goat, or enter your own. The goats do not run for free. Well, they do. You do not watch for free.');
     if (s > getBalance()) return toast("You can't bet chips you don't have. Not even on a goat.");
     if (entered && refuses(goat.get())) return toast(`😤 ${goat.get().name} has changed its mind. Scratch it, or sort it out.`);
+    if (!bookCards()) return toast("🃏 The cards have paid all they may today, so the bookie's doing your goat's odds again. Two seconds.");
     paid = true;
     adjust(-s);
     shared = false;
@@ -545,6 +613,7 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     const board = up && view3d?.pins?.find((p) => p.sel === '.gt-board');
     if (board?.body) board.body.visible = false;
     if (phase === 'race') tote();
+    setBale();
     if (phase === 'bet' && room) {
       const b = $('.gt-go');
       if (b && b.textContent !== startText()) b.textContent = startText();
@@ -570,6 +639,12 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
       }
       say(line(e.type, e.i, e.j));
       track.cheer = 1.5;
+      if (e.type === 'hay') {
+        acted('hay', { line: 'Straight past the ribbon', from: onGoat(e.i) });
+        const at = track.over(e.i, 1.5);
+        if (at) props?.pop('haybale', { at: at.clone().add({ x: 0.9, y: 0.2, z: 0 }), from: at, size: 0.55, secs: 2.2 });
+        [523, 659, 784, 1047].forEach((f, i) => sound.blip(f, 0.12, 'triangle', 0.08, i * 0.07));
+      }
       if (e.type === 'butt') {
         track.butt(e.i, e.j);
         sound.boom?.(0.25, 0.5);
@@ -608,6 +683,17 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     if (!entered || !cheer(race)) return;
     cheersUsed++;
     track.cheer = 1;
+    const i = mine();
+    if (field[i].yell) {
+      // 🐐 Stampede: it hears you twice as well
+      track.stampede(i);
+      if (cheersUsed === 1) {
+        acted('stampede', { line: 'It heard you. Twice', from: onGoat(i) });
+        say(line('stampede', i), 2200);
+      }
+      sound.boom?.(0.35, 0.9);
+      for (let k = 0; k < 8; k++) sound.blip(70 + (k % 2) * 18, 0.09, 'sine', 0.16, 0.05 + k * 0.09); // hooves
+    }
     goat.bleat(1.3);
     [880, 1175].forEach((f, i) => sound.blip(f, 0.1, 'square', 0.06, i * 0.07));
     banner('📣 GO GO GO!', 'win');
@@ -806,22 +892,19 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     if (el && inside()) greet();
   }
 
-  function fitTop() {
-    if (el && !inCasino()) el.style.top = `${Math.max(0, document.querySelector('.topbar')?.getBoundingClientRect().bottom || 0)}px`;
-  }
-
-  /** Build the track. In the casino that's when you come near the archway (or the browser's idle):
+  /** Build the track. In the casino that's behind the loading curtain (or as you come near the archway):
    *  it goes up a bit at a time between frames (bitByBit), stays built, and you walk in; on its own
    *  it's a screen of its own, built and opened round you there and then. */
   function open({ enterGoat = false } = {}) {
     if (el) return enterGoat && want({ enterGoat });
     el = document.createElement('div');
     el.className = 'gt-room';
-    // (the big screen: the big moments over the commentator's last line)
+    // (.gt-screen: the big moments and the commentator, floating over a derby on its own. In the casino
+    // they're on the big screen across the track, painted on it, and this is just for screen readers)
     el.innerHTML = `
       <div class="gt-stage"></div>
       <div class="gt-title"><b>🏁 GOAT DERBY</b><small>Parking lot B · unsanctioned since forever</small></div>
-      <div class="gt-screen"><div class="gt-banner"></div><div class="gt-say" role="status"></div><div class="gt-tote"></div></div>
+      <div class="gt-screen"><div class="gt-banner"></div><div class="gt-say" role="status"></div></div>
       <div class="gt-board"></div>
       <div class="gt-bottom">
         <div class="gt-bar">
@@ -838,7 +921,6 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     race = null;
     ready = false;
     lining = false;
-    toteKey = '';
     if (enterGoat) wanted = { enterGoat };
     drawField();
     reprice(); // (the bookie gets going on the odds while the lot goes up)
@@ -855,7 +937,33 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
       while (!it.next().done);
       return built();
     }
-    bitByBit(it, () => track === t && !!el, built);
+    // Behind the curtain it goes up as fast as it can without holding anybody up, and it's opened with
+    // everybody in it. Curtain's up already? It opens as soon as there's a track with goats on it, and
+    // the crowd's let in when they're ready (goat3d.js people())
+    let standing = false; // the place and the goats are there
+    let rush = false; // the curtain's only waiting for us now
+    let up;
+    const wait = new Promise((res) => (up = res));
+    t.goingUp = () => ((rush = true), wait);
+    const enough = () => {
+      if (!standing || t.opened || behindCurtain()) return;
+      t.opened = true;
+      built();
+    };
+    bitByBit(
+      it,
+      () => track === t && !!el,
+      () => {
+        standing = true;
+        if (!t.opened) (t.opened = true), built();
+        t.goingUp = null;
+        up();
+      },
+      {
+        hurry: () => (behindCurtain() ? (rush ? 16 : 9) : t.wing?.bound || t.wing?.inside ? 6 : 0),
+        said: (v) => (v === OPEN && (standing = true), enough()),
+      }
+    );
   }
 
   /** The lot's all there: its consoles, its walls, its sums, and it's in the casino. */
@@ -881,14 +989,12 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
       quit: () => {},
       quitSay: 'the goats run on without you',
       state: () => `${phase}|${race ? Math.floor(race.t * 2) : 0}`,
-      // all down on the counter, below where you look at the track (the odds propped up past your chips),
-      // and the big screen straight across it: nothing of it in the way of the goats, or of the casino's
-      // own bars and cards round the edge of your view
+      // all down on the counter, below where you look at the track (the odds propped up past your chips):
+      // nothing of it in the way of the goats, or of the casino's own bars and cards round the edge of
+      // your view. (The big screen's no console: it's painted, derbylot3d.js BigScreen)
       panels: [
         { sel: '.gt-board', at: DERBY.board, world: true, width: 0.54, px: 330, tilt: 1.05, seated: true, stand: false, glow: 0xb8f07a },
         { sel: '.gt-bottom', at: DERBY.bar, world: true, width: 0.74, px: 640, tilt: 1.05, seated: true, stand: false, glow: 0xb8f07a },
-        // the big screen across the track: the big moments, over the commentator (its name's painted on it)
-        { sel: '.gt-screen', at: DERBY.screen, world: true, width: 4, px: 480, tilt: 0, stand: false, glow: 0xb8f07a },
       ],
     });
     render();
@@ -896,15 +1002,12 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
       say(pick(SAY.intro)); // (something on the big screen before anybody's out there)
       // (in the room's own clothes before it's in the page: no flash of a screen over the casino)
       document.body.appendChild(el);
-      fitScreen($('.gt-say'), 19, 13); // (measured now it's in the page)
       if (!held) track.resume(); // drawn from now on (its shaders compiled first: world.js warm())
     }
     requestAnimationFrame(() => el?.classList.add('on'));
     if (!inCasino()) {
       // on its own: a screen over everything, opened round you
       track.resume();
-      fitTop();
-      addEventListener('resize', fitTop);
       onOpen?.();
       greet();
     }
@@ -925,6 +1028,9 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     track = null; // (and a lot still going up stops going up: bitByBit)
     ready = false;
     lining = false;
+    bale?.();
+    bale = props = null;
+    baleOn = -1;
     view3d?.dispose();
     view3d = null;
     oddsJob++; // (whatever the bookie's still working on, nobody's waiting for it)
@@ -936,7 +1042,6 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     wasInside = false;
     timers.forEach(clearTimeout);
     timers = [];
-    removeEventListener('resize', fitTop);
     dying.classList.remove('on');
     setTimeout(() => {
       t?.dispose();
@@ -946,7 +1051,34 @@ export function createDerby({ sound, toast, getBalance, adjust, goat, gf, dave, 
     }, 350);
   }
 
+  // 🧪 from the console (main.js hangs it on casino.derby): .field, .odds, .race; and with your goat in a
+  // race, .lead() puts it in front, just before the ribbon somebody's bound to stop and eat. .screen:
+  // what's on the big screen
+  const test = {
+    get field() {
+      return field.map((r) => ({ ...r }));
+    },
+    get odds() {
+      return odds;
+    },
+    get race() {
+      return race;
+    },
+    get screen() {
+      return track && { ...track.screen.on };
+    },
+    lead() {
+      const r = race?.runners[mine()];
+      if (!r || shared || phase !== 'race') return 'enter your goat and start a race of your own first';
+      for (const o of race.runners) o.x = Math.min(o.x, TRACK - 12);
+      r.x = TRACK - 9;
+      race.ribbon = true;
+      return `${r.name} is in front`;
+    },
+  };
+
   return {
+    test,
     open,
     close,
     key,

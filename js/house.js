@@ -46,36 +46,26 @@ const BOARD = [
 const ENVELOPE = ['pockets the envelope without blinking ✅', 'counts it under the table ✅', '"I have always believed in you." ✅'];
 
 /**
- * @param stage      where the takeover card sits (over the roulette table)
  * @param take(amount, to) / give(amount, from)  chips off your rack and back (false: mid-spin or broke)
+ * @param sign(name, sub)  what the big sign on the gallery, over the way in, says (fixtures3d.js)
  * @param isIdle(ignorePhone)  nothing else is going on at the table
  * @param phone()    the phone, once there is one
  * @param waiter     the drinks waiter: staff(onDuty, box)
  * @param setFelt(style), baseFelt()  the roulette felt, and what it would be without you (the perks)
  * @param dave       here() → he's at the table
  */
-export function createHouse({ store, sound, toast, stage, getBalance, take, give, isIdle, phone, waiter, setFelt, baseFelt, dave }) {
+export function createHouse({ store, sound, toast, sign, getBalance, take, give, isIdle, phone, waiter, setFelt, baseFelt, dave }) {
   const state = { shares: 0, edge: 'standard', name: '', felt: 'classic', fired: {}, ever: false, mins: 0, next: nextRaid(), paid: 0, owed: 0, ...store.get('fr.house', {}) };
   const save = () => store.set('fr.house', state);
   const owner = () => state.shares >= OWN;
   const banned = (id) => owner() && !!state.fired[id];
   const refresh = () => phone()?.refresh('house');
-  const brand = document.querySelector('.brand-name');
-  const brandHtml = brand?.innerHTML;
-  const brandPoint = () => {
-    const r = brand?.getBoundingClientRect();
-    return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 80, y: 30 };
-  };
+  // (where the money comes from and goes to: up by the sign, more or less)
+  const brandPoint = () => ({ x: innerWidth * 0.5, y: innerHeight * 0.3 });
 
   // ---------- 🪧 everything an owner changes (and Preston changes back) ----------
   function apply() {
-    if (brand) {
-      if (owner() && state.name) {
-        const em = document.createElement('em');
-        em.textContent = 'Under New Management';
-        brand.replaceChildren(state.name + ' ', em); // text, never HTML
-      } else brand.innerHTML = brandHtml;
-    }
+    owner() && state.name ? sign?.(state.name, 'Under New Management') : sign?.('Super Jackpot Roulette', 'Win Extra Big');
     felt();
     waiter.staff(!banned('waiter'));
   }
@@ -153,15 +143,14 @@ export function createHouse({ store, sound, toast, stage, getBalance, take, give
   function takeover() {
     if (card || !owner()) return;
     picks = ['gift', 'gift', 'gift'];
-    card = document.createElement('div');
-    card.className = 'gf-talk rival-talk house-talk';
-    card.addEventListener('click', (e) => {
-      const b = e.target.closest('[data-ht]');
-      if (b && !b.disabled) answer(b.dataset.ht);
-    });
-    stage.appendChild(card);
+    // 🦈 he's on your phone: it's business (📱 🏛️ The House, with a mark on it till you've answered)
+    card = { innerHTML: '' };
     ask();
     for (let i = 0; i < 3; i++) sound.blip(220 - i * 30, 0.25, 'sawtooth', 0.05, i * 0.22); // the Jaws bit
+    phone()?.buzz();
+    toast('🦈 HOSTILE TAKEOVER! Preston wants your casino. Answer him: 📱 → 🏛️ The House.');
+    phone()?.badge();
+    refresh();
     emit('house', { type: 'takeover' });
   }
   function ask() {
@@ -189,6 +178,7 @@ export function createHouse({ store, sound, toast, stage, getBalance, take, give
           </div>
         </div>`).join('')}
       <div class="gf-lines"><button type="button" class="btn gold" data-ht="vote"${getBalance() < cost ? ' disabled' : ''}>🗳️ Vote${cost ? `: ${money(cost)} in envelopes` : ' (free, and risky)'}</button></div>`;
+    refresh();
   }
 
   function answer(a) {
@@ -232,8 +222,9 @@ export function createHouse({ store, sound, toast, stage, getBalance, take, give
     refresh();
   }
   function closeCard() {
-    card?.remove();
     card = null;
+    phone()?.badge();
+    refresh();
   }
 
   // ---------- 📱 the app ----------
@@ -267,6 +258,7 @@ export function createHouse({ store, sound, toast, stage, getBalance, take, give
   }
 
   function click(b) {
+    if (b.dataset.ht) return card && answer(b.dataset.ht), true;
     const a = b.dataset.hs;
     if (!a) return false;
     const [kind, id] = a.split(':');
@@ -307,8 +299,9 @@ export function createHouse({ store, sound, toast, stage, getBalance, take, give
     id: 'house',
     label: 'The House',
     emoji: '🏛️',
+    dot: () => !!card, // (Preston's waiting for an answer)
     html: (header) => `${header('🏛️ The House', owner() ? `You own ${state.name || 'Club Jackpot'}` : 'Club Jackpot, Inc. · for sale, 1% at a time')}
-      <div class="ph-scroll stk">${shopHtml()}${owner() ? ownerHtml() : ''}</div>`,
+      <div class="ph-scroll stk">${card ? `<div class="ht-app">${card.innerHTML}</div>` : ''}${shopHtml()}${owner() ? ownerHtml() : ''}</div>`,
     click,
   };
 

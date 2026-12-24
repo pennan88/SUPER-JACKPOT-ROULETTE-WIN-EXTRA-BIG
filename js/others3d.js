@@ -13,7 +13,8 @@
 // A room that has more stools than yours lends them one (room.guestSeat(id) → { at, face, behind,
 // free } in the room's units, or null; room.guestGone(id): they got up. blackjack.js does: its table
 // is the room's, dealt by the room server, so there it's the stool they're really on), and
-// anywhere else, if you're both on the one spot, they're drawn a step to the side: never inside you.
+// anywhere else, if you're both on the one spot (you both start at the same end of the roulette
+// table), they're drawn a step to the side: never inside you (floorplan.js stepAside, and inMe here).
 //
 // 👯 One seat, one person: a room with the one seat (Dragon Rush's stool, the end of the pong table,
 // the bull) is a friend's while they're on it, so yours says so (wing.takenBy: their name; world.js
@@ -34,12 +35,16 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { disposeAvatar } from './avatar.js';
 import { EYE_H, FLOOR, allWings, doorway, frameHooks, toWorld, wingAt, wingById, world } from './world.js';
-import { figure, pose, knockOver, AV_EYE, AV_SOLE, AV_K } from './you3d.js';
-import { buildRevolver } from './brawl.js';
-import { DEAD_MS } from './brawl-math.js';
-import { ROULETTE, machines, slotStools } from './floorplan.js';
+import { figure, pose, knockOver, jog, view, AV_EYE, AV_SOLE, AV_K } from './you3d.js';
+import { buildRevolver, GUN_SIZE } from './brawl.js';
+import { Fighter, IMPACT, comboMove } from './hands3d.js';
+import { whenCompiled } from './compile.js';
+import { on } from './events.js';
+import { bystander, carryOn, headTo, nearest, notice, watching } from './gaze.js';
+import { DEAD_MS, PUNCH_S, sideOf, thrown } from './brawl-math.js';
+import { gawp, reel } from './drunk-math.js';
+import { ROULETTE, HANGOUTS, FRIENDS_BANK, machines, slotStools, goRound, pushOut, stepAside } from './floorplan.js';
 
-const JAB = 0.32; // s: a punch out and back
 const SAT = 1; // pos[4]: on a game's stool
 const AT_SPOT = 2; // pos[4]: stood at a game's spot (the end of the pong table)
 
@@ -54,23 +59,11 @@ const SLOT_SEATS = (() => {
   const stools = slotStools();
   return machines()
     .map((m, i) => ({ ...m, stool: stools[i] }))
-    .filter((m) => m.bank === 'se');
+    .filter((m) => m.bank === FRIENDS_BANK);
 })();
 // 🐂 at Ol' Payout's rail across from the booth, watching the bull (the ring's own units, rodeo3d.js)
 const RAIL = [3.2, 4.6];
-// 🚶 where a stroll goes: [x, z, then the point they stand looking at]. All clear floor (floorplan.js)
-const HANGOUTS = [
-  [-77, 37, -77, 60], // the bar
-  [-6, -50, -6, -66], // the cashier's cage
-  [-68, -22, -81.7, -36], // the Lucky 7s
-  [48, -47, 48, -62], // the Wild Cherry bank
-  [60, -36, 80, -34], // the jackpot carousel
-  [86, -4, 100, -4], // Dragon Rush, through its archway
-  [22, 47, 22, 60], // the beer pong
-  [-45, 47, -45, 60], // the blackjack room
-  [-86, 2, -100, 0], // Ol' Payout
-  [-22, 27, 0, 8], // the wheel, over somebody's shoulder
-];
+// 🚶 where a stroll goes: floorplan.js HANGOUTS ([x, z, then the point they stand looking at])
 const STROLL_V = 12; // a walk, not a run: hall units a second (about 1.3 m/s)
 const TAG_FAR = 60; // a regular's name over their head, from no further off than this (hall units)
 // (an older room server doesn't say bot: then it's a player with no pos and a 🤖 in their name)
@@ -149,7 +142,9 @@ function alike(o) {
 // (also the people in the rooms: Ol' Payout's operator and rider. extra: more parts that move on
 // their own, like a head that looks about)
 export function sew(a, extra = []) {
-  const parts = [...BONES(a), ...extra];
+  // (a real person, body3d.js, is one mesh already. Only what's loose on them is left to sew: the
+  // lenses of their glasses, the drink in their hand, which goes its own way and stays upright)
+  const parts = [...new Set([...BONES(a), ...(a.person ? [a.head, a.held3].filter((o) => o?.visible) : []), ...extra])];
   const moving = new Set(parts);
   const before = new Set();
   a.root.traverse((o) => o.material && before.add(o.material));
@@ -277,6 +272,17 @@ export function sew(a, extra = []) {
   for (const m of before) if (!after.has(m)) m.dispose();
 }
 
+// 🫥 your eyes, inside somebody's head or chest (they walked straight through you, or got out of a taxi on
+// top of you): from in there it's all teeth and eyeballs, so they're not drawn till you're out again
+const IN = 0.62, OUT = 0.75; // (avatar units, off the line from their belly to the top of their head)
+const inside = new THREE.Vector3();
+const turned = new THREE.Quaternion();
+function inMe(root, cam, was) {
+  inside.copy(cam).sub(root.position).applyQuaternion(turned.copy(root.quaternion).invert()).divideScalar(AV_K);
+  inside.y -= THREE.MathUtils.clamp(inside.y, 0.3, AV_EYE + 0.1);
+  return inside.length() < (was ? OUT : IN);
+}
+
 /** Where you are, for everybody else's screen (online.js sends it): { pos, look }. */
 export function whereAmI(look) {
   const W = world();
@@ -354,10 +360,13 @@ export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
     const p = people.get(id);
     if (!p) return;
     unseat(p, id);
-    W.scene.remove(p.a.root, p.tag);
-    disposeAvatar(p.a);
-    p.tag.material.map.dispose();
-    p.tag.material.dispose();
+    p.gun?.removeFromParent(); // (there's only the one gun: brawl.js)
+    disposeAvatar(p.a); // (while they're in the room: it may be the room that's compiling)
+    W.scene.remove(p.tag);
+    whenCompiled(p.tag, () => {
+      p.tag.material.map.dispose();
+      p.tag.material.dispose();
+    });
     people.delete(id);
   }
 
@@ -367,7 +376,7 @@ export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
     const a = figure(o.look || undefined);
     sew(a);
     const tag = nameTag(o.name || 'Somebody', colorOf(o.id));
-    const p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: (o.pos?.[3] ?? 0) + Math.PI, phase: 0, sit: 0, guest: null, fall: 0, knock: null, gun: null, ready: false, walk: null, rest: null, restWing: null, swing: o.swing, jab: 9 };
+    const p = { a, tag, lookKey: JSON.stringify(o.look || {}), lookRef: o.look, name: o.name, at: null, rot: (o.pos?.[3] ?? 0) + Math.PI, phase: 0, run: 0, sit: 0, guest: null, drunk: 0, bot: false, gawp: { on: 0, x: 0, y: 0 }, eyes: bystander(), fall: 0, knock: null, gun: null, ready: false, walk: null, rest: null, restWing: null, swing: o.swing, fist: new Fighter(a), owed: 0, early: 0, wait: 0, combo: 0, block: false, aside: null, inMe: false };
     a.root.visible = tag.visible = false;
     W.scene.add(a.root, tag);
     const go = () => (p.ready = true);
@@ -458,13 +467,32 @@ export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
     return back ? Math.atan2(a.x - b.x, a.z - b.z) : Math.atan2(b.x - a.x, b.z - a.z);
   }
 
+  let cheerTill = 0, cheerFor = 0; // 🃏 (performance.now(); ms) they're cheering you on
+  on('levelshow', ({ phase, secs }) => {
+    if (phase === 'cheer') (cheerFor = secs * 1000), (cheerTill = performance.now() + cheerFor);
+    // 👀 (the 🤖 regulars look round when your lights go down. A friend's head says where the friend's looking: hands off)
+    const near = [...people.values()].filter((p) => p.bot && p.a.root.visible);
+    if (phase === 'over') for (const p of near) carryOn(p.eyes);
+    else if (phase === 'dim') for (const p of nearest(near, W.camera.position, 99, (o) => o.a.root.position)) notice(p.eyes, secs);
+  });
+
+  // out of the furniture (somebody stepping aside for you doesn't step into a chair)
+  let things = null; // (the rooms' and the ropes', once a frame at the most)
+  const clear = (q) => {
+    things ??= W.fp.extra?.() ?? [];
+    for (let i = 0; i < 2; i++) pushOut(pushOut(q, things), W.fp.near(q.x, q.z));
+    return q;
+  };
+
   frameHooks.push((dt) => {
+    things = null;
     const seen = new Set();
     const now = performance.now();
     const t = now / 1000;
     const cam = W.camera.position;
     // am I sat (or stood) at a game myself? (then nobody else gets drawn on my spot)
     const myGame = allWings().find((x) => x.seatSpot && x.seat > 0.5);
+    const stood = view.third && !myGame ? W.fp.pos : cam; // (where I'm stood, seen from behind or not)
     const taken = new Map(); // wing → the friend on its one seat
     const me = myId();
     const list = others();
@@ -506,6 +534,7 @@ export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
       let sit = 0;
       let show = true;
       let lentBy = null; // the table lending them a stool
+      let afoot = false; // a friend on their own two feet
       if (bot) {
         const r = rank.get(o.id) ?? 0;
         const wk = o.walk && Number.isFinite(o.walk.seed) && Number.isFinite(o.walk.from) && Number.isFinite(o.walk.ms) && o.walk.ms > 0 ? o.walk : null;
@@ -571,8 +600,10 @@ export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
           target.set(x - fwd.x * 0.3 * AV_K, how === SAT ? y - AV_EYE * AV_K : FLOOR + AV_SOLE * AV_K, z - fwd.z * 0.3 * AV_K);
           rot = yaw + Math.PI;
           sit = how === SAT ? 1 : 0;
-          // the same stool (or spot) as me: a step to their right instead of inside me
-          if (how && myGame && Math.hypot(target.x - cam.x, target.z - cam.z) < EYE_H * 0.45) {
+          // on the very spot I'm on: a step to their right instead of inside me. (The same stool: likewise)
+          afoot = how !== SAT;
+          if (afoot) p.aside = stepAside(target, stood, yaw, p.aside, clear);
+          else if (myGame && Math.hypot(target.x - cam.x, target.z - cam.z) < EYE_H * 0.45) {
             target.x += Math.cos(yaw) * EYE_H * 0.5;
             target.z -= Math.sin(yaw) * EYE_H * 0.5;
           }
@@ -586,6 +617,8 @@ export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
       before.copy(p.at);
       if (p.at.distanceTo(target) > 120 || !p.a.root.visible) p.at.copy(target); // a long way off (a taxi, a teleport), or out of sight: just be there
       else p.at.lerp(target, 1 - Math.exp(-dt * 5));
+      if (afoot) goRound(p.at, stood, target, dt);
+      else p.aside = null;
       let dr = rot - p.rot;
       dr = Math.atan2(Math.sin(dr), Math.cos(dr));
       p.rot += dr * (1 - Math.exp(-dt * 8));
@@ -600,30 +633,54 @@ export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
       r.visible = show && p.ready && (!room || room.drawn) && !(o.game?.g === 'rodeo' && at?.room?.ghost?.ready);
       r.position.copy(p.at);
       r.rotation.y = p.rot;
-      pose(p.a, t + o.id, { walk, phase: p.phase, sit: p.sit });
-      // 🔫 the golden gun in their hand, pointed (brawl.js)
-      if (o.gun && !p.gun) {
-        p.gun = buildRevolver();
-        p.gun.position.set(0, -1.02, 0.08);
-        p.gun.rotation.x = -Math.PI / 2;
-        p.gun.scale.setScalar(0.75);
-        p.a.armR.g.add(p.gun);
+      p.run += (jog(speed) - p.run) * Math.min(1, dt * 4);
+      pose(p.a, t + o.id, { walk, phase: p.phase, sit: p.sit, run: p.run });
+      // 🃏 you've turned over something good (powerups3d.js): one arm up for you
+      const yay = cheerTill - performance.now();
+      if (yay > 0 && !o.block && !o.gun) {
+        const k = Math.min(1, yay / 300, (cheerFor - yay) / 250), up = p.a.armR.g.rotation;
+        up.x += (-2.7 + Math.sin(t * 10 + o.id) * 0.25 - up.x) * k;
       }
-      if (p.gun) p.gun.visible = !!o.gun;
-      if (o.gun && p.sit < 0.5) p.a.armR.g.rotation.x = -1.45;
-      // 👊 they swung (or fired): a jab straight out and back, or the gun kicking up
-      if (o.swing !== p.swing) (p.swing = o.swing), (p.jab = 0);
-      if ((p.jab += dt) < JAB) {
-        const k = Math.sin((p.jab / JAB) * Math.PI);
-        if (o.gun) p.a.armR.g.rotation.x = -1.45 - k * 0.6;
-        else p.a.armR.g.rotation.x = -1.55 * k;
+      // 👊 what they're doing with their hands: the same moves as yours (hands3d.js). They say how many
+      // they've thrown (brawl-math.js: that's which hand, too), twice a second, so a flurry's caught up on
+      // one at a time; one that landed was heard of right away (swung), and isn't thrown again
+      if (o.swing !== p.swing) {
+        const n = p.swing == null ? 0 : thrown(p.swing, o.swing | 0, !!o.gun);
+        p.swing = o.swing | 0;
+        p.owed = Math.min(4, Math.max(0, n - p.early));
+        p.early = Math.max(0, p.early - n);
       }
+      p.block = !!o.block && p.sit < 0.5;
+      if ((p.wait -= dt) < -1.5) p.early = 0;
+      if (p.owed > 0 && p.wait <= 0) {
+        if (o.gun) p.fist.recoil();
+        else throwOne(p, sideOf(p.swing - p.owed + 1));
+        p.owed--;
+        p.wait = PUNCH_S;
+      }
+      // 🔫 the golden gun in their hand (brawl.js)
+      const gun = !!o.gun && p.sit < 0.5;
+      if (gun && !p.gun) (p.gun = buildRevolver()), p.gun.scale.setScalar(GUN_SIZE);
+      p.fist.tick(dt, { pose: p.block ? 'block' : gun ? 'gun' : null, gun: gun ? p.gun : null });
       // 💥 knocked about: a punch rocks them, a bullet (or their own word that they're down) lays them flat
       const kn = p.knock;
       if (kn && (kn.t += dt) > 6) p.knock = null;
       const flat = !!o.down || (kn?.kind === 'shot' && kn.t < DEAD_MS / 1000);
+      p.drunk += ((o.drunk | 0) - p.drunk) * Math.min(1, dt); // 🥴 a few in: they reel about, feet planted
+      reel(r, p.drunk, t, { sole: AV_SOLE * AV_K, walk, sit: p.sit, seed: o.id });
+      p.bot = bot;
+      // …and you, reeling past: the regulars look round, and laugh, or shake their heads at you
+      if (bot && p.a.person) {
+        const g = gawp(p.gawp, p.fall > 0.1 ? 0 : W.fp.woozy?.gone ?? 0, dt, t + o.id * 7, { off: Math.atan2(cam.x - r.position.x, cam.z - r.position.z) - p.rot, far: Math.hypot(cam.x - r.position.x, cam.z - r.position.z) / EYE_H });
+        p.a.head.rotation.set(g.x, g.y, 0);
+        const eyes = watching(p.eyes, dt);
+        if (eyes > 0) headTo(p.a, Math.atan2(cam.x - r.position.x, cam.z - r.position.z) - p.rot, eyes);
+      }
       p.fall += ((flat ? 1 : 0) - p.fall) * Math.min(1, dt * (flat ? 7 : 3));
       knockOver(r, p.fall, kn?.kind === 'punch' ? Math.sin(kn.t * 30) * Math.max(0, 0.5 - kn.t) : 0, AV_K);
+
+      p.inMe = r.visible && inMe(r, cam, p.inMe);
+      if (p.inMe) r.visible = false;
 
       // their name over their head (clear of the tallest hat): the same size across the hall, a bit
       // smaller across a card table. A regular's only near by: far off, they're just somebody playing
@@ -637,19 +694,32 @@ export function startOthers({ others, colorOf, myId = () => 0, route = null }) {
     for (const w of allWings()) w.takenBy = taken.get(w) ?? null;
   });
 
+  /** One punch from them, with that hand. (landed: it's already there, so it starts as good as thrown) */
+  function throwOne(p, side, landed = false) {
+    p.combo = p.wait > -0.6 ? p.combo + 1 : 0;
+    p.side = side;
+    p.fist.punch(side, comboMove(p.combo));
+    if (landed) p.fist.moves[side].t = IMPACT * 0.55;
+  }
+
   return {
     count: () => people.size,
     /** 💥 brawl.js: everybody here you could hit (not the ones already on the carpet, nor anyone you can't see) */
-    targets: () => [...people].filter(([, p]) => p.fall < 0.5 && p.a.root.visible).map(([id, p]) => ({ id, name: p.name || 'Somebody', root: p.a.root, k: AV_K })),
+    targets: () => [...people].filter(([, p]) => p.fall < 0.5 && p.a.root.visible).map(([id, p]) => ({ id, name: p.name || 'Somebody', root: p.a.root, k: AV_K, block: p.block, bot: p.bot })),
     /** …and one of them got hit: show it now, before their own browser says they're down */
     knock(id, kind) {
       const p = people.get(id);
-      if (p) p.knock = { kind, t: 0 };
+      if (p?.block && kind === 'punch') p.fist.thud(); // 🛡️ (on their forearms)
+      else if (p) p.knock = { kind, t: 0 };
     },
     /** …and one of them threw it: swing now (their own word that they did comes half a second later) */
     swung(id) {
       const p = people.get(id);
-      if (p && p.jab > JAB) p.jab = 0;
+      if (!p || p.owed > 0) return;
+      p.early = Math.min(3, p.early + 1);
+      if (p.fist.gun) p.fist.recoil();
+      else throwOne(p, sideOf((p.swing | 0) + p.early), true);
+      p.wait = PUNCH_S;
     },
   };
 }

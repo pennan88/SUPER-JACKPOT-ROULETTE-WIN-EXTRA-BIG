@@ -1,12 +1,19 @@
-// ⚙️ YOUR STYLE, THE STORE, GOALS AND SETTINGS: four apps on your phone. Your 3D character on a
-// turntable, a character editor, a store for hats and bling, and the actual settings (sound, music,
-// Dave, motion).
+// ⚙️ YOUR STYLE, THE STORE, GOALS AND SETTINGS: four apps on your phone, and everything there is to
+// know about your look: what you wear, what you own, what you're trying on, the looks you've saved.
+// Dressing up is done in the 👗 boutique (style.js, a room of its own): the Style app shows the way
+// there and changes you between saved looks, the Store sells what isn't worn (ringtones, balls, hotel
+// rooms). Where there's no casino to walk in, the two of them still do the whole job.
 
 import { AvatarStage, BASE, CATALOG, SLOTS, REQUIRED_SLOTS, DEFAULT_LOOK, portrait, portraitAsync } from './avatar.js';
 import { itemLevel } from './levels.js';
+import { allControls } from './controls.js';
 import { emit } from './events.js';
 
 const PHONE_SLOTS = new Set(['phoneSkin', 'wallpaper']);
+/** What goes on your body: the boutique's, not the phone's. */
+export const WORN = ['top', 'hat', 'glasses', 'neck', 'held', 'back', 'tattoo'];
+const BODY_KEYS = ['sex', 'skin', 'hair', 'hairColor', 'facial', 'face', 'build', 'shirt', 'pants', 'shoes', ...WORN];
+export const OUTFITS = 4; // how many looks you can save
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const byId = (id) => CATALOG.find((c) => c.id === id);
@@ -18,9 +25,10 @@ const byId = (id) => CATALOG.find((c) => c.id === id);
  * @param levels    fancier items need a level ({ level(), progress() })
  * @param goals     the Goals app: { html(), input(el), trophies() }
  * @param openApp   (id) => show another phone app
+ * @param boutique  the way to the shop: { go(), blocked() → why not, inside() }, or null where there isn't one
  * @returns app(id) to plug into the phone, plus your look
  */
-export function createSettings({ store, sound, toast, wallet, levels, goals, prefs, openApp, preview: demo = {} }) {
+export function createSettings({ store, sound, toast, wallet, levels, goals, prefs, openApp, boutique = null, preview: demo = {} }) {
   const getBalance = () => wallet.cash();
   let look = { ...DEFAULT_LOOK, ...store.get('fr.look', {}) };
   let owned = new Set(store.get('fr.owned', ['tshirt']));
@@ -31,6 +39,39 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
   };
   const listeners = [];
 
+  // 👗 what you've got on in the boutique without having paid for it, slot → item. (Not saved: walk
+  // out, or reload, and it's back on its hanger)
+  const fitted = new Map();
+  const fitters = [];
+  const refit = () => fitters.forEach((fn) => fn());
+  const wearing = () => (fitted.size ? { ...look, ...Object.fromEntries([...fitted].map(([slot, item]) => [slot, item.id])) } : look);
+  // 🚪 and the looks you've saved: just the body, whatever's on your phone or in your hotel room
+  const outfits = Array.from({ length: OUTFITS }, (_, i) => store.get('fr.outfits', [])?.[i] || null);
+  const bodyOf = (l) => Object.fromEntries(BODY_KEYS.map((k) => [k, l[k] ?? null]));
+  const sameLook = (a, b) => BODY_KEYS.every((k) => (a[k] ?? null) === (b[k] ?? null));
+  const outfitFaces = []; // their pictures, taken when somebody wants to see them
+  function outfitFace(i) {
+    if (!outfits[i]) return Promise.resolve('');
+    return (outfitFaces[i] ??= portraitAsync({ ...DEFAULT_LOOK, ...outfits[i] }).catch(() => ''));
+  }
+  function saveOutfit(i) {
+    outfits[i] = bodyOf(look);
+    outfitFaces[i] = null;
+    store.set('fr.outfits', outfits);
+    refit();
+    redraw();
+  }
+  function wearOutfit(i) {
+    const o = outfits[i];
+    if (!o) return false;
+    const patch = { ...o };
+    for (const slot of WORN) if (patch[slot] && !owned.has(patch[slot])) delete patch[slot];
+    fitted.clear();
+    setLook(patch);
+    redraw();
+    return true;
+  }
+
   // your face, for the Style app's icon. A new look's face is taken in the background (now: there
   // and then, at load): you, built and compiled and photographed all at once, was a tenth of a
   // second of frozen casino as you came round with a new tattoo
@@ -39,10 +80,15 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
   function refreshFace(now = false) {
     const n = ++faceFor;
     if (!now) {
-      portraitAsync(look).then(
-        (url) => n === faceFor && (face = url),
-        () => {} // (no WebGL for portraits: the last face, or the emoji, will do)
-      );
+      // (once you've made your mind up: trying ten hats on is one new face, not ten)
+      setTimeout(function photo() {
+        if (n !== faceFor) return;
+        if (boutique?.inside()) return void setTimeout(photo, 1500); // (you're not done in there)
+        portraitAsync(look).then(
+          (url) => n === faceFor && (face = url),
+          () => {} // (no WebGL for portraits: the last face, or the emoji, will do)
+        );
+      }, 1500);
       return;
     }
     try {
@@ -82,9 +128,11 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
       if (item) demoItem(item);
     }
     look = { ...look, ...patch };
+    for (const slot of Object.keys(patch)) fitted.delete(slot);
     save();
     preview();
     refreshFace();
+    refit();
     listeners.forEach((fn) => fn(look));
     sound.blip(1200, 0.04, 'triangle', 0.07);
   }
@@ -99,7 +147,36 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
       .map(([v, label]) => `<button type="button" class="st-chip${look[key] === v ? ' on' : ''}" data-set="${key}" data-val="${v}">${label}</button>`)
       .join('')}</div>`;
 
+  // the Style app with a boutique to walk to: the way there, and your saved looks
+  function shortcutHtml() {
+    const why = boutique.blocked();
+    const cards = outfits
+      .map((o, i) => {
+        const on = o && sameLook(o, look);
+        return `<div class="st-item st-look${on ? ' owned' : ''}">
+          <button type="button" class="st-try" data-wear="${i}"${o ? '' : ' disabled'}>
+            <span class="st-emoji" data-face="${i}">${o ? '👤' : '·'}</span>
+            <b>Look ${i + 1}</b>
+            <em>${on ? '✓ Wearing it' : o ? 'Tap to change' : 'Nothing saved'}</em>
+          </button>
+          <button type="button" class="btn st-equip${on ? ' worn' : ''}" data-keep="${i}">${o ? 'Save over it' : 'Save this look'}</button>
+        </div>`;
+      })
+      .join('');
+    return `
+      <button type="button" class="btn gold st-go" data-boutique="1">👗 Take me to the boutique</button>
+      <p class="st-note">${why || 'Hair, clothes, hats, tattoos and a mirror: it all happens in there. 🪞'}</p>
+      <h4>Quick change</h4>
+      <div class="st-store">${cards}</div>`;
+  }
+  function putFaces() {
+    host?.querySelectorAll('[data-face]').forEach((el) => {
+      if (outfits[el.dataset.face]) outfitFace(+el.dataset.face).then((url) => url && (el.innerHTML = `<img class="ph-face" src="${url}" alt="">`));
+    });
+  }
+
   function characterHtml() {
+    if (boutique) return shortcutHtml();
     const slotRow = ([slot, label]) => {
       const mine = CATALOG.filter((c) => c.slot === slot && owned.has(c.id));
       const none = REQUIRED_SLOTS.has(slot) ? '' : `<button type="button" class="st-chip${!look[slot] ? ' on' : ''}" data-set="${slot}" data-val="">None</button>`;
@@ -108,6 +185,7 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
         .join('')}${mine.length < CATALOG.filter((c) => c.slot === slot).length ? `<button type="button" class="st-chip st-more" data-goto="store" data-slot="${slot}">🛍️ More…</button>` : ''}</div>`;
     };
     return `
+      <h4>Body <small>(Auto goes by your hair and your beard)</small></h4>${chips('sex', BASE.sex)}
       <h4>Skin</h4>${swatches('skin', BASE.skin)}
       <h4>Hair</h4>${chips('hair', BASE.hair)}
       <h4>Hair colour</h4>${swatches('hairColor', BASE.hairColor)}
@@ -124,9 +202,11 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
   function storeHtml() {
     const bal = getBalance();
     const lvl = levels.level();
-    const items = CATALOG.filter((c) => c.price > 0 && (storeSlot === 'all' || c.slot === storeSlot));
-    const filters = [['all', '✨ All'], ...SLOTS];
-    return `
+    const here = (slot) => !boutique || !WORN.includes(slot); // (clothes are sold where you can try them on)
+    if (!here(storeSlot)) storeSlot = 'all';
+    const items = CATALOG.filter((c) => c.price > 0 && here(c.slot) && (storeSlot === 'all' || c.slot === storeSlot));
+    const filters = [['all', '✨ All'], ...SLOTS.filter(([slot]) => here(slot))];
+    return `${boutique ? '<button type="button" class="btn st-go" data-boutique="1">👗 Clothes, hats and tattoos: in the boutique</button>' : ''}
       <div class="st-chips st-filters">${filters
         .map(([v, label]) => `<button type="button" class="st-chip${storeSlot === v ? ' on' : ''}" data-filter="${v}">${label}</button>`)
         .join('')}</div>
@@ -168,6 +248,8 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
         </label>`
       )
       .join('')}</div>
+      <h4 class="st-keys-h">⌨️ Controls</h4>
+      ${allControls().map((c) => `<details class="st-keys"${c.title.includes('floor') ? ' open' : ''}><summary>${c.title}</summary><dl>${c.rows.map(([k, what]) => `<dt>${k}</dt><dd>${what}</dd>`).join('')}</dl></details>`).join('')}
       <p class="st-note">Your character and everything you've bought are saved in this browser.</p>`;
   }
 
@@ -189,6 +271,7 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
     body.scrollTop = top;
     const bar = host.querySelector('.sa-bar');
     if (bar) bar.innerHTML = barHtml();
+    putFaces();
   }
 
   // ---------- plugging into the phone ----------
@@ -206,6 +289,7 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
       mount(v) {
         host = v;
         tab = id;
+        putFaces();
         const box = v.querySelector('.sa-stage');
         if (!box) return;
         stage = new AvatarStage(box, look);
@@ -235,6 +319,27 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
     app('settings', { label: 'Settings', emoji: '⚙️', title: 'Settings', dock: true }),
   ];
 
+  // ---------- buying ----------
+  const no = (msg) => {
+    sound.blip(160, 0.2, 'sawtooth', 0.1);
+    toast(msg);
+    return false;
+  };
+  /** Pay for it and put it on: true, or false and a toast that says why not. */
+  function buy(item) {
+    if (owned.has(item.id)) return true;
+    if (levels.level() < itemLevel(item)) return no(`🔒 ${item.name} unlocks at level ${itemLevel(item)}. You're level ${levels.level()}: keep betting!`);
+    if (getBalance() < item.price) return no(`👛 ${item.name} costs ${money(item.price)}. Your wallet has ${money(getBalance())}. Cash out some chips in the 🏦 Bank first.`);
+    wallet.spend(item.price);
+    owned.add(item.id);
+    emit('buy', { item });
+    trying = null;
+    sound.cash();
+    setLook({ [item.slot]: item.id });
+    toast(`🛍️ ${item.emoji} ${item.name} bought and equipped! (-${money(item.price)})`);
+    return true;
+  }
+
   // ---------- taps ----------
   function click(t) {
     if (t.dataset.prefOpt) {
@@ -243,6 +348,14 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
       redraw();
     } else if (tab === 'goals' && goals.input(t)) {
       redraw();
+    } else if (t.dataset.boutique) {
+      boutique.go();
+    } else if (t.dataset.wear) {
+      wearOutfit(+t.dataset.wear);
+    } else if (t.dataset.keep) {
+      saveOutfit(+t.dataset.keep);
+      sound.blip(1200, 0.05, 'triangle', 0.08);
+      toast(`👗 Saved as look ${+t.dataset.keep + 1}.`);
     } else if (t.dataset.set) {
       setLook({ [t.dataset.set]: t.dataset.val || null });
       redraw();
@@ -271,25 +384,7 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
       setLook({ [item.slot]: look[item.slot] === item.id && !REQUIRED_SLOTS.has(item.slot) ? null : item.id });
       redraw();
     } else if (t.dataset.buy) {
-      const item = byId(t.dataset.buy);
-      if (levels.level() < itemLevel(item)) {
-        sound.blip(160, 0.2, 'sawtooth', 0.1);
-        toast(`🔒 ${item.name} unlocks at level ${itemLevel(item)}. You're level ${levels.level()}: keep betting!`);
-        return true;
-      }
-      if (getBalance() < item.price) {
-        sound.blip(160, 0.2, 'sawtooth', 0.1);
-        toast(`👛 ${item.name} costs ${money(item.price)}. Your wallet has ${money(getBalance())}. Cash out some chips in the 🏦 Bank first.`);
-        return true;
-      }
-      wallet.spend(item.price);
-      owned.add(item.id);
-      emit('buy', { item });
-      trying = null;
-      sound.cash();
-      setLook({ [item.slot]: item.id });
-      toast(`🛍️ ${item.emoji} ${item.name} bought and equipped! (-${money(item.price)})`);
-      redraw();
+      if (buy(byId(t.dataset.buy))) redraw();
     } else return false;
     return true;
   }
@@ -307,6 +402,45 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
     app: (id) => apps.find((a) => a.id === id),
     look: () => look,
     owns: (id) => owned.has(id),
+    // ---------- 👗 for the boutique (style.js) ----------
+    /** what's on your body right now: your look, and what you're trying on over it */
+    wearing,
+    /** change something that's yours, or free */
+    set: (patch) => (setLook(patch), redraw()),
+    /** try something on without paying (again: off) → is it on? */
+    fit(item) {
+      const on = fitted.get(item.slot) !== item;
+      if (on) fitted.set(item.slot, item);
+      else fitted.delete(item.slot);
+      refit();
+      return on;
+    },
+    /** what you've got on and haven't paid for */
+    basket: () => [...fitted.values()],
+    /** …and what the till makes of that: { due: what you can have, locked: what your level's too low for, total } */
+    bill() {
+      const lvl = levels.level();
+      const due = [...fitted.values()].filter((c) => lvl >= itemLevel(c));
+      return { due, locked: [...fitted.values()].filter((c) => !due.includes(c)), total: due.reduce((n, c) => n + c.price, 0) };
+    },
+    /** all of it back on its hangers → how many things that was */
+    putBack() {
+      const n = fitted.size;
+      fitted.clear();
+      if (n) refit();
+      return n;
+    },
+    buy: (item) => {
+      const ok = buy(item);
+      if (ok) redraw();
+      return ok;
+    },
+    outfits: () => outfits,
+    outfitFace,
+    saveOutfit,
+    wearOutfit,
+    /** fn() whenever what's on your body, or saved, changes: bought, tried on or taken off */
+    onFit: (fn) => fitters.push(fn),
     /** free, and put on (the mystery tattoo you wake up with) */
     give(id) {
       owned.add(id);
@@ -318,9 +452,12 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
       if (owned.has(id)) return false;
       owned.add(id);
       save();
+      refit();
       redraw();
       return true;
     },
+    /** what's in your wallet (the till has it on its display) */
+    cash: getBalance,
     /** wallet or level changed: redraw, keeping your scroll */
     refresh() {
       redraw();

@@ -15,8 +15,11 @@
 import * as THREE from 'three';
 import { DreamScene } from './dream3d.js';
 import { emit } from './events.js';
+import * as powerups from './powerups.js';
+import { paidOut } from './cardfx3d.js';
+import { drawPaper, dreamCross, tagAt, bigCard } from './paper3d.js';
 import { frameHooks, takeScreen, primeWorld, getRenderer, world, wingById, allWings } from './world.js';
-import { DREAM_S, RED, prizeFor, stakeFor, capped, pocketAt } from './dream-math.js';
+import { DREAM_S, RED, PRIZE_CAP, prizeFor, stakeFor, capped, oddsFor, pocketAt } from './dream-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const today = () => new Date().toDateString();
@@ -45,14 +48,17 @@ const HOLD = () => {}; // the white's up: nothing drawn, nothing moves
  * @param give      (amount, from) => void: dream money, flown to your rack once you're up
  * @param look      () => your character (the waiter borrows your face shape, it's a dream)
  */
-export function createDream({ store, sound, music, toast, booze, hangover, give, isIdle, look }) {
+export function createDream({ store, sound, toast, booze, hangover, give, isIdle, look }) {
   let el = null;
   let scene = null;
   let phase = 'off'; // warp | fall | play | end | waking
   let left = 0;
+  let clock = -1; // …as it says on its tag
   let drone = 0;
   let offerTimer = 0;
   let prize = 0; // tonight's dream money, paid once you're out of the hotel room
+  let more = 0; // 🌀 …how much of that's your card's doing
+  let lucid = false; // …and whether it had a say at all
   let closed = false; // your eyes are shut (the iris has closed on the casino)
   let compiled = false; // the dream's shaders are ready
   let warpHook = null;
@@ -162,12 +168,16 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
     document[add]('pointerlockchange', onLock);
   }
 
-  // ---------- 🖥️ the little that's on the glass (the rest is in the dream) ----------
+  // ---------- 🏷️ what there is to read (tags in the dream itself: paper3d.js) ----------
+  // 🌀 Lucid Dreamer: twice the odds and twice the cap. What's over the usual comes out of what your
+  // cards may still pay today
+  const dreamCap = () => powerups.fx('lucid')?.prize ?? PRIZE_CAP;
+  const extraFor = (n) => prizeFor(n, dreamCap()) - prizeFor(n);
   function hud(n) {
     if (!el || n == null) return;
     const free = store.get('fr.dream', '') !== today();
-    const what = n === 0 ? 'you, but the house: it keeps most of it' : `dream chip ${money(stakeFor(n))} × 35${capped(n) ? ', capped' : ''}`;
-    $('.dm-pocket').innerHTML = `<b>${colour(n)} ${n}</b> <span>${what} · <i>${free ? money(prizeFor(n)) : 'already spent today'}</i></span>`;
+    const what = n === 0 ? 'you, but the house: it keeps most of it' : `dream chip ${money(stakeFor(n))} × ${oddsFor(dreamCap())}${capped(n, dreamCap()) ? ', capped' : ''}`;
+    tagAt('dream-pocket', `<b>${colour(n)} ${n}</b>  ${what} · <em>${free ? money(prizeFor(n) + Math.min(extraFor(n), powerups.capLeft())) : 'already spent today'}</em>`, { y: -0.76, k: 0.04, dream: true });
   }
 
   /** Pass out. Returns false (and you just keep drinking) if anything else is going on. */
@@ -188,18 +198,6 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
     el.className = 'dm';
     el.innerHTML = `
       <div class="dm-stage"></div>
-      <div class="dm-hud">
-        <div class="dm-time"></div>
-        <i class="dm-cross"></i>
-        <div class="dm-bottom">
-          <div class="dm-offer" hidden>🍸 The waiter's brought you a drink. ${touchy ? '<b>Tap him</b>' : '<b>F</b>, or <b>click him</b>,'} to take it</div>
-          <div class="dm-pocket"></div>
-          <div class="dm-hint">${touchy
-            ? 'You are the ball. <b>Left thumb</b> rolls · <b>drag</b> to look · stop in a pocket to settle'
-            : 'You are the ball. <b>WASD</b> roll · <b>mouse</b> looks (click to grab it) · stop in a pocket to settle'}</div>
-        </div>
-        <div class="dm-card" hidden></div>
-      </div>
       <div class="dm-tunnel"><b>…</b></div>
       <div class="dm-white"></div>`;
     document.body.appendChild(el);
@@ -212,7 +210,6 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
     st.addEventListener('pointercancel', onUp);
     st.addEventListener('contextmenu', (e) => e.preventDefault());
     listen(true);
-    music.duck(0.3, 60);
     sound.blip(220, 1.6, 'sine', 0.12);
     sound.blip(110, 2.4, 'sine', 0.12, 0.5);
     requestAnimationFrame(() => el?.classList.add('closing'));
@@ -287,6 +284,7 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
       if (broke) return;
       try {
         s.frame(dt);
+        drawPaper(getRenderer(), s.camera, true); // (what there is to read in a dream: tags, and the crosshair)
       } catch (e) {
         // a nightmare: you wake up instead (once, not a warning every frame)
         broke = true;
@@ -306,7 +304,10 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
   function landed() {
     phase = 'play';
     left = DREAM_S;
+    clock = -1;
     el.classList.add('playing');
+    dreamCross(true);
+    tagAt('dream-hint', touchy ? 'You are the ball. <b>Left thumb</b> rolls · <b>drag</b> to look · stop in a pocket to settle' : 'You are the ball. <b>WASD</b> roll · <b>mouse</b> looks (click to grab it) · stop in a pocket to settle', { y: -0.88, k: 0.032, dream: true });
     sound.blip(180, 0.25, 'sine', 0.15);
     sound.blip(120, 0.3, 'sine', 0.1, 0.12);
     hud(pocketAt(scene.state));
@@ -315,11 +316,10 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
   function tick(dt) {
     if (phase !== 'play') return;
     left -= dt;
-    const t = $('.dm-time');
     const shown = Math.max(0, Math.ceil(left));
-    if (t.textContent !== String(shown)) {
-      t.textContent = shown;
-      t.classList.toggle('low', shown <= 5);
+    if (clock !== shown) {
+      clock = shown;
+      tagAt('dream-time', `⏳ <b>${shown}</b>`, { y: -0.62, k: shown <= 5 ? 0.075 : 0.055, px: 40, dream: true });
       if (shown <= 5 && shown > 0) sound.blip(660, 0.5, 'sine', 0.05);
     }
     const s = scene.state;
@@ -330,11 +330,11 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
   // ---------- 🤵 the waiter, for once ----------
   function offer() {
     if (phase !== 'play') return;
-    $('.dm-offer').hidden = false;
+    tagAt('dream-offer', `🍸 The waiter's brought you a drink. ${touchy ? '<b>Tap him</b>' : '<b>F</b>, or <b>click him</b>,'} to take it`, { y: -0.48, k: 0.036, dream: true });
     sound.clink();
     offerTimer = setTimeout(() => {
       if (!el || phase !== 'play') return;
-      $('.dm-offer').hidden = true;
+      tagAt('dream-offer', '');
       scene.waiterOffers(false);
     }, OFFER_MS);
   }
@@ -352,30 +352,36 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
     keys.clear();
     stick = null;
     scene.steer(0, 0, 0);
-    $('.dm-offer').hidden = true;
-    prize = 0;
-    let line;
+    tagAt('dream-offer', '');
+    prize = more = 0;
+    lucid = false;
+    let card;
     if (n == null) {
-      line = '<h3>🍸 You took the drink.</h3><p>You drank in your sleep. That woke you right up.</p>';
+      card = { head: '🍸 You took the drink.', text: 'You drank in your sleep. That woke you right up.' };
     } else {
       scene.finish(n);
       const free = store.get('fr.dream', '') !== today();
       if (free) {
         prize = prizeFor(n);
+        more = powerups.money(extraFor(n), 'lucid');
+        lucid = extraFor(n) > 0;
+        prize += more;
         store.set('fr.dream', today());
       }
       const how = n === 0
         ? 'You dreamt you were the house. The house keeps most of it.'
-        : `Straight up. ${money(stakeFor(n))} dream chip, paid 35×${capped(n) ? ' (the pit boss capped it)' : ''}.`;
-      line = `<h3>${colour(n)} ${n}${settled ? '' : ' <small>(the dream picked)</small>'}</h3>
-        <p>${how}</p>
-        <b class="dm-prize">${prize ? `+${money(prize)}` : 'Dream money only spends once a day.'}</b>`;
+        : `Straight up. ${money(stakeFor(n))} dream chip, paid ${oddsFor(dreamCap())}×${capped(n, dreamCap()) ? ' (the pit boss capped it)' : ''}.${lucid && more < extraFor(n) ? " Today's card money is all paid out, though." : ''}`;
+      card = {
+        head: `${colour(n)} ${n}${settled ? '' : ' (the dream picked)'}`,
+        text: how,
+        foot: prize ? `+${money(prize)}` : 'Dream money only spends once a day.',
+      };
       sound.cash();
       if (prize) sound.win(1);
     }
-    const card = $('.dm-card');
-    card.innerHTML = line;
-    card.hidden = false;
+    for (const id of ['time', 'pocket', 'hint']) tagAt('dream-' + id, '');
+    dreamCross(false);
+    bigCard('dream', card, { dream: true });
     emit('dream', { pocket: n, prize, settled });
     later(3400, () => el?.classList.add('white'));
     later(4800, wake);
@@ -383,7 +389,8 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
 
   // something broke while the dream was being put together: you just wake up instead
   function bail() {
-    prize = 0;
+    prize = more = 0;
+    lucid = false;
     el?.classList.add('white');
     later(1400, wake);
   }
@@ -391,6 +398,9 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
   function wake() {
     if (!el || phase === 'waking') return;
     phase = 'waking';
+    for (const id of ['time', 'pocket', 'hint', 'offer']) tagAt('dream-' + id, '');
+    dreamCross(false);
+    bigCard('dream', null);
     clearInterval(drone);
     clearTimeout(offerTimer);
     listen(false);
@@ -402,11 +412,11 @@ export function createDream({ store, sound, music, toast, booze, hangover, give,
     takeScreen(HOLD);
     const drinks = booze.count();
     booze.sober(99); // you slept it off. mostly.
-    music.duck(1, 0);
     // the hotel room's put together under the white (hangover-on stays: the morning has it)
     hangover.wakeUpNow({ drinks }, 'left');
     const owed = prize;
-    if (owed) hangover.whenDone(() => (give(owed, { x: innerWidth / 2, y: innerHeight / 2 }), toast(`🌀 Dream money: +${money(owed)}. Nobody can explain it.`)));
+    const [gold, mine] = [more, lucid];
+    if (owed) hangover.whenDone(() => (give(owed, { x: innerWidth / 2, y: innerHeight / 2 }), toast(`🌀 Dream money: +${money(owed)}. Nobody can explain it.`), mine && paidOut('lucid', gold, { line: 'You drove that dream' })));
     const dying = el;
     setTimeout(() => {
       try {

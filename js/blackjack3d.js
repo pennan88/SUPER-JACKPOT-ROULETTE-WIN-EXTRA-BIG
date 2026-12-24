@@ -10,41 +10,46 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Stage3D, texFrom } from './kitchen3d.js';
-import { Kit, materialSet, texture, wallRun, floorAndCeiling, credenza, frame } from './decor3d.js';
-import { buildAvatar, animateAvatar, DEFAULT_LOOK } from './avatar.js';
-import { getRenderer } from './world.js';
+import { Kit, materialSet, finish, CARPET_TILE, wallRun, floorAndCeiling, credenza, frame } from './decor3d.js';
+import { bumpy, tiled, wear } from './roomkit.js';
+import { buildAvatar, animateAvatar, seeThrough, DEFAULT_LOOK } from './avatar.js';
+import { applaud, bystander, carryOn, clapping, headTo, nearest, notice, watching } from './gaze.js';
+import { bringIn, getRenderer } from './world.js';
+import { handedOver, leaveLine, quietTurn, whenCompiled } from './compile.js';
+import * as layout from './felt.js';
 
-const TABLE_Y = -0.42;
+const TABLE_Y = layout.TOP_Y;
 const FLOOR_Y = -1.34; // where everyone's shoes are // the felt (same height as the roulette table, so the casino fits around it)
 const R = 3.7; // the table's curve
 // 🪑 stools round the curve: you and the other players sit (a person here is 0.67 of an avatar)
 export const STOOL_TOP = FLOOR_Y + 0.62;
-const PERSON = 0.666;
 export const MY_STOOL = new THREE.Vector3(0, STOOL_TOP, 2.66);
 // your eyes, sat up on it (head over your hips, not hunched over the rail), looking down ~21°:
 // the rail's console (blackjack.js .bj-bar, at [0, -0.27, 1.8], leaning back 0.95) fits in the
 // bottom of a 62° view with a little to spare, the dealer's head under the top of it
-const SEAT_EYE = new THREE.Vector3(0, STOOL_TOP + 1.95 * PERSON, 2.78);
-const SEAT_LOOK = new THREE.Vector3(0, -0.71, -0.5);
-const BACK_Z = -1.9; // the dealer's straight edge
-export const CARD_W = 0.5;
-export const CARD_H = 0.7;
+// (the numbers are in felt.js, so scripts/check-felt.mjs can see what you see: 1.95 of a person up off the stool)
+const SEAT_EYE = new THREE.Vector3(...layout.EYE);
+const SEAT_LOOK = new THREE.Vector3(...layout.LOOK);
+const BACK_Z = layout.BACK_Z; // the dealer's straight edge
+export const CARD_W = layout.CARD.w;
+export const CARD_H = layout.CARD.h;
 const ROOM = 16; // the room's floor, wall to wall (main.js: its box is -8 … 8)
 const HALL_K = 2.35 / 14.8; // the hall's units in this room's (the casino's eye height is this room's)
 const SHOE = new THREE.Vector3(3.05, TABLE_Y + 0.42, -1.72);
-const DISCARD = new THREE.Vector3(-3.05, TABLE_Y + 0.11, -1.72);
+const DISCARD = new THREE.Vector3(layout.THINGS.discards[0], TABLE_Y + 0.11, BACK_Z + layout.THINGS.discards[1]);
+const LID = TABLE_Y + 0.22; // the top of it
 const UP = new THREE.Vector3(0, 1, 0);
 
 // the five stools (degrees round the table from straight ahead; + is the dealer's left). Anybody sits
 // on any free one: you, a regular, a friend. Same distance out as the middle one, the gold one
-export const SEAT_ANGLES = [82, 60, 0, -60, -82];
+export const SEAT_ANGLES = layout.SEATS;
 const SEAT_R = 4.56;
 const polar = (r, deg, y) => {
   const a = (deg * Math.PI) / 180;
   return new THREE.Vector3(Math.sin(a) * r, y, BACK_Z + Math.cos(a) * r);
 };
-// 🪑 which stool you're on: your cards, bets and eyes are laid out for the middle one, and turned round
-// the dealer's edge to wherever you actually sat (blackjack.js setSeat)
+// 🪑 which stool you're on (blackjack.js setSeat): your eyes are the middle one's, turned round the
+// dealer's edge to wherever you actually sat; your cards and bets have a layout for each (felt.js)
 let MY_DEG = 0;
 const mine = (v) => {
   if (!MY_DEG) return v;
@@ -56,32 +61,37 @@ const mine = (v) => {
 /** The top of the stool at `deg` (room units): where whoever sits there sits. */
 export const stoolAt = (deg) => polar(SEAT_R, deg, STOOL_TOP);
 
-const HAND_X = { 1: [0], 2: [1.25, -1.25], 3: [1.25, 0, -1.25] };
-const handX = (h, n) => (HAND_X[n] || HAND_X[3])[h] ?? 0;
 export const MAX_HANDS = 3;
 
-// where things go on the felt
+// where things go on the felt (which spot's whose: felt.js; `y` up off it)
+const on = ({ x, z }, y = 0) => new THREE.Vector3(x, TABLE_Y + y, BACK_Z + z);
+const lift = (i) => 0.006 + i * 0.002;
 export const SPOTS = {
   dealer: (i) => new THREE.Vector3(-0.55 + i * 0.36, TABLE_Y + 0.006 + i * 0.002, -1.0),
-  hand: (h, n, i) => mine(new THREE.Vector3(handX(h, n) - 0.2 + i * 0.3, TABLE_Y + 0.006 + i * 0.002, 0.55 - i * 0.03)),
-  bet: (h, n) => mine(new THREE.Vector3(handX(h, n), TABLE_Y, 1.35)),
-  // the side bets, either side of your main circle
-  side: (kind) => mine(new THREE.Vector3(kind === 'pairs' ? -0.64 : 0.64, TABLE_Y, 1.08)),
+  hand: (h, n, i) => on(layout.handAt(MY_DEG, h, n, i), lift(i)),
+  bet: (h, n) => on(layout.betAt(MY_DEG, h, n)),
+  pay: (h, n) => on(layout.payAt(MY_DEG, h, n)), // (what a hand won, next to its bet)
+  tag: (h, n, cards) => on(layout.tagAt(MY_DEG, h, n, cards), 0.1), // (the sign with a hand's total)
+  // the side bets, by your main circle (won: where they're paid)
+  side: (kind, won = false) => on(layout.sideAt(MY_DEG, kind, won)),
   myRot: () => (MY_DEG * Math.PI) / 180, // (your cards face you)
+  // by your bet, as you see it from your stool: x to your right, y up, z towards you
+  by: (x, y, z) => on(layout.betAt(MY_DEG, 0, 1)).add(new THREE.Vector3(x, y, z).applyAxisAngle(UP, SPOTS.myRot())),
+  // …and a thing a card's put over the table for a moment (felt.js SHOWS)
+  shows: (name) => mine(new THREE.Vector3(...layout.SHOWS[name])),
   tip: () => new THREE.Vector3(0.55, TABLE_Y, -1.15),
-  // a bot's cards fan out along the curve, turned to face their seat
-  seatCard: (deg, i) => {
-    const a = (deg * Math.PI) / 180;
-    const tangent = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a));
-    return polar(2.35, deg, TABLE_Y + 0.006 + i * 0.002).addScaledVector(tangent, -0.15 + i * 0.28);
-  },
+  // whoever's on the stool at `deg`: their cards, turned to face them, their bet, what it won, their total
+  seatCard: (deg, i) => on(layout.seatCardAt(deg, i), lift(i)),
   seatRot: (deg) => (deg * Math.PI) / 180,
-  seatBet: (deg) => polar(3.25, deg, TABLE_Y),
+  seatBet: (deg) => on(layout.seatBetAt(deg)),
+  seatPay: (deg) => on(layout.seatPayAt(deg)),
+  seatTag: (deg, cards) => on(layout.seatTagAt(deg, cards), 0.1),
 };
 
 const CHIP_COLORS = { 1: '#f2f2f2', 5: '#d62b2b', 25: '#1f9d4c', 100: '#161616', 500: '#7b3fbf', 1000: '#e8a321' };
 const DENOMS = [1000, 500, 100, 25, 5, 1];
 const CHIP_KINDS = [1, 5, 25, 100, 500, 1000]; // their order on the chip sheet
+const YOURS = /^(pending|bet|side-|tip)/; // the piles you put down yourself (👑)
 const CHIP_CAP = 160; // chips of one colour on the table at once (a full table with every bet out is ~60)
 const breakdown = (v) => {
   const out = [];
@@ -253,25 +263,25 @@ function sheetBox(w, h, d, top, bottom) {
 const BACK = CARD_KEYS.indexOf('back');
 
 // ---------- 🪙 the chips: one sheet of six faces, one instanced mesh per colour ----------
-function chipSheet() {
+function chipSheet(gold = false) {
   const c = document.createElement('canvas');
   c.width = 128 * CHIP_KINDS.length;
   c.height = 128;
   const x = c.getContext('2d');
   CHIP_KINDS.forEach((value, i) => {
-    const col = CHIP_COLORS[value];
+    const col = gold ? '#f0b83c' : CHIP_COLORS[value]; // (👑 or solid gold, with what it's worth in its own colour)
     x.save();
     x.translate(i * 128, 0);
     x.fillStyle = col; // (the corners too: the chip's rim is painted from there)
     x.fillRect(0, 0, 128, 128);
-    x.strokeStyle = '#fff';
+    x.strokeStyle = gold ? '#fff0b4' : '#fff';
     x.lineWidth = 10;
     x.setLineDash([16, 18]);
     x.beginPath();
     x.arc(64, 64, 56, 0, 7);
     x.stroke();
     x.setLineDash([]);
-    x.fillStyle = value === 1 ? '#222' : '#fff';
+    x.fillStyle = gold ? (value === 1 ? '#6b4a08' : value === 1000 ? '#3a2600' : CHIP_COLORS[value]) : value === 1 ? '#222' : '#fff';
     x.font = 'bold 34px Georgia, serif';
     x.textAlign = 'center';
     x.textBaseline = 'middle';
@@ -372,15 +382,14 @@ function feltCanvas(style = 'classic') {
     x.font = `bold ${r < 0.3 ? 20 : 26}px Georgia, serif`;
     x.fillText(label, px, r < 0.3 ? py : py + (r + 0.08) * k);
   };
-  circle(0, 1.35, 'BET');
-  circle(-1.25, 1.35, '✦');
-  circle(1.25, 1.35, '✦');
-  circle(-0.64, 1.08, 'PAIRS', 0.2);
-  circle(0.64, 1.08, '21+3', 0.2);
+  const spot = (p, label, r) => circle(p.x, BACK_Z + p.z, label, r);
+  spot(layout.betAt(0, 0, 1), 'BET');
+  for (const h of [0, 1]) spot(layout.betAt(0, h, 2), '✦', 0.26);
+  spot(layout.sideAt(0, 'pairs'), 'PAIRS', 0.2);
+  spot(layout.sideAt(0, 'trips'), '21+3', 0.2);
   for (const deg of SEAT_ANGLES) {
     if (!deg) continue; // (the middle one's the full layout, above)
-    const a = (deg * Math.PI) / 180;
-    circle(Math.sin(a) * 3.25, BACK_Z + Math.cos(a) * 3.25, 'BET', 0.3);
+    spot(layout.seatBetAt(deg), '', 0.24);
   }
   // the dealer's card box
   x.strokeStyle = 'rgba(232, 195, 90, 0.4)';
@@ -401,7 +410,7 @@ function finishOf(m) {
   return m.metalness >= 0.5 ? 'metal' : m.roughness < 0.4 ? 'gloss' : 'matte';
 }
 function flatten(a, vcMat) {
-  const joints = new Set([a.root, a.body, a.head, a.armL.g, a.armR.g, ...(a.legs || [])]);
+  const joints = new Set([a.root, a.body, a.head, a.armL.g, a.armR.g, ...(a.held3 ? [a.held3] : []), ...(a.legs || [])]);
   const keep = new Set([a.props?.peace, a.props?.thumb].filter(Boolean)); // (emotes switch these on and off)
   a.root.updateMatrixWorld(true);
   const buckets = new Map(); // joint → key → { mat, plain, geos }
@@ -412,6 +421,7 @@ function flatten(a, vcMat) {
     for (const c of [...o.children]) visit(c, joint);
     if (!o.isMesh || joints.has(o) || Array.isArray(o.material) || !o.geometry?.attributes.position) return;
     const m = o.material;
+    if (o.isSkinnedMesh || m.userData.shared) return; // (a real person, body3d.js: one mesh as they come)
     const kind = finishOf(m);
     const plain = !!kind;
     const key = plain ? `vc|${m.side}|${kind}` : m.uuid;
@@ -466,15 +476,18 @@ function flatten(a, vcMat) {
 /** Throw a person away, but not the materials the whole table shares. */
 function dropAvatar(a) {
   if (!a) return;
+  whenCompiled(a.root, () =>
+    a.root.traverse((o) => {
+      o.skeleton?.dispose();
+      if (!o.isSprite) o.geometry?.dispose(); // (every sprite in three.js shares one quad)
+      for (const m of [].concat(o.material || [])) {
+        if (m.userData.shared) continue;
+        m.map?.dispose();
+        m.dispose();
+      }
+    })
+  );
   a.root.removeFromParent();
-  a.root.traverse((o) => {
-    if (!o.isSprite) o.geometry?.dispose(); // (every sprite in three.js shares one quad)
-    for (const m of [].concat(o.material || [])) {
-      if (m.userData.shared) continue;
-      m.map?.dispose();
-      m.dispose();
-    }
-  });
 }
 
 // ---------- 💬 words in the room: a canvas on a sprite, repainted only when what it says changes ----------
@@ -637,6 +650,14 @@ function bare(g, m, color) {
   g.clearGroups();
   return color == null ? g : tint(g, color);
 }
+/** The same, dressed in one of the casino's finishes ('wood', 'leather'): its uvs too, and a colour to
+ *  shade it by (white: as it is). */
+function clad(key, g, m, color = 0xffffff) {
+  g = g.index ? g.toNonIndexed() : g;
+  if (m) g.applyMatrix4(m);
+  g.clearGroups();
+  return tint(tiled(key, g), color);
+}
 
 const TOTAL_STYLE = {
   '': {},
@@ -715,6 +736,7 @@ export class BlackjackTable extends Stage3D {
     this.dealer.root.position.z = -2.45;
     s.add(this.dealer.root);
     this.bots = [];
+    this.dealerEyes = bystander();
     this.dealerEmote = null;
     this.reach = 0; // 0..1, how far the dealer's arm is out (dealing)
 
@@ -789,8 +811,9 @@ export class BlackjackTable extends Stage3D {
    * 👔 Everybody who might walk up later: the regulars, the waiter, the pit boss. Once the room's own
    * shaders are in, each one's tried on while the browser's idle, and one speck of each kind of stuff
    * they're made of (stubble, shades, a martini glass, a Hawaiian shirt) stays in the room, never
-   * drawn. A little after the room's first drawn, their shaders are compiled in the background. Then
-   * nobody walking up costs a freeze: the pit boss used to cost 800 ms, his stubble and his shades
+   * drawn. A little after the room's first drawn, their shaders are compiled in the background, one at a
+   * time, in the line for the GPU. (Whoever walks up before that waits for theirs: see arrive.)
+   * Then nobody walking up costs a freeze: the pit boss used to cost 800 ms, his stubble and his shades
    * compiling as he came round the table. The specks stay for good: a shader goes with the last
    * material that uses it, so without them the next regular in shades would compile it all over again.
    */
@@ -808,7 +831,7 @@ export class BlackjackTable extends Stage3D {
   /**
    * The closet (see wardrobe), with what's in it from the start: the plain stuff the room's
    * consoles are made of (room3d.js builds those once you're in the room: these keep their shaders
-   * ready, compiled with the room's own, see precompile).
+   * ready, compiled with the room's own, see precompile), and whatever's see-through on anybody.
    */
   buildCloset() {
     this.closet = new THREE.Group();
@@ -816,13 +839,21 @@ export class BlackjackTable extends Stage3D {
     this.scene.add(this.closet);
     this.specks = new Map(); // what it's made of → a speck of it
     this.speckGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+    // (a speck of a person is still a person: it needs a bone to hang on, or the room's first look round,
+    // world.js look(), trips over it. One bone does for all of them, and every corner's on it)
+    const n = this.speckGeo.attributes.position.count;
+    this.speckGeo.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(n * 4), 4));
+    this.speckGeo.setAttribute('skinWeight', new THREE.BufferAttribute(new Uint8Array(n * 4).map((_, i) => (i % 4 ? 0 : 255)), 4, true));
+    this.speckBone = new THREE.Skeleton([new THREE.Bone()]);
     this.toTry = [];
-    this.toCompile = 0;
+    this.toCompile = []; // specks whose shaders nobody's asked for yet
     const plain = new THREE.Mesh(this.speckGeo, new THREE.MeshStandardMaterial({ color: 0x120a10, roughness: 0.35, metalness: 0.6 }));
     plain.castShadow = true;
     this.keepSpeck(plain);
     this.keepSpeck(new THREE.Mesh(this.speckGeo, new THREE.MeshBasicMaterial({ color: 0xe0b45c, toneMapped: false })));
-    this.toCompile = 0; // (these go with the room's own)
+    // (Crypto Kevin's shutter shades were made as he came in the door: up to 441 ms of nothing moving)
+    for (const m of seeThrough()) this.keepSpeck({ type: 'Mesh', material: m, castShadow: true });
+    this.toCompile = []; // (these go with the room's own)
   }
 
   /**
@@ -877,17 +908,24 @@ export class BlackjackTable extends Stage3D {
     else this.hotWaits.push(fn);
   }
 
+  /** A speck of somebody: on the specks' one bone. */
+  skinSpeck(m) {
+    const speck = new THREE.SkinnedMesh(this.speckGeo, m);
+    speck.bind(this.speckBone);
+    return speck;
+  }
+
   /** A speck of what `o` is made of, unless there's one already. False: there was. */
   keepSpeck(o) {
     const m = o.material;
-    const sig = [o.type, m.type, m.side, m.vertexColors, !!m.map, m.transparent, m.alphaTest > 0, m.toneMapped, m.fog, !!m.emissiveMap, !!m.alphaMap, !!m.normalMap, m.flatShading, m.blending].join('|');
+    const sig = [o.type, m.type, m.side, m.vertexColors, !!m.map, m.transparent, m.alphaTest > 0, m.toneMapped, m.fog, !!m.emissiveMap, !!m.alphaMap, !!m.normalMap, m.flatShading, m.blending, m.userData.shared ? m.customProgramCacheKey() : ''].join('|');
     if (this.specks.has(sig)) return false;
-    const speck = o.isPoints ? new THREE.Points(this.speckGeo, m) : new THREE.Mesh(this.speckGeo, m);
+    const speck = o.isPoints ? new THREE.Points(this.speckGeo, m) : o.isSkinnedMesh ? this.skinSpeck(m) : new THREE.Mesh(this.speckGeo, m);
     speck.castShadow = !!o.castShadow;
     speck.receiveShadow = !!o.receiveShadow;
     this.specks.set(sig, speck);
     this.closet.add(speck);
-    this.toCompile++;
+    this.toCompile.push(speck);
     return true;
   }
 
@@ -898,7 +936,7 @@ export class BlackjackTable extends Stage3D {
    */
   tryOn(look) {
     const a = buildAvatar(look);
-    const joints = new Set([a.root, a.body, a.head, a.armL.g, a.armR.g, ...(a.legs || [])]);
+    const joints = new Set([a.root, a.body, a.head, a.armL.g, a.armR.g, ...(a.held3 ? [a.held3] : []), ...(a.legs || [])]);
     const aside = new Set([a.props?.peace, a.props?.thumb].filter(Boolean));
     const keep = new Set();
     // (as flatten goes: what's hidden or set aside stays as it is, the rest is merged)
@@ -907,7 +945,7 @@ export class BlackjackTable extends Stage3D {
       for (const c of o.children) visit(c, as);
       const m = o.material;
       if (!(o.isMesh || o.isPoints) || !m || Array.isArray(m)) return;
-      const merged = !as && o.isMesh && !joints.has(o) && !!o.geometry?.attributes.position;
+      const merged = !as && o.isMesh && !joints.has(o) && !!o.geometry?.attributes.position && !o.isSkinnedMesh && !m.userData.shared;
       const kind = merged && finishOf(m);
       // a plain coloured bit ends up in one of the table's vertex-coloured materials
       if (kind) this.keepSpeck({ type: 'Mesh', material: this.vcMat(m.side, kind), castShadow: true });
@@ -927,8 +965,8 @@ export class BlackjackTable extends Stage3D {
   /**
    * Shaders for the things in `list` (taken off it as they go, for up to ms), compiled in the
    * background as the room's drawn: its lights, and in the casino its clipping (an empty render sets
-   * that up first: it's part of the shader, as world.js does for a new room). Call it while a frame's
-   * being drawn. Promises, one a thing.
+   * that up first: it's part of the shader, as world.js does for a new room). Promises,
+   * one a thing.
    */
   compileIn(list, ms = Infinity) {
     const r = this.gl();
@@ -969,6 +1007,7 @@ export class BlackjackTable extends Stage3D {
       new THREE.Mesh(this.speckGeo, depth(THREE.BackSide)),
       new THREE.Mesh(this.speckGeo, depth(THREE.FrontSide)),
       new THREE.Mesh(this.speckGeo, depth(THREE.DoubleSide)),
+      this.skinSpeck(depth(THREE.BackSide)), // (people)
       new THREE.InstancedMesh(this.speckGeo, depth(THREE.BackSide), 1)
     );
     this.shadowRT = new THREE.WebGLRenderTarget(1, 1);
@@ -989,12 +1028,23 @@ export class BlackjackTable extends Stage3D {
     }
   }
 
-  /** The closet's new specks: their shaders, compiled in the background. */
-  compileCloset() {
-    this.toCompile = 0;
+  /** The closet's new specks: their shaders made in the background, one at a time, each in its turn (compile.js). */
+  async compileCloset() {
     this.compiling = true;
-    const done = () => (this.compiling = false);
-    Promise.all(this.compileIn([this.closet])).then(done, done);
+    const w = this.wing;
+    const who = `${w?.id ?? 'blackjack'}, the closet`;
+    const rank = () => (!w || w.inside || w.near ? 2 : 1);
+    try {
+      while (this.toCompile.length) {
+        await quietTurn(who, rank, { stop: () => this.disposed, makes: () => true });
+        if (this.disposed) break;
+        this.compileIn([this.toCompile.shift()]);
+        handedOver(this.gl());
+      }
+    } finally {
+      leaveLine(who);
+      this.compiling = false;
+    }
   }
 
   /**
@@ -1006,6 +1056,25 @@ export class BlackjackTable extends Stage3D {
   firstFrames() {
     this.waves = [[this.dealer.root, this.warmup], [...Object.values(this.chipIM), this.deck, this.placard]];
     for (const wave of this.waves) for (const o of wave) o.visible = false;
+  }
+  /**
+   * 🚪 Somebody new. With the room not got ready yet they're got ready with it. After that they wait
+   * outside, hidden and stood still, till the shaders of everything they've got on are in and they've
+   * been drawn once (world.js bringIn): the frame they walk in on never waits for a pair of glasses.
+   */
+  arrive(person) {
+    const { root } = person.a;
+    if (!this.wing) {
+      this.scene.add(root);
+      return this.later(root);
+    }
+    const job = bringIn(this.wing, this, [root]);
+    if (root.parent && root.visible) return this.later(root); // (in already, with the room's own)
+    const done = () => {
+      person.coming = null;
+      if (person.gone) dropAvatar(person.a); // (changed their mind on the doorstep: see forget)
+    };
+    person.coming = job.then(done, done);
   }
   /** Someone sat down before the room's first been drawn: they come in with the people. */
   later(o) {
@@ -1137,7 +1206,7 @@ export class BlackjackTable extends Stage3D {
     const h = STOOL_TOP - FLOOR_Y;
     const at = (p, y, rx = 0) => new THREE.Matrix4().makeRotationX(rx).setPosition(p.x, FLOOR_Y + y, p.z);
     const make = (p, mine) => {
-      this.parts.leather.push(bare(new THREE.CylinderGeometry(0.3, 0.27, 0.1, 24), at(p, h - 0.05), 0x5a0f1c));
+      this.parts.leather.push(clad('leather', new THREE.CylinderGeometry(0.3, 0.27, 0.1, 24), at(p, h - 0.05)));
       this.parts.chrome.push(
         bare(new THREE.CylinderGeometry(0.035, 0.035, h - 0.08, 10), at(p, (h - 0.08) / 2), 0xd8d8de),
         bare(new THREE.CylinderGeometry(0.24, 0.26, 0.04, 24), at(p, 0.02), 0xd8d8de),
@@ -1150,21 +1219,24 @@ export class BlackjackTable extends Stage3D {
   }
 
   /**
-   * The furniture, merged by finish: the table's wood (and the shoe, the tray, the rail), the lamp
-   * hood's wood, every bit of chrome and brass (stool legs, the trim round the felt, the hood's rods),
-   * the stools' leather: all vertex-coloured, one shader, a handful of draws. (Only the wood under
+   * The furniture, merged by finish: the table's walnut (and the shoe, the tray), the lamp hood's,
+   * every bit of chrome and brass (stool legs, the trim round the felt, the hood's rods), the stools'
+   * leather and the table's padded rail: the hall's own walnut and oxblood leather, shaded by vertex, a
+   * handful of draws. (Only the wood under
    * the lamp and the seats cast shadows: the hood would black out the felt.) What glows (your stool's
    * gold trim, the lamp's diffuser) is plain unlit colour, the same shader as the consoles' rims.
    */
   buildFurniture() {
     const FINISHES = { wood: [true, 'wood'], hood: [false, 'wood'], chrome: [false, 'chrome'], leather: [true, 'leather'] };
+    const scans = { wood: wear('wood', HALL_K, { rough: 0.24 }), leather: wear('leather', HALL_K, { rough: 0.5, env: 0.5 }) };
+    for (const m of Object.values(scans)) m.vertexColors = true;
     const GLOWS = { glow: 0xe8c35a, lamp: 0xffe4b8 };
     for (const [k, list] of Object.entries(this.parts)) {
       if (!list.length) continue;
       const geo = mergeGeometries(list, false);
       list.forEach((g) => g.dispose());
       const f = FINISHES[k];
-      const m = new THREE.Mesh(geo, f ? this.vcMat(THREE.FrontSide, f[1]) : new THREE.MeshBasicMaterial({ color: GLOWS[k], toneMapped: false }));
+      const m = new THREE.Mesh(geo, f ? scans[f[1]] ?? this.vcMat(THREE.FrontSide, f[1]) : new THREE.MeshBasicMaterial({ color: GLOWS[k], toneMapped: false }));
       m.castShadow = !!f?.[0];
       this.scene.add(m);
     }
@@ -1227,42 +1299,37 @@ export class BlackjackTable extends Stage3D {
     const pos = geo.attributes.position;
     const uv = geo.attributes.uv;
     for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + R) / (2 * R), 1 + pos.getY(i) / R);
-    const felt = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: texFrom(feltCanvas(this.highLimit ? 'highlimit' : 'classic'), this.renderer), roughness: 0.95 }));
+    const felt = new THREE.Mesh(geo, bumpy(new THREE.MeshStandardMaterial({ map: texFrom(feltCanvas(this.highLimit ? 'highlimit' : 'classic'), this.renderer), roughness: 0.92 }), 'carpet', [(2 * R) / (4 * HALL_K), R / (4 * HALL_K)], 0.22)); // (the roulette table's own weave)
     this.felt = felt;
     felt.rotation.x = -Math.PI / 2;
     felt.position.set(0, TABLE_Y, BACK_Z);
     felt.receiveShadow = true;
     s.add(felt);
 
-    // the wooden body, the padded rail, the dealer's tray, the shoe and the discard box: all dark
-    // and polished, so one mesh, coloured by vertex (buildFurniture)
-    const add = (g, color, m) => this.parts.wood.push(bare(g, m, color));
+    // the wooden body, the dealer's tray, the shoe and the discard box: walnut, dark and polished, so
+    // one mesh, shaded by vertex (buildFurniture). The rail's padded: it goes with the stools' leather
+    const add = (g, color, m) => this.parts.wood.push(clad('wood', g, m, color));
     const put = (x, y, z, rx = 0, ry = 0) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, 0)).setPosition(x, y, z);
-    add(new THREE.ExtrudeGeometry(shape, { depth: 0.9, bevelEnabled: false, curveSegments: 48 }), 0x3a1a0c, put(0, TABLE_Y - 0.91, BACK_Z, -Math.PI / 2));
+    add(new THREE.ExtrudeGeometry(shape, { depth: 0.9, bevelEnabled: false, curveSegments: 48 }), 0xffffff, put(0, TABLE_Y - 0.91, BACK_Z, -Math.PI / 2));
     const pts = [];
     for (let i = 0; i <= 64; i++) {
       const a = Math.PI + (i / 64) * Math.PI; // π..2π in shape space = the player side
       pts.push(new THREE.Vector3(Math.cos(a) * (R + 0.1), TABLE_Y + 0.07, BACK_Z - Math.sin(a) * (R + 0.1)));
     }
-    add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, 0.17, 14), 0x1a0b08);
-    add(new THREE.BoxGeometry(2.2, 0.08, 0.5), 0x1a1a1a, put(0, TABLE_Y + 0.04, BACK_Z + 0.3));
+    this.parts.leather.push(clad('leather', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, 0.17, 14), null, 0xa89088));
+    add(new THREE.BoxGeometry(2.2, 0.08, 0.5), 0x8c8c8c, put(0, TABLE_Y + 0.04, BACK_Z + 0.3));
     // the shoe: a leaning box of cards (the cards in it are real ones, on the card sheet)
     const shoe = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.2, -0.5, 0)).setPosition(SHOE.x, TABLE_Y + 0.2, SHOE.z - 0.15);
-    add(new THREE.BoxGeometry(0.62, 0.38, 0.9), 0x20120a, shoe);
-    add(new THREE.BoxGeometry(0.55, 0.22, 0.75), 0x20120a, put(DISCARD.x, DISCARD.y, DISCARD.z, 0, 0.5));
+    add(new THREE.BoxGeometry(0.62, 0.38, 0.9), 0xb0a49c, shoe);
+    add(new THREE.BoxGeometry(0.55, 0.22, 0.75), 0xb0a49c, put(DISCARD.x, DISCARD.y, DISCARD.z, 0, layout.SWEPT.turn));
     const deck = new THREE.Mesh(sheetBox(0.52, 0.3, 0.8, BACK, BACK).applyMatrix4(new THREE.Matrix4().makeTranslation(0, 0.05, 0.02).premultiply(shoe)), this.cardMat);
     s.add(deck);
     this.deck = deck;
-    // the gold trim round the felt, and the foot of the limit sign
+    // the gold trim round the felt
     const trimPts = pts.map((p) => new THREE.Vector3(p.x * 0.975, TABLE_Y + 0.005, BACK_Z + (p.z - BACK_Z) * 0.975));
-    this.parts.chrome.push(
-      bare(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(trimPts), 96, 0.018, 6), null, 0xe8c35a),
-      bare(new THREE.BoxGeometry(0.46, 0.04, 0.12), put(-2.25, TABLE_Y + 0.02, -1.56, 0, 0.45), 0xe8c35a)
-    );
-    // the carpet, wall to wall (the casino's: one tile is 50 of the hall's units, 7.9 of ours)
-    const carpetTex = texture('carpet', { repeat: [ROOM / 7.94, ROOM / 7.94] });
-    carpetTex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM, ROOM), new THREE.MeshStandardMaterial({ map: carpetTex, color: 0xd8c8c0, roughness: 1 }));
+    this.parts.chrome.push(bare(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(trimPts), 96, 0.018, 6), null, 0xe8c35a));
+    // the carpet, wall to wall (the hall's own, same size: it's one floor through the archway)
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM, ROOM), finish('carpet', { repeat: ROOM / (CARPET_TILE * HALL_K) }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = FLOOR_Y;
     floor.receiveShadow = true;
@@ -1288,36 +1355,43 @@ export class BlackjackTable extends Stage3D {
     // the furniture (buildFurniture)
     const hy = 2.45;
     const box = (w, h, d, y) => new THREE.BoxGeometry(w, h, d).translate(0, y, -0.35);
-    this.parts.hood.push(bare(box(3.3, 0.34, 1.0, hy + 0.17), null, 0x2a1209));
+    this.parts.hood.push(clad('wood', box(3.3, 0.34, 1.0, hy + 0.17), null));
     this.parts.chrome.push(bare(box(3.42, 0.07, 1.12, hy), null, 0xd9ab52));
     this.parts.lamp.push(bare(box(3.1, 0.02, 0.82, hy - 0.04), null));
     for (const x of [-1.2, 1.2]) this.parts.chrome.push(bare(new THREE.CylinderGeometry(0.012, 0.012, top - hy - 0.34, 6).translate(x, (top + hy + 0.34) / 2, -0.35), null, 0xd9ab52));
 
-    // the limit sign, a little lit placard by the discard tray: the table's real limits (a minimum,
-    // and no maximum: bet the house if you've got it)
+    // the limit sign, a little lit placard on the discard box: the table's real limits (a minimum,
+    // and no maximum: bet the house if you've got it), the minimum big enough to read across the table
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 128;
+    c.width = 416;
+    c.height = 256;
     const g = c.getContext('2d');
     g.fillStyle = '#0c0a10';
-    g.fillRect(0, 0, 256, 128);
+    g.fillRect(0, 0, 416, 256);
     g.strokeStyle = '#e8c35a';
-    g.lineWidth = 4;
-    g.strokeRect(6, 6, 244, 116);
+    g.lineWidth = 6;
+    g.strokeRect(10, 10, 396, 236);
     g.fillStyle = '#e8c35a';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.font = 'bold 28px Georgia, serif';
-    g.fillText(this.highLimit ? 'HIGH LIMIT' : 'BLACKJACK', 128, 38, 228);
+    g.font = 'bold 48px Georgia, serif';
+    g.fillText(this.highLimit ? 'HIGH LIMIT' : 'BLACKJACK', 208, 55, 368);
     g.fillStyle = '#fff6e0';
-    g.font = 'bold 30px Georgia, serif';
-    g.fillText(`${money(this.min)} MIN`, 128, 74, 228);
+    g.font = 'bold 86px Georgia, serif';
+    g.fillText(`${money(this.min)} MIN`, 208, 133, 368);
     g.fillStyle = 'rgba(255, 246, 224, 0.75)';
-    g.font = 'bold 17px Georgia, serif';
-    g.fillText('NO MAXIMUM', 128, 103, 228);
-    const placard = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.22), new THREE.MeshBasicMaterial({ map: texFrom(c, this.renderer), toneMapped: false }));
-    placard.position.set(-2.25, TABLE_Y + 0.15, -1.55);
-    placard.rotation.set(-0.25, 0.45, 0);
+    g.font = 'bold 36px Georgia, serif';
+    g.fillText('NO MAXIMUM', 208, 209, 368);
+    // its foot, its gold back and its face all stand where felt.js says (so none's ever left behind)
+    const [sx, sz, sw, sd, turned] = layout.THINGS.sign;
+    const foot = new THREE.Matrix4().makeRotationY(THREE.MathUtils.degToRad(turned)).setPosition(sx, LID, BACK_Z + sz);
+    const board = foot.clone().multiply(new THREE.Matrix4().makeRotationX(-0.25).setPosition(0, 0.03, 0)); // (leaning back)
+    this.parts.chrome.push(
+      bare(new THREE.BoxGeometry(sw, 0.04, sd).translate(0, 0.02, 0), foot, 0xe8c35a),
+      bare(new THREE.BoxGeometry(sw, 0.34, 0.02).translate(0, 0.17, 0), board, 0xe8c35a)
+    );
+    const face = new THREE.PlaneGeometry(sw - 0.02, 0.32).translate(0, 0.17, 0.016).applyMatrix4(board);
+    const placard = new THREE.Mesh(face, new THREE.MeshBasicMaterial({ map: texFrom(c, this.renderer), toneMapped: false }));
     s.add(placard);
     this.placard = placard;
 
@@ -1356,9 +1430,29 @@ export class BlackjackTable extends Stage3D {
       this.chipIM[v] = im;
     });
   }
+  /** 👑 Midas Touch: the chips you put down are solid gold (off the same kind of sheet: the same shader). */
+  gild(on) {
+    this.gold = on;
+    if (on && !this.chipIM.g1) {
+      const map = texFrom(chipSheet(true), this.renderer);
+      this.upload(map);
+      const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.26, metalness: 0.85 });
+      CHIP_KINDS.forEach((v, i) => {
+        const im = new THREE.InstancedMesh(chipGeometry(i), mat, 48);
+        im.count = 0;
+        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        im.frustumCulled = false;
+        im.castShadow = im.receiveShadow = true;
+        im.userData.owners = [];
+        this.scene.add(im);
+        this.chipIM['g' + v] = im;
+      });
+    }
+    for (const [key, st] of [...this.stacks]) if (YOURS.test(key) && st.amount) this.setStack(key, st.amount, st.at);
+  }
   chipIn(c) {
     const im = this.chipIM[c.v];
-    if (!im || im.count >= CHIP_CAP) return false;
+    if (!im || im.count >= im.instanceMatrix.count) return false;
     c.slot = im.count++;
     im.userData.owners[c.slot] = c;
     return true;
@@ -1379,10 +1473,10 @@ export class BlackjackTable extends Stage3D {
     im.instanceMatrix.needsUpdate = true;
   }
   /** A pile of chips (values, bottom first) at `at`. */
-  newStack(values, at, { s = 1, step = 0.047, base = 0.025, spin = true } = {}) {
+  newStack(values, at, { s = 1, step = 0.047, base = 0.025, spin = true, gold = false } = {}) {
     const st = { at: at.clone(), chips: [] };
     values.forEach((v, i) => {
-      const c = { v, slot: -1, y: base + i * step, rot: spin ? Math.random() * 6 : 0, s };
+      const c = { v: gold ? 'g' + v : v, slot: -1, y: base + i * step, rot: spin ? Math.random() * 6 : 0, s };
       if (this.chipIn(c)) st.chips.push(c);
     });
     this.placeStack(st);
@@ -1464,6 +1558,32 @@ export class BlackjackTable extends Stage3D {
     });
   }
 
+  /** 🪞 A loose sleeve: the face-down card's edge comes up, and for a second or two you can read it. */
+  peek(entry) {
+    const m = entry?.mesh;
+    if (!m || entry.faceUp) return Promise.resolve();
+    const y0 = m.position.y;
+    m.rotation.order = 'YXZ'; // (up on its edge, then round to whichever stool you're on)
+    const up = (t) => (t < 0.2 ? t / 0.2 : t > 0.84 ? (1 - t) / 0.16 : 1);
+    return new Promise((res) =>
+      this.tween(
+        2.6,
+        (t) => {
+          const k = up(t) ** 2 * (3 - 2 * up(t));
+          m.rotation.x = -1.2 * k;
+          m.position.y = y0 + (CARD_H * 0.5 + 0.04) * Math.sin(1.2 * k);
+          m.rotation.y = (SPOTS.myRot() * 0.7 + Math.sin(t * 9) * 0.07) * k; // (that's the light, running across it)
+        },
+        () => {
+          m.rotation.x = m.rotation.y = 0;
+          m.rotation.order = 'XYZ';
+          m.position.y = y0;
+          res();
+        }
+      )
+    );
+  }
+
   /** Slide a card to a new spot (splitting a pair). */
   move(entry, to) {
     return new Promise((res) => {
@@ -1479,20 +1599,24 @@ export class BlackjackTable extends Stage3D {
     });
   }
 
-  /** Sweep every card off to the discard pile. */
+  /** Sweep every card off to the discard pile, squaring up with the box on the way (the sign's at the back of it). */
   clearCards() {
     const list = this.cards;
     this.cards = [];
     if (!list.length) return Promise.resolve();
-    const target = DISCARD.clone().setY(TABLE_Y + 0.3);
+    const target = on(layout.SWEPT, 0.3);
     return new Promise((res) => {
       const from = list.map((c) => c.mesh.position.clone());
+      const yaw = list.map((c) => c.mesh.rotation.y);
+      // (the short way round: a card's the same either way up)
+      const turn = yaw.map((y) => ((d) => d - Math.PI * Math.round(d / Math.PI))(layout.SWEPT.turn - y));
       this.tween(
         0.45,
         (t) => {
           const k = t * t;
           list.forEach((c, i) => {
             c.mesh.position.lerpVectors(from[i], target, k);
+            c.mesh.rotation.y = yaw[i] + turn[i] * k;
             c.mesh.rotation.z = c.faceUp ? Math.PI * k : Math.PI;
           });
         },
@@ -1508,7 +1632,9 @@ export class BlackjackTable extends Stage3D {
   setStack(key, amount, at) {
     this.removeStack(key);
     if (!amount) return;
-    this.stacks.set(key, this.newStack(breakdown(amount), at));
+    const st = this.newStack(breakdown(amount), at, { gold: this.gold && YOURS.test(key) });
+    st.amount = amount;
+    this.stacks.set(key, st);
   }
 
   removeStack(key) {
@@ -1558,12 +1684,11 @@ export class BlackjackTable extends Stage3D {
     const f = new THREE.Vector3(from.x, a.restY, from.z);
     const t = new THREE.Vector3(to.x, a.restY, to.z);
     a.root.position.copy(f);
-    this.scene.add(a.root);
-    this.later(a.root);
     const side = Math.sign(to.x) || 1;
-    const person = { a, deg: 0, phase: Math.random() * 10, walk: null, emote: null, emoteUntil: 0 };
+    const person = { a, eyes: bystander(), deg: 0, phase: Math.random() * 10, walk: null, emote: null, emoteUntil: 0 };
     person.talk = this.talker(new THREE.Vector3(side * 0.85, 0.5, 0.6), side, name, 1.15, cls === 'boss');
     this.bots.push(person);
+    this.arrive(person);
     person.arrived = this.walk(person, f, t, face);
     return person;
   }
@@ -1575,7 +1700,8 @@ export class BlackjackTable extends Stage3D {
   }
 
   forget(person) {
-    dropAvatar(person.a);
+    if (person.coming) person.gone = true; // (their shaders are being made: they go once that's done)
+    else dropAvatar(person.a);
     this.dropTalker(person.talk);
     person.talk = null;
     this.bots = this.bots.filter((b) => b !== person);
@@ -1597,13 +1723,12 @@ export class BlackjackTable extends Stage3D {
     a.root.position.copy(walkIn ? from : seat);
     const face = (deg * Math.PI) / 180 + Math.PI; // towards the middle of the table
     a.root.rotation.y = face;
-    this.scene.add(a.root);
-    this.later(a.root);
-    const bot = { a, deg, phase: Math.random() * 10, walk: null, emote: null, emoteUntil: 0, seated: true };
+    const bot = { a, eyes: bystander(), deg, phase: Math.random() * 10, walk: null, emote: null, emoteUntil: 0, seated: true };
     // their words: over the felt in front of them (they're beside you, out of the corner of your
     // eye), the far seat's a little higher than the near one's so two on one side don't collide
     bot.talk = this.talker(polar(2.3, deg, TABLE_Y + (Math.abs(deg) > 70 ? 1.38 : 0.86)), Math.sign(deg), name);
     this.bots.push(bot);
+    this.arrive(bot);
     if (walkIn) this.walk(bot, from, seat, face);
     return bot;
   }
@@ -1628,6 +1753,27 @@ export class BlackjackTable extends Stage3D {
     return new Promise((res) => {
       bot.walk = { from, to, heading, faceAtEnd, t: 0, dur, res };
     });
+  }
+
+  /** 👀 Your lights go down ('dim'), you take a card ('clap'), it's over: whoever's at the table (gaze.js). */
+  watchYou(phase, secs) {
+    const all = [{ a: this.dealer, eyes: this.dealerEyes }, ...this.bots];
+    if (phase === 'dim') for (const p of all) notice(p.eyes, secs);
+    else if (phase === 'over') for (const p of all) carryOn(p.eyes);
+    else for (const p of nearest(all.slice(all.length > 1 ? 1 : 0), this.myEyes(), 2, (o) => o.a.root.position)) applaud(p.eyes, secs);
+  }
+  /** Your eyes, in the room's own coordinates. (In the casino only that camera's matrix is kept: world.js drawWing) */
+  myEyes() {
+    return (this.eyesAt ??= new THREE.Vector3()).setFromMatrixPosition((this.wing?.rc ?? this.camera).matrixWorld);
+  }
+  /** …and that's what it looks like, on top of whatever they're up to. */
+  glance(a, eyes, emote, dt, t) {
+    const k = watching(eyes, dt);
+    if (k > 0 && !/dab|flex|facepalm/.test(emote ?? '')) {
+      const me = this.myEyes(), at = a.root.position;
+      headTo(a, Math.atan2(me.x - at.x, me.z - at.z) - a.root.rotation.y, k);
+    }
+    if (eyes.clap > 0) clapping(a, t, eyes.clap);
   }
 
   botGesture(bot, emote, secs = 2.2) {
@@ -1657,10 +1803,12 @@ export class BlackjackTable extends Stage3D {
       this.drawnAt = t;
     }
     // 👔 the closet's new shaders, a moment after the room's first drawn (not on top of its first frames)
-    if (this.toCompile && !this.compiling && this.drawnAt != null && t - this.drawnAt > 1.5) this.compileCloset();
+    if (this.toCompile.length && !this.compiling && this.drawnAt != null && t - this.drawnAt > 1.5) this.compileCloset();
     if (this.dealerEmote && t > this.emoteUntil) this.dealerEmote = null;
     animateAvatar(this.dealer, t, { emote: this.dealerEmote });
+    this.glance(this.dealer, this.dealerEyes, this.dealerEmote, dt, t);
     for (const b of this.bots) {
+      if (b.coming) continue; // (not in yet: they set off once you can see them)
       const w = b.walk;
       if (w) {
         w.t = Math.min(1, w.t + dt / w.dur);
@@ -1686,6 +1834,7 @@ export class BlackjackTable extends Stage3D {
       }
       if (b.emote && t > b.emoteUntil) b.emote = null;
       animateAvatar(b.a, t + b.phase, { emote: b.emote });
+      this.glance(b.a, b.eyes, b.emote, dt, t + b.phase);
       // players sit on their stools (the waiter and the pit boss stay on their feet)
       if (b.seated) {
         b.a.root.position.y = STOOL_TOP + 0.03;
@@ -1735,6 +1884,7 @@ export class BlackjackTable extends Stage3D {
       if (o.isInstancedMesh) o.dispose();
     });
     this.shadowRT?.dispose();
+    this.speckBone.dispose(); // (and the little picture its bone's kept in)
     for (const c of this.cards) this.scene.remove(c.mesh);
     this.cardGeos.forEach((g) => g.dispose());
     Object.values(this.chipIM).forEach((im) => im.dispose());

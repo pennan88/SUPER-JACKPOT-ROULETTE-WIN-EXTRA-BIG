@@ -1,4 +1,5 @@
-// 📉 $YOU ON THE FAKE STOCK EXCHANGE: a ticker under the top bar (your balance, Dave's debt and a few
+// 📉 $YOU ON THE FAKE STOCK EXCHANGE: the LED ticker by the wheel and along the
+// atrium's gallery, fixtures3d.js (your balance, Dave's debt and a few
 // stocks nobody should buy), and the 📉 Stonks app on your phone: a chart of every spin, your
 // all-time high (it rings the opening bell), and 🏆 THE LEADERBOARD OF SHAME, your 10 biggest
 // single-spin losses. Lose half of what you had in the last 10 spins and the circuit breaker trips:
@@ -27,13 +28,12 @@ const JUNK = [
 ];
 
 /**
- * @param bar        the top bar (the ticker runs along its bottom edge)
  * @param phone      () => the phone (to open the app, and redraw it)
  * @param getBalance () => chips (roulette's spin event brings its own balance)
  * @param canHalt    () => bool, the circuit breaker may trip now (not mid-spin, not with ALL IN armed)
  * @param board      the LED board at the wheel end of your table (props3d.js): the ticker, and the halt
  */
-export function createStonks({ bar, store, sound, toast, booze, dave, gf, wallet, levels, phone, getBalance, canHalt, board = null }) {
+export function createStonks({ store, sound, toast, booze, dave, gf, wallet, levels, phone, getBalance, canHalt, board = null }) {
   const data = { pts: [], ath: 0, shame: [], ...store.get('fr.stonks', {}) };
   if (!data.pts.length) data.pts = [getBalance()];
   data.ath = Math.max(data.ath, ...data.pts);
@@ -113,14 +113,6 @@ export function createStonks({ bar, store, sound, toast, booze, dave, gf, wallet
   (window.casino ??= {}).crash = () => queueCrash(66);
 
   // ---------- 📟 the ticker ----------
-  const strip = document.createElement('div');
-  strip.className = 'stk-ticker';
-  strip.title = 'Tap for 📉 Stonks';
-  strip.innerHTML = '<div class="stk-track"></div>';
-  bar.append(strip);
-  strip.addEventListener('click', () => phone()?.open('stonks'));
-
-  const item = (html, dir = 0) => `<span class="stk-i${dir > 0 ? ' up' : dir < 0 ? ' down' : ''}">${html}</span>`;
   function paint() {
     for (const j of JUNK) {
       j.chg = (Math.random() - 0.5) * 8;
@@ -138,10 +130,7 @@ export function createStonks({ bar, store, sound, toast, booze, dave, gf, wallet
       { sym: '👛 WALLET', px: money(wallet.cash()), dir: 0 },
       ...JUNK.map((j) => ({ sym: j.sym, px: price(j.px), note: j.note, i: pct(j.chg), dir: j.chg })),
     ].filter(Boolean);
-    const items = rows.map((r) => item(`<b>${r.sym}</b> ${r.px}${r.note ? ` <small>${r.note}</small>` : ''}${r.i ? ` <i>${r.i}</i>` : ''}`, r.dir)).join('');
-    // two copies, so the loop is seamless
-    strip.firstChild.innerHTML = `<span>${items}</span><span aria-hidden="true">${items}</span>`;
-    // …and the same on the LED board by the wheel, with your price up top
+    // on the LED board by the wheel, with your price up top, and along the gallery (fixtures3d.js)
     board?.ticker(rows.map((r) => ({ text: `${r.sym} ${r.px}${r.i ? ' ' + r.i : ''}`, color: r.dir > 0 ? '#3ef08a' : r.dir < 0 ? '#ff4d5e' : '#ffd23f' })));
     board?.show('stonks', { top: '📉 FAKE STOCK EXCHANGE', big: `$YOU ${money(getBalance())}`, sub: `${pct(chg)} · all-time high ${money(data.ath)}`, color: chg >= 0 ? '#3ef08a' : '#ff4d5e' }, 0);
   }

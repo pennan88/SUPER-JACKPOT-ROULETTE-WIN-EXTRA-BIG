@@ -1,16 +1,22 @@
 // 🍺 BEER PONG, in 3D: the bar's back room. A sticky floor, a long table under one swinging lamp,
 // neon that buzzes, six red cups at each end, and Dave at the far end, tie round his head, beer in
 // hand (he brought his own, and is also drinking yours). The ball's flight is worked out up front in
-// pong-math.js; this just plays it back, splashes, and makes the room sway when you've had a few.
+// pong-math.js; this just plays it back and splashes. (What a few drinks do to your eyes: drunk3d.js.)
 //
 // The game's view is you, standing at your end of the table: your own eyes, a person's height,
 // looking down the table at Dave's cups, your throwing hand up in front of you with the ball in it.
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Stage3D, texFrom } from './kitchen3d.js';
 import { buildDave } from './dave.js';
-import { TABLE, CUP, BALL_R } from './pong-math.js';
-import { Kit, materialSet, texture } from './decor3d.js';
+import { TABLE, CUP, BALL_R, STAND_Z, KEGS, KEG, BENCH, HIGH, STOOLS } from './pong-math.js';
+import { Kit } from './decor3d.js';
+import { wear, roomSet, tiled, slab, welded, bumpy } from './roomkit.js';
+import { DOORS } from './floorplan.js';
+import { buildAvatar, DEFAULT_LOOK } from './avatar.js';
+import { toWorld, world } from './world.js';
+import { Arms, hands } from './hands3d.js';
 
 const { L, W, H } = TABLE;
 const lerp = THREE.MathUtils.lerp;
@@ -30,18 +36,33 @@ const RIM_GEO = new THREE.TorusGeometry(CUP.R, 0.003, 6, 24);
 const BEER_GEO = new THREE.CircleGeometry(CUP.R * 0.92, 20);
 const DROP_GEO = new THREE.SphereGeometry(0.008, 6, 4);
 
-// where you stand to play: your toes a hand's width off the end of the table, your eyes over them
-export const STAND_Z = L / 2 + 0.36; // your eyes (z)
+// where you stand to play: your toes a hand's width off the end of the table, your eyes over them (STAND_Z)
 export const STAND_SPOT = [0, 0, STAND_Z + 0.08]; // the floor at your feet
 const LOOK_DOWN = 0.33; // radians: down the table at his cups, with Dave's face still in view
 const BALL_REST = new THREE.Vector3(0.22, H + BALL_R, L / 2 - 0.06); // on the table, by your cups
 const RELEASE = 14; // frames for a throw to leave your fingers and join its arc (pong-math's lob)
 const ROOF = 30 / (14.8 / 1.65); // the ceiling (main.js: the room's 30 of the hall's units tall)
 const HK = 1.65 / 14.8; // one of the hall's units, in metres (for the casino's paintings: decor3d.js)
+// The room: its box in the casino (floorplan.js DOORS), and where you see its walls. The casino builds
+// its own bricks round it, a hall unit thick, so ours stand a hair behind those and everything that
+// hangs up hangs on them
+export const BOX = DOORS.pong.box;
+const WALL = BOX[2] - HK - 0.01; // ± x: the side walls (what's on them starts here)
+const BACK = BOX[1] + HK + 0.01; // z: the one behind Dave
+const DEEP = BOX[3] - BOX[1]; // from there to the archway
+const MID = (BOX[3] + BOX[1]) / 2;
+// (what stands about in it, the kegs, the bench and the high table: pong-math.js)
+export { STUFF } from './pong-math.js';
+
+const AV = 3.53; // how tall your eyes are, in people (you3d.js)
+const PINCH = [-0.085, 0, -0.075]; // where the ball sits in your hand (in people): up off the palm, by the fingertips
+const _p = new THREE.Vector3(), _u = new THREE.Vector3(), _at = new THREE.Vector3();
 
 export class PongRoom extends Stage3D {
-  constructor(container) {
+  /** look: what you've got on (your sleeves), for when there's no casino round this room to ask. */
+  constructor(container, { look = DEFAULT_LOOK } = {}) {
     super(container, 60); // a person's eyes, not a lens
+    this.look = look;
     // how tall you are: in the casino, the height the casino walks you about at (so your own body,
     // drawn under your eyes, stands on this floor); on its own, an ordinary person
     this.eye = this.wing?.eye ?? 1.65;
@@ -80,11 +101,11 @@ export class PongRoom extends Stage3D {
     this.daveArm = 0; // 0 … 1: the throwing arm, winding up
     this.daveSip = 0; // 0 … 1: the mug, on its way to his face
 
-    // the ball, and your hand holding it
+    // the ball, and your hand round it
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 16, 12), std(0xfff6ea, { roughness: 0.35 }));
     this.ball.castShadow = true;
     s.add(this.ball);
-    this.buildHand();
+    this.buildHands();
     this.holding = true;
     this.pull = 0; // 0 … 1: how far back you've drawn your arm (the power)
     this.handX = 0; // -1 … 1: your hand, left … right across your end of the table (pong.js: the mouse)
@@ -110,45 +131,53 @@ export class PongRoom extends Stage3D {
     this.flight = null;
     this.focus = new THREE.Vector3();
     this.handAt = new THREE.Vector3();
+    this.turn = new THREE.Euler(0, 0, 0, 'YXZ');
     this.rest();
   }
 
-  // your throwing hand, first person: the ball sat on your fingertips, the back of your hand
-  // towards you, forearm down out of shot to a sleeve. The group's origin is the ball
-  buildHand() {
-    const h = (this.hand = new THREE.Group());
-    h.scale.setScalar(0.9);
-    const skin = std(0xe0ac80, { roughness: 0.7 });
-    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.034, 14, 10), skin);
-    palm.scale.set(1, 0.45, 1.2);
-    palm.position.set(0.006, -0.036, 0.042);
-    palm.rotation.x = 0.35;
-    h.add(palm);
-    // three fingers curled under the front of the ball, the thumb up its left side
-    const finger = new THREE.CapsuleGeometry(0.0085, 0.028, 4, 8);
-    for (const [x, len] of [[-0.012, 1], [0.004, 1.08], [0.02, 0.92]]) {
-      const f = new THREE.Mesh(finger, skin);
-      f.scale.y = len;
-      f.position.set(x, -0.024, 0.002);
-      f.rotation.x = -Math.PI / 2 - 0.35;
-      h.add(f);
+  // Your throwing hand, and the rest of you: your own two (hands3d.js), the ones you walked in with. On
+  // its own, with no casino round it, this room gives you a pair. What's in them, in their size:
+  buildHands() {
+    const k = AV / this.eye;
+    this.inHand = new THREE.Mesh(new THREE.SphereGeometry(BALL_R * k, 20, 14), std(0xfff6ea, { roughness: 0.35 }));
+    this.cup = new THREE.Mesh(CUP_GEO.clone().scale(k, k, k).translate(0, -CUP.H * k * 0.55, 0), std(0xd8202c, { roughness: 0.45, side: THREE.DoubleSide }));
+    this.sipT = 0; // s left of a drink (Dave sank one)
+    this.own = null;
+    if (this.wing) return void hands()?.ready(new THREE.Group().add(this.inHand.clone(), this.cup.clone()), world().camera, world().scene, this.renderer);
+    const rig = Arms.of(buildAvatar(this.look, { own: true }));
+    if (!rig) return;
+    this.own = new Arms(this.scene, this.eye / AV);
+    this.own.wear(rig);
+  }
+
+  /** The ball at handAt, on the tips of your right hand's fingers; a cup to your face when Dave sinks one. */
+  holdOn(dt, here, hx, hy) {
+    const mine = this.wing ? hands() : this.own;
+    this.ball.visible = true;
+    if (!mine) return;
+    this.sipT = Math.max(0, this.sipT - dt);
+    const thing = !here || mine.asked ? null : this.sipT > 0 ? this.cup : this.holding && !this.flight ? this.inHand : null;
+    const has = mine.holding();
+    if (thing && has !== thing) {
+      mine.drop();
+      mine.hold(thing, { at: thing === this.cup ? [-0.075, 0.05, 0.07] : PINCH, size: thing === this.cup ? 0.85 : 1, lent: true });
+    } else if (!thing && (has === this.inHand || has === this.cup)) mine.hold(null);
+    if (!here) return;
+    if (thing === this.inHand) this.ball.visible = false; // (it's the one in your hand you see)
+    // the palm under the ball, the fingers ahead and up: cocked back as you draw it, and over it goes
+    const cock = this.pull * 0.55 - this.flick * 1.25 - hy * 0.1;
+    this.turn.set(0.5 + cock, -hx * 0.22, -hx * 0.1);
+    const point = _p.set(-0.12, 0, -1).normalize().applyEuler(this.turn);
+    const palm = _u.set(0, 1, 0).applyEuler(this.turn);
+    const at = _at.copy(this.handAt).addScaledVector(palm, (PINCH[0] * this.eye) / AV).addScaledVector(point, (PINCH[2] * this.eye) / AV);
+    if (this.wing) {
+      toWorld(this.wing, at, at);
+      point.applyQuaternion(this.wing.q);
+      palm.applyQuaternion(this.wing.q);
     }
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.009, 0.026, 4, 8), skin);
-    thumb.position.set(-0.025, -0.008, 0.012);
-    thumb.rotation.set(-1.1, 0, 0.35);
-    h.add(thumb);
-    // the forearm, down and back towards your elbow, then your sleeve
-    const wrist = new THREE.Vector3(0.008, -0.045, 0.075);
-    const dir = new THREE.Vector3(0.12, -0.6, 0.8).normalize();
-    const along = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.2, 4, 12), skin);
-    arm.position.copy(wrist).addScaledVector(dir, 0.12);
-    arm.quaternion.copy(along);
-    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.26, 16), std(0x2b2f4a, { roughness: 0.9 }));
-    sleeve.position.copy(wrist).addScaledVector(dir, 0.34);
-    sleeve.quaternion.copy(along);
-    h.add(arm, sleeve);
-    this.scene.add(h);
+    const open = this.flick * 0.6;
+    if (this.sipT <= 0) mine.rest('right', { at, point, palm, elbow: [0.7, -1, -0.1], fingers: [0.62 - open, 0.6 - open, 0.7 - open, 0.85 - open, 0.42 - open * 0.5] }, { world: true, rate: 26 });
+    mine.rest('left', { at: [-0.5, -0.92, -0.5], point: [0.1, -0.5, -1], palm: [1, 0, 0], elbow: [0.6, -1, -0.4], fingers: [0.4, 0.45, 0.5, 0.55, 0.3] });
   }
 
   /** Are you at your end of the table (in the casino: stepped up to it)? Your hand's only there if you are. */
@@ -159,47 +188,24 @@ export class PongRoom extends Stage3D {
   buildRoom() {
     const s = this.scene;
     // the floor: dark, scuffed, and tacky with a decade of spilled lager
-    const floorTex = texture('planks', { repeat: [10 / (12 * HK), 10 / (12 * HK)] });
-    floorTex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.MeshStandardMaterial({ map: floorTex, color: 0x9a7a66, roughness: 0.7 }));
-    floor.rotation.x = -Math.PI / 2;
+    const floor = new THREE.Mesh(tiled('planks', new THREE.PlaneGeometry(10, 10).rotateX(-Math.PI / 2)), wear('planks', HK, { rough: 0.5, color: 0xc8a48c }));
     floor.receiveShadow = true;
     s.add(floor);
     // the sticky bits: shiny puddles, the only clean-looking thing in here
     const spill = std(0x6b4210, { roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.75 });
-    for (const [x, z, r] of [[-0.6, 0.9, 0.22], [0.75, -0.3, 0.3], [-0.9, -1.6, 0.25], [0.4, 1.6, 0.15]]) {
-      const p = new THREE.Mesh(new THREE.CircleGeometry(r, 20), spill);
-      p.rotation.x = -Math.PI / 2;
-      p.scale.y = 0.7;
-      p.position.set(x, 0.002, z);
-      s.add(p);
-    }
+    s.add(welded([[-0.6, 0.9, 0.22], [0.75, -0.3, 0.3], [-0.9, -1.6, 0.25], [0.4, 1.6, 0.15], [1.9, -1.35, 0.32], [-1.5, 2.3, 0.2], [1.7, 2.6, 0.24]].map(([x, z, r]) => new THREE.CircleGeometry(r, 20).scale(1, 0.7, 1).rotateX(-Math.PI / 2).translate(x, 0.002, z)), spill));
 
-    // walls: brick-ish, dark (just inside the room's footprint: in the casino nothing past it is drawn)
-    // (one brick is the casino's: its painting spans 14 of the hall's units)
-    const bk = 14 * HK;
-    const brick = texture('brick', { repeat: [7.4 / bk, 3.2 / bk] });
-    const brickBack = texture('brick', { repeat: [3.4 / bk, 3.2 / bk] });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.2), new THREE.MeshStandardMaterial({ map: brickBack, roughness: 0.95 }));
-    back.position.set(0, 1.6, -2.36);
-    s.add(back);
-    const wallMat = new THREE.MeshStandardMaterial({ map: brick, roughness: 0.95 });
-    const boards = new THREE.MeshStandardMaterial({ map: texture('planks', { repeat: [7.4 / (12 * HK), 1] }), color: 0x8a6a58, roughness: 0.6 });
-    const boardsBack = new THREE.MeshStandardMaterial({ map: texture('planks', { repeat: [3.4 / (12 * HK), 1] }), color: 0x8a6a58, roughness: 0.6 });
-    const WAIN = 1.0;
-    const wb = new THREE.Mesh(new THREE.PlaneGeometry(3.4, WAIN), boardsBack);
-    wb.position.set(0, WAIN / 2, -2.35);
-    s.add(wb);
-    for (const side of [-1, 1]) {
-      const w = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 3.2), wallMat);
-      w.position.set(side * 1.68, 1.6, 1.3);
-      w.rotation.y = -side * Math.PI / 2;
-      s.add(w);
-      const wn = new THREE.Mesh(new THREE.PlaneGeometry(7.4, WAIN), boards);
-      wn.position.set(side * 1.67, WAIN / 2, 1.3);
-      wn.rotation.y = -side * Math.PI / 2;
-      s.add(wn);
-    }
+    // walls: brick over boards (just inside the room's footprint: in the casino nothing past it is
+    // drawn), the casino's own bricks at the casino's size. All three walls are one draw, and so are
+    // their boards
+    const WAIN = 10 * HK; // (the casino's panelling, the same height)
+    const wall = (key, h, off) =>
+      [
+        new THREE.PlaneGeometry(BOX[2] * 2, h).translate(0, h / 2, BACK - 0.025 + off),
+        ...[-1, 1].map((side) => new THREE.PlaneGeometry(DEEP, h).rotateY((-side * Math.PI) / 2).translate(side * (WALL + 0.025 - off), h / 2, MID)),
+      ].map((g) => tiled(key, g));
+    s.add(welded(wall('brick', ROOF, 0), wear('brick', HK)));
+    s.add(welded(wall('planks', WAIN, 0.01), wear('planks', HK, { rough: 0.55, color: 0xb08c78 })));
     this.buildBar(WAIN);
 
     // neon: it buzzes, it flickers, one letter is always about to die
@@ -221,43 +227,45 @@ export class PongRoom extends Stage3D {
       m.position.set(x, y, z);
       m.rotation.y = ry;
       s.add(m);
-      const glow = new THREE.PointLight(color, 3, 3.5, 1.6);
+      const glow = new THREE.PointLight(color, 4, 4.2, 1.5);
       glow.position.set(x * 0.9, y, z + (ry ? 0 : 0.3));
       s.add(glow);
       return m;
     };
     // (over Dave's head, where you look; the title and the score hang on the back wall either side)
     this.neons = [
-      neon('Beer Pong', '#ff3fa8', 96, 0, 2.55, -2.34),
-      neon('COLD BEER', '#3fe0ff', 70, 1.66, 1.9, -1.1, -Math.PI / 2),
-      neon('Dave owes $40', '#ffd23f', 58, -1.66, 1.9, 0.1, Math.PI / 2),
+      neon('Beer Pong', '#ff3fa8', 96, 0, 2.55, BACK + 0.05),
+      neon('COLD BEER', '#3fe0ff', 70, WALL - 0.05, 1.9, -1.3, -Math.PI / 2),
+      neon('Dave owes $40', '#ffd23f', 58, 0.05 - WALL, 1.9, 0.1, Math.PI / 2),
     ];
   }
 
   /**
    * The sports bar's odds and ends, merged (decor3d.js): the drink rail along the wainscot, beams
-   * across the ceiling, a string of bulbs down each wall, two TVs showing the match, a dartboard.
+   * across the ceiling, a string of bulbs down each wall, two TVs showing the match, a dartboard; and
+   * what stands on the floor: kegs, a bench, a high table (STUFF).
    */
   buildBar(wain) {
     const s = this.scene;
     const kit = new Kit();
-    const mats = materialSet();
+    const mats = roomSet(HK, ['wood']);
     // the drink rail, and the skirting
-    kit.box('wood', 3.4, 0.05, 0.1, 0, wain, -2.31);
-    kit.box('wood', 3.4, 0.1, 0.03, 0, 0.05, -2.34);
+    const rail = wain + 0.15 * HK;
+    kit.box('wood', WALL * 2, 0.07, 0.14, 0, rail, BACK + 0.07);
+    kit.box('wood', WALL * 2, 0.1, 0.03, 0, 0.05, BACK + 0.015);
     for (const side of [-1, 1]) {
-      kit.box('wood', 0.1, 0.05, 7.4, side * 1.63, wain, 1.3);
-      kit.box('wood', 0.03, 0.1, 7.4, side * 1.665, 0.05, 1.3);
+      kit.box('wood', 0.14, 0.07, DEEP, side * (WALL - 0.07), rail, MID);
+      kit.box('wood', 0.03, 0.1, DEEP, side * (WALL - 0.015), 0.05, MID);
     }
     // beams across the ceiling, and one down the middle
-    for (const z of [-1.7, 0.6, 2.9, 4.7]) kit.box('wood', 3.4, 0.16, 0.18, 0, ROOF - 0.08, z);
-    kit.box('wood', 0.14, 0.12, 7.4, 0, ROOF - 0.2, 1.3);
+    for (const z of [-1.7, 0.6, 2.9, 4.7]) kit.box('wood', WALL * 2, 0.16, 0.18, 0, ROOF - 0.08, z);
+    kit.box('wood', 0.14, 0.12, DEEP, 0, ROOF - 0.2, MID);
     // string lights: a sagging wire of warm bulbs down each wall, just under the beams
     for (const side of [-1, 1]) {
-      const x = side * 1.6;
+      const x = side * (WALL - 0.1);
       const n = 24;
       for (let i = 0; i <= n; i++) {
-        const z = -2.3 + (7.2 * i) / n;
+        const z = BACK + 0.05 + (7.2 * i) / n;
         const sag = Math.sin(((i % 6) / 6) * Math.PI) * 0.09; // (it dips between each hook)
         kit.add('lamp', new THREE.SphereGeometry(0.022, 6, 4).translate(x, ROOF - 0.32 - sag, z), i % 3 ? 0xffd890 : 0xffb060);
         if (i < n) kit.add('iron', new THREE.CylinderGeometry(0.003, 0.003, 7.2 / n, 3).rotateX(Math.PI / 2).translate(x, ROOF - 0.29 - sag, z + 3.6 / n));
@@ -265,9 +273,15 @@ export class PongRoom extends Stage3D {
     }
     // the TVs: black bezels on the side walls by the door
     const tvs = [[-1, 3.0], [1, 3.1]];
-    for (const [side, z] of tvs) kit.box('iron', 0.05, 0.56, 0.96, side * 1.65, 2.3, z);
+    for (const [side, z] of tvs) kit.box('iron', 0.05, 0.56, 0.96, side * (WALL - 0.035), 2.3, z);
     // the dartboard's black surround
-    kit.add('iron', new THREE.CylinderGeometry(0.3, 0.3, 0.04, 24).rotateZ(Math.PI / 2).translate(1.655, 1.75, 1.3));
+    kit.add('iron', new THREE.CylinderGeometry(0.3, 0.3, 0.04, 24).rotateZ(Math.PI / 2).translate(WALL - 0.03, 1.75, 1.3));
+    // (and Dave's three darts, in the bricks beside it)
+    for (const [y, z] of [[1.98, 0.9], [1.62, 1.72], [1.41, 1.05]]) {
+      kit.add('iron', new THREE.CylinderGeometry(0.006, 0.004, 0.1, 6).rotateZ(Math.PI / 2).translate(WALL - 0.06, y, z));
+      for (const r of [0, Math.PI / 2]) kit.add('paint', new THREE.BoxGeometry(0.045, 0.036, 0.002).rotateX(r).translate(WALL - 0.125, y, z), 0xff3fa8);
+    }
+    this.furnish(kit);
     kit.build(s, mats);
 
     // the match, on both screens (somebody's always losing)
@@ -298,11 +312,11 @@ export class PongRoom extends Stage3D {
     }), this.renderer) });
     for (const [side, z] of tvs) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.495), tv);
-      m.position.set(side * 1.62, 2.3, z);
+      m.position.set(side * (WALL - 0.065), 2.3, z);
       m.rotation.y = -side * Math.PI / 2;
       s.add(m);
     }
-    // the dartboard (three darts in the wall beside it: Dave's)
+    // the dartboard
     const board = new THREE.Mesh(new THREE.CircleGeometry(0.23, 40), new THREE.MeshStandardMaterial({ roughness: 0.8, map: texFrom(paint(256, 256, (g) => {
       g.translate(128, 128);
       for (let i = 0; i < 20; i++) {
@@ -325,9 +339,54 @@ export class PongRoom extends Stage3D {
       g.arc(0, 0, 5, 0, 7);
       g.fill();
     }), this.renderer) }));
-    board.position.set(1.63, 1.75, 1.3);
+    board.position.set(WALL - 0.055, 1.75, 1.3);
     board.rotation.y = -Math.PI / 2;
     s.add(board);
+  }
+
+  /** What stands about on the floor, into the same kit as the rails and the TVs. */
+  furnish(kit) {
+    // 🛢️ the kegs: three on the floor, one up on top with a tap in it
+    const [[ax, az], [bx, bz]] = KEGS;
+    const keg = (x, y, z, stripe) => {
+      const { r, h } = KEG;
+      kit.add('paint', new THREE.CylinderGeometry(r, r, h * 0.62, 20).translate(x, y + h / 2, z), 0x9aa0a8);
+      for (const k of [0.12, 0.88]) kit.add('paint', new THREE.CylinderGeometry(r * (k < 0.5 ? 0.94 : 0.9), r * (k < 0.5 ? 0.9 : 0.94), h * 0.2, 20).translate(x, y + h * k, z), 0x7c828a);
+      for (const k of [0.24, 0.76]) kit.add('paint', new THREE.TorusGeometry(r, 0.012, 6, 24).rotateX(Math.PI / 2).translate(x, y + h * k, z), 0xc6ccd4);
+      kit.add('paint', new THREE.CylinderGeometry(r + 0.003, r + 0.003, h * 0.16, 20, 1, true).translate(x, y + h / 2, z), stripe);
+    };
+    KEGS.forEach(([x, z], i) => keg(x, 0, z, [0xc81e2a, 0xffd23f, 0x1b7a3a][i]));
+    const [tx, tz] = [(ax + bx) / 2, (az + bz) / 2];
+    keg(tx, KEG.h, tz, 0xc81e2a);
+    kit.add('iron', new THREE.CylinderGeometry(0.02, 0.026, 0.16, 8).translate(tx, KEG.h * 2 + 0.07, tz));
+    kit.add('iron', new THREE.CylinderGeometry(0.008, 0.008, 0.12, 6).rotateX(Math.PI / 2).translate(tx, KEG.h * 2 + 0.11, tz + 0.06));
+    kit.add('paint', new THREE.CylinderGeometry(0.014, 0.01, 0.12, 8).translate(tx, KEG.h * 2 + 0.2, tz), 0x111111);
+
+    // 🪑 the bench under what Dave owes: two planks and a leg at each end
+    for (const o of [-1, 1]) kit.box('wood', BENCH.w / 2 - 0.01, 0.045, BENCH.len, BENCH.x + (o * BENCH.w) / 4, BENCH.h - 0.022, BENCH.z);
+    for (const o of [-1, 1]) {
+      const z = BENCH.z + o * (BENCH.len / 2 - 0.2);
+      for (const p of [-1, 1]) kit.box('iron', 0.035, BENCH.h - 0.045, 0.035, BENCH.x + p * (BENCH.w / 2 - 0.05), (BENCH.h - 0.045) / 2, z);
+      kit.box('iron', BENCH.w - 0.1, 0.03, 0.035, BENCH.x, 0.12, z);
+    }
+
+    // 🍻 the high table by the door, three stools, and what's left of somebody's evening
+    kit.add('iron', new THREE.CylinderGeometry(0.2, 0.22, 0.03, 20).translate(HIGH.x, 0.015, HIGH.z));
+    kit.add('iron', new THREE.CylinderGeometry(0.035, 0.035, HIGH.h - 0.05, 10).translate(HIGH.x, HIGH.h / 2, HIGH.z));
+    kit.add('wood', new THREE.CylinderGeometry(HIGH.r, HIGH.r, 0.045, 28).translate(HIGH.x, HIGH.h - 0.022, HIGH.z));
+    for (const [x, z] of STOOLS) {
+      kit.add('iron', new THREE.CylinderGeometry(0.15, 0.17, 0.02, 18).translate(x, 0.01, z));
+      kit.add('iron', new THREE.CylinderGeometry(0.022, 0.022, 0.7, 8).translate(x, 0.36, z));
+      kit.add('iron', new THREE.TorusGeometry(0.12, 0.01, 6, 20).rotateX(Math.PI / 2).translate(x, 0.27, z));
+      kit.add('paint', new THREE.CylinderGeometry(0.17, 0.155, 0.075, 20).translate(x, 0.735, z), 0x7a1020);
+    }
+    for (const [x, z, tipped] of [[-0.14, 0.1], [0.12, 0.16], [0.08, -0.15, true]]) {
+      const cup = new THREE.CylinderGeometry(CUP.R, CUP.R * 0.65, CUP.H, 16);
+      if (tipped) cup.rotateZ(Math.PI / 2).translate(0, CUP.R, 0);
+      else cup.translate(0, CUP.H / 2, 0);
+      kit.add('paint', cup.translate(HIGH.x + x, HIGH.h, HIGH.z + z), 0xd8202a);
+      if (!tipped) kit.add('paint', new THREE.CylinderGeometry(CUP.R * 0.93, CUP.R * 0.93, 0.004, 16).translate(HIGH.x + x, HIGH.h + CUP.H, HIGH.z + z), 0xf0b030);
+    }
   }
 
   buildTable() {
@@ -349,18 +408,19 @@ export class PongRoom extends Stage3D {
         g.fill();
       }
     }), this.renderer);
-    const wood = std(0x0d3b24, { roughness: 0.5 });
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(W, 0.04, L), [wood, wood, new THREE.MeshStandardMaterial({ map: top, roughness: 0.45 }), wood, wood, wood]);
-    slab.position.y = H - 0.02;
-    slab.castShadow = slab.receiveShadow = true;
-    s.add(slab);
-    const leg = std(0x222222, { metalness: 0.7, roughness: 0.3 });
-    for (const x of [-1, 1])
-      for (const z of [-1, 1]) {
-        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, H - 0.04), leg);
-        m.position.set(x * (W / 2 - 0.05), (H - 0.04) / 2, z * (L / 2 - 0.1));
-        s.add(m);
-      }
+    // the top: painted ply, a bit of its grain still showing through. (It lies on the frame: two
+    // draws for the table, legs and all, and the legs are walnut like everything else round here)
+    const ply = new THREE.Mesh(new THREE.PlaneGeometry(W, L).rotateX(-Math.PI / 2).translate(0, H, 0), bumpy(new THREE.MeshStandardMaterial({ map: top, roughness: 0.4 }), 'wood', [1, 2], 0.5));
+    ply.receiveShadow = true;
+    const frame = [slab('wood', W, 0.036, L, 0, H - 0.022, 0)];
+    for (const x of [-1, 1]) {
+      frame.push(slab('wood', 0.025, 0.07, L - 0.16, x * (W / 2 - 0.05), H - 0.075, 0)); // (the apron)
+      for (const z of [-1, 1]) frame.push(slab('wood', 0.045, H - 0.04, 0.045, x * (W / 2 - 0.05), (H - 0.04) / 2, z * (L / 2 - 0.1)));
+    }
+    for (const z of [-1, 1]) frame.push(slab('wood', W - 0.1, 0.07, 0.025, 0, H - 0.075, z * (L / 2 - 0.1)));
+    const body = welded(frame, wear('wood', HK));
+    body.castShadow = body.receiveShadow = true;
+    s.add(ply, body);
   }
 
   // ---------- 🥤 the cups ----------
@@ -455,10 +515,32 @@ export class PongRoom extends Stage3D {
     return u * u;
   }
 
+  /** 🎯 Steady Hand: a gold sight round your aim (rank 0: off). A bar more on it for every rank. */
+  setSteady(rank) {
+    if (!rank) return void (this.sight && (this.sight.visible = false));
+    if (this.sightRank !== rank) {
+      this.sight?.removeFromParent();
+      const bars = 2 + rank * 2;
+      const parts = [new THREE.TorusGeometry(0.075, 0.003, 6, 40).rotateX(Math.PI / 2)];
+      for (let i = 0; i < bars; i++) {
+        const a = (i / bars) * Math.PI * 2;
+        parts.push(new THREE.BoxGeometry(0.004, 0.004, 0.03).translate(0, 0, 0.088).rotateY(a));
+      }
+      this.sight = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ color: 0xffc83a, toneMapped: false }));
+      this.scene.add(this.sight);
+      this.sightRank = rank;
+    }
+  }
+
   /** Show where you're aiming (null hides it). path: dots along the first part of the arc. */
   aim(spot, path = null) {
     this.reticle.visible = !!spot;
     if (spot) this.reticle.position.set(spot.x, spot.y + 0.004, spot.z);
+    if (this.sight) {
+      this.sight.visible = !!spot && this.steady;
+      if (spot) this.sight.position.set(spot.x, spot.y + 0.006, spot.z);
+      if (!calm()) this.sight.rotation.y += 0.01;
+    }
     const shown = path ? Math.floor(path.length * 0.55) : 0;
     // (from the ball in your hand, like the throw itself)
     const off = path && this.holding && this.atTable ? this.ball.position.clone().sub(new THREE.Vector3(...path[0])) : null;
@@ -481,18 +563,21 @@ export class PongRoom extends Stage3D {
     this.daveDrunk = level;
     this.tween(1.2, (k) => (this.daveSip = Math.sin(k * Math.PI)));
   }
-  /** Where Dave's head is on screen (for his speech bubble), in px from the stage's top-left. */
-  daveHead() {
-    const p = new THREE.Vector3();
-    this.dave.head.getWorldPosition(p);
-    p.y += 0.22;
-    p.project(this.camera);
-    return { x: (p.x * 0.5 + 0.5) * this.container.clientWidth, y: (-p.y * 0.5 + 0.5) * this.container.clientHeight };
+  /** Just over Dave's head (in v, the hall's units): what he says goes there. False: you're not in here. */
+  daveHead(v) {
+    this.dave.head.getWorldPosition(v);
+    v.y += 0.22;
+    if (this.wing) v.applyMatrix4(this.wing.M);
+    return !this.wing || this.wing.inside;
   }
 
   /** Your turn to drink: the camera tips back. */
   youDrink() {
     this.tween(1.1, (k) => (this.gulp = Math.sin(k * Math.PI)));
+    const mine = this.wing ? hands() : this.own;
+    if (!mine || !this.atTable) return;
+    this.sipT = 1.3;
+    mine.play('drink');
   }
 
   update(dt, t) {
@@ -524,14 +609,11 @@ export class PongRoom extends Stage3D {
     const up = hy > 0 ? hy * 0.1 : hy * 0.06; // (lower than that and it's out of sight)
     this.handAt.set(0.15 + hx * 0.2 + Math.sin(t * 23) * tr, this.eye - 0.3 + up - this.pull * 0.05 + this.flick * 0.05 + Math.sin(t * 31) * tr, z);
     const here = this.atTable;
-    this.hand.visible = here;
-    this.hand.position.copy(this.handAt);
-    // the hand turns a little toward where it's throwing, and tips as it goes across
-    this.hand.rotation.set(this.pull * 0.5 - this.flick * 0.6 - hy * 0.12, -hx * 0.22, -hx * 0.1);
     if (!f && this.holding) {
       if (here) this.ball.position.copy(this.handAt);
       else this.ball.position.copy(BALL_REST); // nobody at the table: it's waiting by your cups
     }
+    this.holdOn(dt, here, hx, hy);
 
     // the splash
     this.drops = this.drops.filter((d) => {
@@ -558,12 +640,13 @@ export class PongRoom extends Stage3D {
     this.lamp.rotation.z = Math.sin(t * 0.8) * 0.04 * sway;
 
     // the camera: your eyes, standing at your end, looking down the table (on its own, on a
-    // portrait phone, a step further back so the table fits); drunk, the whole room sways
+    // portrait phone, a step further back so the table fits). Drunk, it's your eyes and your hand that
+    // go, never the room: drunk3d.js has the one, the tremble up there the other
     const narrow = this.wing ? 0 : Math.max(0, 1 - this.camera.aspect);
     const ez = STAND_Z + narrow * 0.5;
-    this.camera.position.set(Math.sin(t * 0.7) * 0.035 * sway, this.eye + Math.sin(t * 1.1) * 0.015 * sway, ez);
-    this.focus.set(Math.sin(t * 0.5) * 0.03 * sway, this.eye - Math.tan(LOOK_DOWN) * 2 + this.gulp * 1.2, ez - 2);
+    this.camera.position.set(0, this.eye, ez);
+    this.focus.set(0, this.eye - Math.tan(LOOK_DOWN) * 2 + this.gulp * 1.2, ez - 2);
     this.camera.lookAt(this.focus);
-    this.camera.rotation.z += Math.sin(t * 0.45) * 0.025 * sway;
+    this.own?.tick(dt, this.camera); // (in the casino, you3d.js sees to them)
   }
 }

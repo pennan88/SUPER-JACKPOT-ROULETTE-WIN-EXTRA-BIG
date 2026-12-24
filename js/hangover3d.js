@@ -3,6 +3,10 @@
 
 import * as THREE from 'three';
 import { Stage3D, texFrom, screenCase } from './kitchen3d.js';
+import { finish } from './decor3d.js';
+import { bumpy, pieces, slab, wear, welded } from './roomkit.js';
+
+const HALL_K = 3.4 / 14.8; // one of the hall's units in here (your eyes are 3.4 up when you're on your feet)
 import { buildAvatar } from './avatar.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -125,7 +129,7 @@ function newspaper(headlines) {
 }
 
 // 🏨 the upgrades, if you bought them: a painting of Dave, champagne, a hot tub, a tiger
-function hotelProps(s, tier, renderer) {
+function hotelProps(s, tier, renderer, top) {
   const rank = { motel: 0, suite: 1, hottub: 2, tiger: 3 }[tier] || 0;
   const out = { bubbles: [], tail: null };
   if (rank < 1) return out;
@@ -165,7 +169,8 @@ function hotelProps(s, tier, renderer) {
   s.add(bottle);
   if (rank >= 2) {
     // a hot tub by the window, bubbling away
-    const tub = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 0.9, 32, 1, true), new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.5, side: THREE.DoubleSide }));
+    const tub = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 0.9, 32, 1, true), finish('planks', { repeat: [3, 0.33], color: [1.6, 1.9, 1.5] }));
+    tub.material.side = THREE.DoubleSide;
     tub.position.set(2.5, 0.45, -6.6);
     s.add(tub);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.08, 8, 40), new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.4 }));
@@ -186,15 +191,13 @@ function hotelProps(s, tier, renderer) {
   }
   if (rank >= 3) {
     // a chandelier…
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.05, 8, 32), gold);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(0, 5.2, -3);
-    s.add(ring);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: 0xfff1c0 }));
-      bulb.position.set(Math.cos(a) * 0.8, 5.1, -3 + Math.sin(a) * 0.8);
-      s.add(bulb);
+    // (the casino's own crystal, a small one: 19 of its units tall, cut down to a bit over two of ours)
+    const real = pieces([['chandelier', new THREE.Matrix4().makeScale(0.115, 0.115, 0.115).setPosition(0, top, -3)]]);
+    if (real) s.add(...real);
+    else {
+      s.add(welded([new THREE.TorusGeometry(0.8, 0.05, 8, 32).rotateX(Math.PI / 2).translate(0, 5.2, -3)], gold));
+      const bulbs = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2).map((a) => new THREE.SphereGeometry(0.1, 10, 8).translate(Math.cos(a) * 0.8, 5.1, -3 + Math.sin(a) * 0.8));
+      s.add(welded(bulbs, new THREE.MeshBasicMaterial({ color: 0xfff1c0 })));
     }
     // …and a tiger, asleep on the carpet. nobody knows where it came from either.
     const stripes = texFrom(
@@ -266,13 +269,22 @@ export class HangoverScene extends Stage3D {
     );
     paper.wrapS = paper.wrapT = THREE.RepeatWrapping;
     paper.repeat.set(4, 2);
-    const room = new THREE.Mesh(new THREE.BoxGeometry(12, 6.5, 16), new THREE.MeshStandardMaterial({ map: paper, side: THREE.BackSide, roughness: 0.9 }));
+    const room = new THREE.Mesh(new THREE.BoxGeometry(12, 6.5, 16), bumpy(new THREE.MeshStandardMaterial({ map: paper, side: THREE.BackSide, roughness: 0.85 }), 'velvet', [5, 3], 0.4)); // (flock wallpaper)
     room.position.set(0, 3.25, -0.5);
     s.add(room);
-    const carpet = new THREE.Mesh(new THREE.PlaneGeometry(12, 16), new THREE.MeshStandardMaterial({ color: 0x6b5a48, roughness: 1 }));
+    const carpet = new THREE.Mesh(new THREE.PlaneGeometry(12, 16), bumpy(new THREE.MeshStandardMaterial({ color: 0x6b5a48, roughness: 1 }), 'carpet', [12 / (24 * HALL_K), 16 / (24 * HALL_K)], 0.9));
     carpet.rotation.x = -Math.PI / 2;
     carpet.position.set(0, 0.01, -0.5);
     s.add(carpet);
+    // on its own, walnut round the room: a skirting, a dado rail, a cornice (one piece with the
+    // nightstand). In the casino the walls you see are the building's, and they've got theirs
+    const wood = [];
+    if (!this.wing) for (const [y, h, d] of [[0.16, 0.32, 0.08], [1.05, 0.09, 0.07], [6.36, 0.28, 0.2]]) {
+      for (const x of [-1, 1]) wood.push(slab('wood', d, h, 16, x * (6 - d / 2), y, -0.5));
+      if (y !== 1.05) wood.push(slab('wood', 12, h, d, 0, y, -8.5 + d / 2));
+      else for (const x of [-1, 1]) wood.push(slab('wood', 3.8, h, d, x * 4.1, y, -8.5 + d / 2)); // (either side of the window)
+      wood.push(slab('wood', 12, h, d, 0, y, 7.5 - d / 2));
+    }
 
     // the window, far wall: pure daylight behind a set of blinds
     const sky = texFrom(
@@ -291,11 +303,7 @@ export class HangoverScene extends Stage3D {
     s.add(win);
     this.winMat = win.material;
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xf0ece4, roughness: 0.6 });
-    for (const [w, h, x, y] of [[4.4, 0.2, 0, 4.7], [4.4, 0.2, 0, 1.3], [0.2, 3.6, -2.1, 3], [0.2, 3.6, 2.1, 3]]) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.25), frameMat);
-      b.position.set(x, y, -8.1);
-      s.add(b);
-    }
+    s.add(welded([[4.4, 0.2, 0, 4.7], [4.4, 0.2, 0, 1.3], [0.2, 3.6, -2.1, 3], [0.2, 3.6, 2.1, 3]].map(([w, h, x, y]) => new THREE.BoxGeometry(w, h, 0.25).translate(x, y, -8.1)), frameMat));
     this.slats = [];
     const slatMat = new THREE.MeshStandardMaterial({ color: 0xe9e2d2, roughness: 0.7, side: THREE.DoubleSide });
     for (let i = 0; i < 17; i++) {
@@ -347,7 +355,7 @@ export class HangoverScene extends Stage3D {
       dp.setZ(i, Math.sin(x * 1.7) * 0.12 + Math.cos(y * 2.3 + x) * 0.1 + Math.sin(x * 4 + y * 3) * 0.04);
     }
     duvetGeo.computeVertexNormals();
-    const duvet = new THREE.Mesh(duvetGeo, new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.95 }));
+    const duvet = new THREE.Mesh(duvetGeo, bumpy(new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.95 }), 'velvet', [4, 2.5], 0.5));
     duvet.rotation.x = -Math.PI / 2;
     duvet.position.set(0, 0.75, 3.3);
     s.add(duvet);
@@ -357,10 +365,10 @@ export class HangoverScene extends Stage3D {
     s.add(pillow);
 
     // nightstand: the phone, and a $5 glass of water
-    const wood = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.6 });
-    const stand = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.1, 1.3), wood);
-    stand.position.set(2.5, 0.55, 1.3);
-    s.add(stand);
+    // (two drawers and a top that overhangs: the top's where it always was)
+    wood.push(slab('wood', 1.4, 1.02, 1.2, 2.5, 0.51, 1.3), slab('wood', 1.56, 0.08, 1.36, 2.5, 1.06, 1.3));
+    for (const y of [0.3, 0.76]) wood.push(slab('wood', 0.04, 0.38, 1.04, 1.79, y, 1.3), slab('wood', 1.24, 0.38, 0.04, 2.5, y, 0.69));
+    s.add(welded(wood, wear('wood', HALL_K, { color: [2.2, 2.4, 2.2] })));
     this.phone = new THREE.Group();
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.98), new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.3, metalness: 0.4 }));
     this.phone.add(body);
@@ -410,17 +418,9 @@ export class HangoverScene extends Stage3D {
     // there is a traffic cone in your bed. nobody knows why.
     const cone = new THREE.Group();
     const orange = new THREE.MeshStandardMaterial({ color: 0xff6a13, roughness: 0.6 });
-    const c = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.4, 24), orange);
-    c.position.y = 0.8;
-    cone.add(c);
-    for (const y of [0.55, 0.95]) {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.45 * (1 - (y - 0.1) / 1.4) + 0.02, 0.45 * (1 - (y - 0.2) / 1.4) + 0.02, 0.12, 24, 1, true), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }));
-      band.position.y = y;
-      cone.add(band);
-    }
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 1.1), orange);
-    foot.position.y = 0.05;
-    cone.add(foot);
+    cone.add(welded([new THREE.ConeGeometry(0.45, 1.4, 24).translate(0, 0.8, 0), new THREE.BoxGeometry(1.1, 0.1, 1.1).translate(0, 0.05, 0)], orange));
+    const bands = [0.55, 0.95].map((y) => new THREE.CylinderGeometry(0.45 * (1 - (y - 0.1) / 1.4) + 0.02, 0.45 * (1 - (y - 0.2) / 1.4) + 0.02, 0.12, 24, 1, true).translate(0, y, 0));
+    cone.add(welded(bands, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 })));
     cone.rotation.set(0.25, 0.4, -0.35); // tucked into bed with you
     cone.scale.setScalar(0.8);
     cone.position.set(0.9, 0.72, 1.7);
@@ -434,7 +434,7 @@ export class HangoverScene extends Stage3D {
       s.add(news);
     }
     // the upgrades you bought
-    this.props = hotelProps(s, hotel, this.renderer);
+    this.props = hotelProps(s, hotel, this.renderer, this.wing ? 30 * HALL_K : 6.5); // (the ceiling: the building's, or our own box's)
     if (hotel !== 'motel') room.material.color.set(0xffe2b8); // warmer, fancier walls
     // married? they're standing at the end of the bed, arms crossed
     if (spouse) {

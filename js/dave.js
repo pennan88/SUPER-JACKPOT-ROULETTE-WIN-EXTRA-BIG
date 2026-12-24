@@ -4,6 +4,12 @@
 
 import * as THREE from 'three';
 import { on } from './events.js';
+import { BAR_SPOT } from './floorplan.js';
+import { buildAvatar } from './avatar.js';
+import { ready } from './body3d.js';
+import * as powerups from './powerups.js';
+import { acted, spent } from './cardfx3d.js';
+import { often } from './worldcards.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[(Math.random() * arr.length) | 0];
@@ -52,7 +58,34 @@ const ANSWERS = {
 const ANGRY_HI = ['YOU. 😤', 'We need to TALK.', 'Oh you think you can text me like THAT?', 'Move. I\'m standing here now. ANGRILY.'];
 
 // ---------- the 3D Dave ----------
-export function buildDave() {
+// his look, down to the tie (it's his round the head: the shop's is a copy)
+const DAVE = { sex: 'm', skin: '#f1c27d', hair: 'spiky', hairColor: '#6b4423', facial: 'stubble', face: 'sozzled', top: 'tshirt', shirt: '#dce8f6', pants: '#353c4a', shoes: '#4a2a12', hat: 'davetie', held: 'beer', build: 'big' };
+/** Dave. over: anything he's wearing different (a balaclava, for the big one). */
+export function buildDave(over = null) {
+  if (!ready()) return chunkyDave();
+  const a = buildAvatar({ ...DAVE, ...over });
+  a.root.scale.setScalar(0.8);
+  // his beer: put it away (mug.visible) and his hand's his own again
+  const mug = a.held3;
+  let held = true;
+  Object.defineProperty(mug, 'visible', { get: () => held, set: (on) => (held = a.holding = on) });
+  a.mug = mug;
+  // his face, as a colour anybody can change (he goes red): his cheeks follow, a shade at a time
+  const color = new THREE.Color(DAVE.skin);
+  const shown = color.clone();
+  a.headMat = { color };
+  const before = a.mesh.onBeforeRender;
+  a.mesh.onBeforeRender = (...x) => {
+    if (Math.abs(color.r - shown.r) + Math.abs(color.g - shown.g) + Math.abs(color.b - shown.b) > 0.03) {
+      shown.copy(color);
+      a.blush(shown.getHex(), 1);
+    }
+    before(...x);
+  };
+  return a;
+}
+/** The old Dave, all spheres and capsules, for when the real people didn't load. */
+function chunkyDave() {
   const skin = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.65 });
   const shirt = new THREE.MeshStandardMaterial({ color: 0xdce8f6, roughness: 0.8 });
   const sweat = new THREE.MeshStandardMaterial({ color: 0xb4c6dc, roughness: 0.9 });
@@ -176,10 +209,17 @@ export function buildDave() {
   return { root, body, head, headMat, armL, armR, mug, legs };
 }
 
-// where Dave comes from (and staggers back to): the bar, in the south-west corner of the hall
-const BAR_SPOT = [-66, 38];
+// where Dave comes from (and staggers back to): the bar, in the south-west corner of the hall (BAR_SPOT)
 // the games he'll watch you play (wherever he's found you)
 const GAMES = new Set(['roulette', 'blackjack', 'slots', 'rodeo', 'pong']);
+// 🤝 once a day, if you've the card for it: he pays you. There's always a story
+const STORIES = [
+  ['Here. {x}. Before you ask: yes, I sold the car on 17.', 'It landed on 18. A guy bought it off the wheel.'],
+  ["Don't make it weird. {x}. I'm paying you BACK.", 'I found it in a coat. The coat was not mine.'],
+  ['{x}! Every cent! …of some of it.', 'My wife found the OTHER receipt. We had a talk.'],
+  ["I won. ME. {x}, that's your half.", "It's not half. Please don't do the maths."],
+  ['{x}. Sorry it took a while. And the shoes.', 'I was going to invest it for you. In shrimp.'],
+];
 const NOPE = ['wow ok', 'After everything I did for you. 🥲', "Fine. I'll ask Grandma.", "Cool cool cool. I'm fine. I'm FINE.", "That's ok. I'll just stand here. Thirsty."];
 
 /**
@@ -284,7 +324,7 @@ export function createDave({ people, store, sound, toast, booze, getBalance, bor
   // ---------- visits ----------
   function scheduleVisit(ms = rand(150000, 300000)) {
     clearTimeout(visitTimer);
-    visitTimer = setTimeout(() => (isIdle() && !document.hidden ? visit() : scheduleVisit(20000)), ms);
+    visitTimer = setTimeout(() => (isIdle() && !document.hidden ? visit() : scheduleVisit(20000)), ms / often());
   }
 
   /** Dave sets off from the bar to wherever you are. */
@@ -303,6 +343,7 @@ export function createDave({ people, store, sound, toast, booze, getBalance, bor
       say(angry ? pick(ANGRY_HI) : first ? "Heyyy! I'm Dave! 🍺 You look like a person who'd lend a guy a fiver." : pick(HI), 3.6);
       react = { kind: 'win', t: 1.4 };
       if (angry) setTimeout(actAngry, 1400);
+      else setTimeout(payBack, 4200);
     });
     return true;
   }
@@ -458,12 +499,37 @@ export function createDave({ people, store, sound, toast, booze, getBalance, bor
     } else if (net < 0) {
       react = { kind: 'lose', t: 0 };
       say(pick(LOSE));
-      if (Math.random() < 0.55) setTimeout(ask, 1800);
+      if (Math.random() < 0.55) setTimeout(() => payBack() || ask(), 1800);
     }
     if (spinsHere >= 3) setTimeout(() => mode === 'here' && !me.asking() && leave(), 4500);
   }
   // (main.js tells him about roulette; the rest he sees for himself, stood there)
   on('spin', (e) => e.game !== 'roulette' && GAMES.has(e.game) && onSpin(e.net));
+
+  /** 🤝 Dave Pays Back (a power-up): $50 to $500, hand to hand, with an apology. Once a day. */
+  function payBack() {
+    const deal = powerups.fx('daveowes');
+    if (!deal || mode !== 'here' || angryVisit || me.asking() || !powerups.canOnce('daveowes')) return false;
+    if (powerups.capLeft() < deal.min) return spent('daveowes'), false; // (he'll have it tomorrow. He says)
+    const most = Math.min(deal.max, powerups.capLeft());
+    const got = powerups.money(Math.round((deal.min + Math.random() * (most - deal.min)) / 5) * 5, 'daveowes');
+    if (!got) return false;
+    powerups.once('daveowes');
+    const [hello, story] = pick(STORIES);
+    react = { kind: 'ask', t: 0 };
+    say(hello.replace('{x}', money(got)), 4);
+    setTimeout(() => {
+      repay(got, at); // (it's yours whether or not he's still stood there)
+      state.owed = Math.max(0, state.owed - got);
+      save();
+      acted('daveowes', { amount: got, line: state.owed ? `He still owes you ${money(state.owed)}` : 'With a story', from: at() });
+      react = { kind: 'win', t: 0 };
+    }, 1300);
+    setTimeout(() => mode === 'here' && !me.asking() && say(story, 4), 4300);
+    return true;
+  }
+  // (somebody told him you've got a card with his name on it: he's on his way)
+  powerups.onPick(({ card }) => card.id === 'daveowes' && (meet('card'), scheduleVisit(rand(25000, 45000))));
 
   // click Dave (or tap him)
   function poke() {
@@ -567,7 +633,7 @@ export function createDave({ people, store, sound, toast, booze, getBalance, bor
     emit('message');
     hooks.onText?.(msg);
     if (!banner || hooks.isReading?.()) return;
-    toast(`💬 Dave 🍺: ${msg}  (📱 P)`);
+    toast(`💬 Dave 🍺: ${msg}  (📱 T)`);
   }
 
   function text(msg) {
@@ -625,8 +691,10 @@ export function createDave({ people, store, sound, toast, booze, getBalance, bor
           state.owed -= 25;
           save();
           toast(`💸 Dave sent you ${money(25)} back! He still owes you ${money(state.owed)}.`);
-        } else if (!booze.blackedOut()) {
-          booze.add({ emoji: '🍹', name: "Dave's Special (mostly ice)", abv: 1.5 });
+        } else {
+          // (cash, not a cocktail: a drink's only ever something you ordered)
+          repay(10, from);
+          toast('💸 Dave sent you $10. "get urself a drink, king". No idea whose $10 it is.');
         }
       }, 3500);
     }
@@ -678,6 +746,8 @@ export function createDave({ people, store, sound, toast, booze, getBalance, bor
     return angry ? '😤 Dave is on his way. He is not happy.' : '🍺 Dave is on his way.';
   };
   // …and asks to borrow some, now (casino.dave.borrow())
+  // …and pays you back, now, if you've the 🤝 card (once a day: casino.powerups.prime('daveowes') and he'll do it again)
+  window.casino.dave.pay = () => (mode !== 'here' ? "Dave isn't stood with you yet. (casino.dave() first)" : payBack() ? '🤝 It is happening.' : 'Not today. (No card, already paid today, or the cards are all paid out.)');
   window.casino.dave.borrow = () => (mode !== 'here' ? "Dave isn't stood with you yet. (casino.dave() first)" : me.asking() || people.asking() ? 'Somebody is already asking you something.' : (ask(), '🍺 Dave wants a loan.'));
 
   return {

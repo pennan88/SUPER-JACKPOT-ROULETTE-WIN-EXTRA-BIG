@@ -12,6 +12,9 @@
 import { HeistScene } from './heist3d.js';
 import { celebrate, winLevel, fxActive } from './fx.js';
 import { emit, on } from './events.js';
+import { acted, spent } from './cardfx3d.js';
+import { toWorld } from './world.js';
+import * as powerups from './powerups.js';
 import * as M from './heist-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
@@ -24,6 +27,7 @@ const DOWN = ['ArrowDown', 'KeyS'];
 const DRAG_PX = 90; // drag this far to sidestep one unit
 const DIAL_KEYS = 1.4; // radians per second with the arrow keys
 const BAN_MS = 60e3;
+const NITRO = { secs: 3, times: 2.2 }; // 🛵 Grandma's Turbo: this long, this much faster (and nothing stops you)
 const WALK_OUT = 12000; // how long the end stands there before you're let go anyway
 
 // ---------- 💬 what Dave says in the group chat (it's just you and Dave. he calls it the group chat.) ----------
@@ -60,6 +64,7 @@ const ROWS = {
   lasers: [['A D / ← →', 'sidestep · or drag'], ['W / Space', 'jump the low lasers · or swipe up'], ['S / ↓', 'duck the high ones · or swipe down']],
   dial: [['Drag', 'grab the dial and turn it'], ['A D / ← →', 'turn it'], ['Wheel', 'one number a click'], ['Hold', 'on the clunk till the lamp goes green']],
   getaway: [['A D / ← →', 'steer round them'], ['Swipe / tap', 'a side']],
+  nitro: [['A D / ← →', 'steer round them'], ['Space / the red button', "Grandma's Turbo, once"], ['Swipe / tap', 'a side']],
   end: [['Click / Enter', 'walk out']],
 };
 
@@ -176,6 +181,8 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
   let act = null; // a jump or duck, waiting for the next tick
   let spin = 0; // dial turn from dragging (or the mouse wheel), waiting for the next tick
   let ending = false;
+  let boosts = 0; // 🛵 goes on the red button left
+  let seen = 0; // 🥽 ghosts shown so far
   let night = 0; // which night it is: a timer from a night that's over does nothing
 
   const $ = (s) => el.querySelector(s);
@@ -194,6 +201,26 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
       t: `${who.replace('{n}', n)} (${role}): ${crew[id] ? perk : id === 'date' && !gf.dating() ? 'single. no lookout' : 'not in'}`,
       ok: !!crew[id],
     }));
+  }
+
+  // ---------- 🃏 your power-ups on the night ----------
+  /** Somewhere in front of you, in the hall's coordinates (for the cards' sparks). */
+  const ahead = (y = -0.3) => {
+    if (!scene?.wing) return null;
+    const v = scene.camera.position.clone().set(0, y, -2).applyQuaternion(scene.camera.quaternion).add(scene.camera.position);
+    return toWorld(scene.wing, v);
+  };
+  /** 🛵 THE RED BUTTON. */
+  function nitro() {
+    if (phase !== 'getaway' || boosts <= 0) return;
+    boosts--;
+    gw.boost = NITRO.secs;
+    scene.boost(NITRO.secs);
+    acted('turbo', { line: 'HOLD ON TO YOUR TEETH, DEAR', from: ahead(-0.6) });
+    banner('NITRO! 🔥', 'good');
+    sound.boom(0.4, 0.7);
+    [90, 120, 160, 215, 290].forEach((f, i) => sound.blip(f, 0.5, 'sawtooth', 0.09, i * 0.11)); // it was never meant to do this
+    sound.blip(1760, 1.6, 'triangle', 0.03, 0.4);
   }
 
   // ---------- 🦹 0: Dave, at the door ----------
@@ -220,6 +247,14 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
     cor = M.newCorridor(Math.random, perks.laserSpeed); // (Marco's eco mode: slower, for real)
     scene.setCorridor(cor);
     scene.setMode('lasers');
+    scene.setGoggles(powerups.has('goggles'));
+    scene.setGloves(powerups.has('gloves'));
+    // 🥽 a beep for every ghost, and the card itself for the first
+    seen = 0;
+    scene.onGhost = (b) => {
+      sound.blip({ low: 520, high: 1040, wall: 780 }[b.kind], 0.05, 'sine', 0.05);
+      if (!seen++) acted('goggles', { line: "Green's where the next one will be", from: ahead() });
+    };
     phase = 'ready';
     talk(`📻 Dave: ${crew.marco ? 'marco says' : 'i read online'} the lasers are "basically decorative". jump the low ones, duck the high ones, find the gap in the walls`, { radio: true });
     after(3600, () => {
@@ -296,6 +331,8 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
       gw = M.newGetaway(perks.lives);
       scene.maxLives = perks.lives;
       scene.setGetaway(gw);
+      boosts = powerups.fx('turbo')?.boosts ?? 0;
+      scene.setTurbo(boosts > 0);
       scene.setMode('getaway');
       phase = 'ready';
       talk(
@@ -321,9 +358,18 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
   }
 
   function tickGetaway(dt) {
-    for (const r of M.getawayStep(gw, dt)) {
+    // 🛵 on nitro you're faster, and whoever's in the way isn't for long
+    const fast = gw.boost > 0;
+    if (fast) gw.boost -= dt;
+    for (const r of M.getawayStep(gw, fast ? dt * NITRO.times : dt)) {
       if (!r.hit) continue;
       r.ob.knocked = true;
+      if (fast) {
+        gw.lives++;
+        sound.boom(0.25);
+        banner(pick(['COMING THROUGH! 🔥', 'BEEP BEEP!', 'SORRY, DEAR!']), 'good');
+        continue;
+      }
       scene.hit();
       sound.boom(0.35);
       sound.blip(220, 0.25, 'sawtooth', 0.08);
@@ -342,6 +388,12 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
     const amount = M.loot({ heat, lives: gw.lives, maxLives: perks.lives, typical });
     const cut = M.daveCut(amount);
     adjust(amount - cut);
+    // 🧤 Sticky Gloves: a fifth more came along (yours: Dave doesn't know about it)
+    const stuck = powerups.has('gloves') ? powerups.money(amount * powerups.fx('gloves').more, 'gloves') : 0;
+    if (stuck) {
+      adjust(stuck);
+      after(900, () => acted('gloves', { amount: stuck, line: 'It stuck to your gloves. Officer', from: ahead(-0.5) }));
+    } else if (powerups.has('gloves')) spent('gloves');
     dave.owe(cut);
     const hat = grantHat();
     reset(M.COOLDOWN);
@@ -354,12 +406,13 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
         scene.board('💰 CLEAN GETAWAY', [
           { t: `the take: ${money(amount)} in chips` },
           { t: `dave's cut: ${money(cut)} "for expenses" (he owes u)` },
+          stuck && { t: `🧤 stuck to your gloves: ${money(stuck)}` },
           hat && { t: '🦹 the balaclava is yours (📱 Style)' },
           { t: 'next one: after dave has a nap' },
         ].filter(Boolean));
         talk('WE DID IT!!! i kept a bit for expenses. i owe u. obviously 🦹');
         phase = 'end';
-        end.won = amount - cut;
+        end.won = amount - cut + stuck;
         end.typical = typical;
         after(WALK_OUT, close);
       })
@@ -400,6 +453,7 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
       return;
     }
     if (phase === 'end') return close();
+    if (phase === 'getaway' && boosts > 0 && scene.clicks.at(e.clientX, e.clientY)?.id === 'nitro') return nitro();
     drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, last: e.clientX, from: cor?.x || 0, a: null };
     if (phase === 'dial') {
       // grab the dial and turn it round its middle (or, too near the middle to tell, side to side)
@@ -465,6 +519,7 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
     } else if (UP.includes(k) || DOWN.includes(k)) {
       e.preventDefault();
       if (phase === 'lasers' && !e.repeat) act = UP.includes(k) ? 'jump' : 'duck';
+      if (phase === 'getaway' && !e.repeat && k === 'Space') nitro();
     }
   }
   function keyUp(e) {
@@ -510,7 +565,10 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
     scene = place ? place.build(make, { spare: (s) => s instanceof HeistScene && s.adopt(look(), crew, perks.laserSpeed) }) : make();
     el.classList.toggle('world-event', !!scene.wing); // it's behind a real door now: no backdrop
     scene.onTick = tick;
-    scene.controls = () => (el ? ROWS[phase === 'ready' ? scene?.mode : phase] || null : null);
+    scene.controls = () => {
+      const p = phase === 'ready' ? scene?.mode : phase;
+      return el ? ROWS[p === 'getaway' && boosts > 0 ? 'nitro' : p] || null : null;
+    };
     if (scene.wing) scene.wing.title = "🦹 Dave's Big Score";
     scene.board('THE CREW 🦹', crewRows());
     const st = $('.hs-stage');
@@ -562,7 +620,16 @@ export function createHeist({ store, sound, toast, dave, gf, booze, look, lastNu
   }
 
   // console: casino.heist() jumps straight to the night with a full crew; casino.heist('text') starts the group chat
+  // casino.heist.skip() is straight on to the next part of it (lasers → dial → getaway → away clean)
   (window.casino ??= {}).heist = (what) => (what === 'text' ? pitch() : start({ grandma: true, marco: true, date: gf.dating() }));
+  window.casino.heist.skip = () => {
+    if (phase === 'intro') gear();
+    else if (phase === 'lasers') cor.t = M.CORRIDOR_T;
+    else if (phase === 'dial') dl.i = 3;
+    else if (phase === 'getaway') gw.t = M.GETAWAY_T;
+    else return `not now (${phase})`;
+    return phase;
+  };
 
   return {
     key,

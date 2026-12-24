@@ -1,5 +1,5 @@
 // 🗺️ The casino map, in 3D, on your phone: a little diorama of the real floor (floorplan.js), the
-// slot banks, the pit, the cashier's cage and the bar where they really stand, with every room off
+// slot fields, the pits, the rotunda, the island bar and the doors to the Strip where they really stand, with every room off
 // the hall on a glowing pad outside its archway. You're on it, as your own character, where you
 // really are. Tap somewhere and you walk there along a glowing trail: the way you'll really walk it.
 //
@@ -16,16 +16,20 @@ import { buildDave } from './dave.js';
 import { getRenderer, roomEnv } from './world.js';
 import { screens, compileQuietly, prime } from './screen3d.js';
 import { rig, unrig } from './bake3d.js';
-import { HALL, BANKS, CAROUSELS, MACHINE, bankXZ, bankHalf, ROULETTE, PIT_TABLES, KIDNEY, PIT, CAGE, CAGE_FACE, BAR, LOUNGE, PALMS, DOOR_W } from './floorplan.js';
+import {
+  HALL, ATRIUM, ATRIUM_COLUMN, ROTUNDA, ENTRANCE, atriumColumns, rotundaColumns, BANKS, CAROUSELS, MACHINE, bankXZ, bankHalf, ROULETTE, TABLES, KIDNEY, PIT, SIDE_PITS,
+  CRAPS, CAGE, CAGE_FACE, BAR, LOUNGE, STAGE, SOFAS, SOFA, PRIZE, STATUE, BELL_DESK, PALMS, DOOR_W, DOORS, VIP_ROOM,
+} from './floorplan.js';
 
 // the hall, turned a quarter so its long side runs up the phone: east (Dragon Rush) at the top,
 // the south wall (blackjack, pong, the kitchen) down the right, the north wall down the left
-const K = 0.075; // map units per hall unit
+const K = 15 / (HALL.x1 - HALL.x0); // map units per hall unit (the hall's 15 long, however big it is)
 const toMap = (x, z, out = new THREE.Vector3()) => out.set(z * K, 0, -x * K);
-const PAD_OUT = 18; // how far out past its archway a room's pad sits (hall units)
+const PAD_OUT = 1.35 / K; // how far out past its archway a room's pad sits (hall units)
 const PAD_R = 0.95;
 const ME_SCALE = 0.2; // your character, map-sized
-const SPAN = { w: 14.2, d: 19.8 }; // the whole thing, rooms and all, across and up the phone
+// the whole thing, rooms and all, across and up the phone
+const SPAN = { w: (HALL.z1 - HALL.z0 + 2 * PAD_OUT) * K + 2.05, d: (HALL.x1 - HALL.x0 + 2 * PAD_OUT) * K + 2.1 };
 const VIEW = { yaw: 0, pitch: 1.0 };
 const FOV = 45;
 const MODEL_S = 0.55; // the rooms' little models, on their pads
@@ -127,6 +131,21 @@ const beamTex = () =>
 
 // ---------- the places ----------
 const MODELS = {
+  // 👗 a rail of frocks, and somebody made of plastic wearing the best one
+  style() {
+    const g = new THREE.Group();
+    const brass = std(0xe8c35a, { metalness: 1, roughness: 0.25 });
+    for (const x of [-0.95, 0.35]) g.add(cyl(0.035, 0.035, 1.3, brass, x, 0.65, -0.2, 8));
+    const bar = cyl(0.03, 0.03, 1.36, brass, -0.3, 1.3, -0.2, 8);
+    bar.rotation.z = Math.PI / 2;
+    g.add(bar);
+    [0xff7ac8, 0x4dc9ff, 0xffd23f, 0x8a2be2, 0xf4f0e8].forEach((c, i) => g.add(cyl(0.05, 0.19, 0.78, std(c), -0.8 + i * 0.25, 0.86, -0.2, 8)));
+    const skin = std(0xf0e2d0, { roughness: 0.35 });
+    const red = std(0xd8184a, { metalness: 0.3, roughness: 0.3 });
+    g.add(cyl(0.36, 0.38, 0.1, brass, 0.85, 0.05, 0.25), cyl(0.05, 0.05, 0.6, brass, 0.85, 0.35, 0.25, 8));
+    g.add(cyl(0.13, 0.34, 0.72, red, 0.85, 0.72, 0.25), cyl(0.2, 0.13, 0.36, red, 0.85, 1.25, 0.25), mesh(new THREE.SphereGeometry(0.15, 16, 12), skin, 0.85, 1.66, 0.25));
+    return g;
+  },
   roulette(u) {
     const g = new THREE.Group();
     const wood = std(0x5a2a12, { roughness: 0.45 });
@@ -588,7 +607,7 @@ export class CasinoMap {
     this.dave.root.scale.setScalar(ME_SCALE * 0.95);
     this.dave.root.updateMatrixWorld(true);
     const feet = new THREE.Box3().setFromObject(this.dave.root).min.y;
-    const by = toMap(-16, 17);
+    const by = toMap(-38, 26);
     this.dave.root.position.set(by.x, 0.02 - feet, by.z);
     this.dave.root.rotation.y = 0.5;
     this.dave.armL.g.rotation.x = -2.2; // cheers 🍺
@@ -615,8 +634,8 @@ export class CasinoMap {
     s.add(this.names);
     yield;
 
-    // and the lot, a few meshes (not you, not Dave: you're rebuilt when your look changes, he has his own)
-    this.baked = rig(s, { keep: new Set([this.me, this.dave.root, this.beam, this.burst]), coarse: true });
+    // and the lot, a few meshes (not you, not Dave: you're rebuilt when your look changes, he has his own. The floor's one already)
+    this.baked = rig(s, { keep: new Set([this.me, this.dave.root, this.beam, this.burst, ...this.fixtures]), coarse: true });
   }
 
   /** A place: its pad outside its archway (or round it, on the floor), its model, its rope. */
@@ -695,19 +714,18 @@ export class CasinoMap {
     const wall = std(0x1a0b12, { roughness: 0.7 });
     const neon = new THREE.MeshBasicMaterial({ color: 0xff2d9a });
     const H = 0.5;
+    // (every archway in the hall, on the map or not: floorplan.js DOORS. The secret one's just wall)
     const doors = { n: [], s: [], e: [], w: [] };
-    for (const p of places) {
-      if (!p.at) continue;
-      const side = p.dir[1] < 0 ? 'n' : p.dir[1] > 0 ? 's' : p.dir[0] > 0 ? 'e' : 'w';
-      doors[side].push(side === 'n' || side === 's' ? p.at[0] : p.at[1]);
-    }
-    const run = (side, from, to, fixed) => {
-      const cuts = doors[side].slice().sort((p, q) => p - q);
+    const wide = (side, c) => (side === 'n' && c === ENTRANCE.x ? ENTRANCE.w : DOOR_W);
+    doors.n.push(ENTRANCE.x); // (…and the ones to the Strip)
+    for (const [id, d] of Object.entries(DOORS)) if (id !== 'secret') doors[d.out].push(d.out === 'n' || d.out === 's' ? d.at[0] : d.at[1]);
+    const run = (side, from, to, fixed, alongX = side === 'n' || side === 's') => {
+      const cuts = doors[side].filter((c) => c > from && c < to).sort((p, q) => p - q);
       let at = from;
       for (const c of [...cuts, null]) {
-        const end = c == null ? to : c - DOOR_W / 2;
+        const end = c == null ? to : c - wide(side, c) / 2;
         if (end - at > 0.5) {
-          const [ax, az, bx, bz] = side === 'n' || side === 's' ? [at, fixed, end, fixed] : [fixed, at, fixed, end];
+          const [ax, az, bx, bz] = alongX ? [at, fixed, end, fixed] : [fixed, at, fixed, end];
           const p = toMap(ax, az);
           const q = toMap(bx, bz);
           const len = Math.hypot(q.x - p.x, q.z - p.z);
@@ -716,13 +734,17 @@ export class CasinoMap {
           s.add(g);
           s.add(mesh(new THREE.BoxGeometry(along ? len : 0.05, 0.04, along ? 0.05 : len), neon, (p.x + q.x) / 2, H + 0.02, (p.z + q.z) / 2));
         }
-        if (c != null) at = c + DOOR_W / 2;
+        if (c != null) at = c + wide(side, c) / 2;
       }
     };
     run('n', HALL.x0, HALL.x1, HALL.z0);
     run('s', HALL.x0, HALL.x1, HALL.z1);
     run('w', HALL.z0, HALL.z1, HALL.x0);
     run('e', HALL.z0, HALL.z1, HALL.x1);
+    // 🍾 the VIP lounge's own two walls, out on the carpet in the south-west corner, its archway in the east one
+    doors.lounge = [VIP_ROOM.door[1]];
+    run('lounge', VIP_ROOM.x0, VIP_ROOM.x1, VIP_ROOM.z0, true);
+    run('lounge', VIP_ROOM.z0, VIP_ROOM.z1, VIP_ROOM.x1, false);
     // a strip of carpet from each archway out to its room
     for (const p of places) {
       if (!p.at) continue;
@@ -733,66 +755,91 @@ export class CasinoMap {
       s.add(strip);
     }
 
-    // 🎰 the slot banks (one block each, its colour along the top) and the carousel
-    const cab = std(0x2a1640, { metalness: 0.5, roughness: 0.4 });
-    const blockH = 0.42;
+    // what stands on it: every bank, table, column and palm of it, in one mesh (two with what glows),
+    // their colours in their corners. (hall x runs up the map, hall z across it)
+    const solid = [];
+    const shiny = [];
+    const put = (list, geo, color, x, y, z) => {
+      const c = new THREE.Color(color);
+      const p = toMap(x, z);
+      const g = (geo.index ? geo.toNonIndexed() : geo).translate(p.x, y, p.z);
+      const n = g.attributes.position.count;
+      const rgb = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) c.toArray(rgb, k * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+      g.deleteAttribute('uv');
+      list.push(g);
+    };
+    /** A block w × d hall units (x by z), h map units tall, standing at y. */
+    const block = (list, color, x, z, w, d, h, y = 0) => put(list, new THREE.BoxGeometry(d * K, h, w * K), color, x, y + h / 2, z);
+    const round = (list, color, x, z, r0, r1, h, y = 0, seg = 16) => put(list, new THREE.CylinderGeometry(r1 * K, r0 * K, h, seg), color, x, y + h / 2, z);
+
+    // 🎰 the slot fields: a block a bank, its colour along the top, and the carousels
     for (const bank of BANKS) {
       const across = bank.sides === 2 ? 2 * (2.85 + MACHINE.back) : MACHINE.back + MACHINE.deck * 0.5;
       const mid = bank.sides === 2 ? bank.v : bank.v + (bank.face * (MACHINE.deck * 0.5 - MACHINE.back)) / 2;
       const [cx, cz] = bankXZ(bank, bank.u, mid);
-      const [hx, hz] = bank.axis === 'x' ? [bankHalf(bank), across / 2] : [across / 2, bankHalf(bank)];
-      const c = toMap(cx, cz);
-      // (hall x runs up the map, hall z across it)
-      s.add(mesh(new THREE.BoxGeometry(hz * 2 * K, blockH, hx * 2 * K), cab, c.x, blockH / 2, c.z));
-      s.add(mesh(new THREE.BoxGeometry(hz * 2 * K * 0.5, 0.05, hx * 2 * K * 0.92), new THREE.MeshBasicMaterial({ color: bank.color }), c.x, blockH + 0.03, c.z));
+      const [w, d] = bank.axis === 'x' ? [bankHalf(bank) * 2, across] : [across, bankHalf(bank) * 2];
+      block(solid, 0x2a1640, cx, cz, w, d, 0.36);
+      block(shiny, bank.color, cx, cz, bank.axis === 'x' ? w * 0.92 : w * 0.45, bank.axis === 'x' ? d * 0.45 : d * 0.92, 0.05, 0.36);
     }
     for (const car of CAROUSELS) {
-      const c = toMap(car.x, car.z);
-      s.add(cyl((car.r + MACHINE.back) * K, (car.r + MACHINE.back) * K, blockH, cab, c.x, blockH / 2, c.z, 24));
-      const top = live(new THREE.MeshBasicMaterial({ color: car.color }));
-      s.add(cyl(0.18, 0.18, 0.7, top, c.x, 0.35 + blockH / 2, c.z, 12));
-      this.updates.push((dt, t) => top.color.setHSL((0.13 + Math.sin(t * 2) * 0.03 + 1) % 1, 1, 0.55 + Math.sin(t * 6) * 0.1));
+      round(solid, 0x2a1640, car.x, car.z, car.r + MACHINE.back, car.r + MACHINE.back, 0.36, 0, 18);
+      round(shiny, car.color, car.x, car.z, 6.6, 6.6, 0.16, 0.36, 18);
     }
-
-    // 🃏 the pit: three tables (props) round the boss's podium, four marble columns
-    const felt = PIT_TABLES.map((t) => std(t.color[0], { roughness: 0.85 }));
-    const rail = std(0x2a120a, { roughness: 0.45 });
-    PIT_TABLES.forEach((t, i) => {
-      const half = new THREE.CylinderGeometry(KIDNEY.w * 0.5 * K, KIDNEY.w * 0.5 * K, 0.16, 24, 1, false, -Math.PI / 2, Math.PI);
-      const c = toMap(t.x, t.z);
-      const g = new THREE.Group();
-      g.position.copy(c);
-      // its round side out along dir (in map terms: hall dir (dx, dz) → (dz, -dx))
-      g.rotation.y = Math.atan2(t.dir[1], -t.dir[0]);
-      g.add(mesh(half, rail, 0, 0.14, 0));
-      g.add(mesh(new THREE.CylinderGeometry(KIDNEY.w * 0.44 * K, KIDNEY.w * 0.44 * K, 0.05, 24, 1, false, -Math.PI / 2, Math.PI), felt[i], 0, 0.23, 0));
-      s.add(g);
-    });
-    const pod = toMap(...PIT.podium);
-    s.add(mesh(new THREE.BoxGeometry(2.1 * 2 * K, 0.28, 3.4 * 2 * K), rail, pod.x, 0.14, pod.z));
-    const marble = std(0xe9e2d6, { roughness: 0.3 });
-    for (const [x, z] of PIT.columns) {
-      const c = toMap(x, z);
-      s.add(mesh(new THREE.BoxGeometry(PIT.column * 2 * K, 0.9, PIT.column * 2 * K), marble, c.x, 0.45, c.z));
+    // 🃏 the pits: every table with its round side out to the players, a boss's podium in each; 🎲 craps
+    for (const t of TABLES) {
+      for (const [k, h, y, color] of [[0.5, 0.18, 0, 0x2a120a], [0.44, 0.03, 0.18, t.color[0]]]) {
+        const half = new THREE.CylinderGeometry(KIDNEY.w * k * K, KIDNEY.w * k * K, h, 20, 1, false, -Math.PI / 2, Math.PI);
+        // (its round side out along dir: in map terms, hall dir (dx, dz) → (dz, -dx))
+        put(solid, half.rotateY(Math.atan2(t.dir[1], -t.dir[0])), color, t.x, y + h / 2, t.z);
+      }
     }
-
-    // 💰 the cashier's cage on the north wall, 🍸 the bar and its lounge in the south-west, palms
-    const cage = toMap(CAGE.x, CAGE_FACE + CAGE.d / 2);
-    s.add(mesh(new THREE.BoxGeometry(CAGE.d * K, 0.45, CAGE.w * K), std(0xb8902e, { metalness: 0.7, roughness: 0.35 }), cage.x, 0.22, cage.z));
-    const barD = 16.6;
-    const bar = toMap((BAR.x0 + BAR.x1) / 2, HALL.z1 - 1 - barD / 2);
-    s.add(mesh(new THREE.BoxGeometry(barD * K, 0.4, (BAR.x1 - BAR.x0) * K), std(0x5a2a12, { roughness: 0.45 }), bar.x, 0.2, bar.z));
-    s.add(mesh(new THREE.BoxGeometry(barD * K * 0.4, 0.06, (BAR.x1 - BAR.x0) * K * 0.95), new THREE.MeshBasicMaterial({ color: 0x40e0ff }), bar.x - barD * K * 0.25, 0.43, bar.z));
-    const stool = std(0x7a1a30, { roughness: 0.6 });
-    for (const [x, z] of LOUNGE) {
-      const c = toMap(x, z);
-      s.add(cyl(0.22, 0.22, 0.3, stool, c.x, 0.15, c.z, 16));
+    for (const [x, z] of [PIT.podium, ...SIDE_PITS.map((p) => p.podium)]) block(solid, 0x4a2412, x, z, 6.8, 4.2, 0.24);
+    for (const [x, z] of CRAPS.at) {
+      block(solid, 0x4a2412, x, z, CRAPS.w, CRAPS.d, 0.2);
+      block(solid, 0x15864c, x, z, CRAPS.w - 3, CRAPS.d - 3, 0.02, 0.2);
     }
-    const leaf = std(0x2f8a3a, { roughness: 0.7 });
-    for (const [x, z] of PALMS) {
-      const c = toMap(x, z);
-      s.add(cyl(0, 0.22, 0.6, leaf, c.x, 0.3, c.z, 7));
-    }
+    // 🏛️ the stone avenues, the columns, the rotunda's ring in the middle of it all
+    const stone = 0x8a8070;
+    block(solid, stone, 0, (HALL.z0 + ROTUNDA.z - ROTUNDA.r) / 2, 24, ROTUNDA.z - ROTUNDA.r - HALL.z0, 0.012);
+    for (const [ax, bx] of [[HALL.x0, ROTUNDA.x - ROTUNDA.r], [ROTUNDA.x + ROTUNDA.r, HALL.x1]]) block(solid, stone, (ax + bx) / 2, ROTUNDA.z, bx - ax, 22, 0.012);
+    const marble = 0xe9e2d6;
+    for (const [x, z] of atriumColumns()) block(solid, marble, x, z, ATRIUM_COLUMN * 2, ATRIUM_COLUMN * 2, 0.8);
+    for (const [x, z] of rotundaColumns()) round(solid, marble, x, z, ROTUNDA.column, ROTUNDA.column, 1.05, 0, 14);
+    for (const [r, y] of [[ROTUNDA.ring, 1.07], [ROTUNDA.ring + 4, 1.0]]) put(shiny, new THREE.TorusGeometry(r * K, 0.028, 6, 56).rotateX(Math.PI / 2), 0xffd36b, ROTUNDA.x, y, ROTUNDA.z);
+    for (const [x, z] of PIT.columns) block(solid, marble, x, z, PIT.column * 2, PIT.column * 2, 0.4);
+    // (the gallery: a gold line in the air round the atrium)
+    const [ax, az] = [ATRIUM.x1 - ATRIUM.x0, ATRIUM.z1 - ATRIUM.z0];
+    const [mx, mz] = [(ATRIUM.x0 + ATRIUM.x1) / 2, (ATRIUM.z0 + ATRIUM.z1) / 2];
+    for (const z of [ATRIUM.z0, ATRIUM.z1]) block(shiny, 0xb8862a, mx, z, ax, 1.6, 0.04, 0.8);
+    for (const x of [ATRIUM.x0, ATRIUM.x1]) block(shiny, 0xb8862a, x, mz, 1.6, az, 0.04, 0.8);
+    // 🌃 the doors to the Strip, all lit up
+    block(shiny, 0x5ad0ff, ENTRANCE.x, HALL.z0, ENTRANCE.w, 1.5, 0.62);
+    block(shiny, 0xffe0a0, ENTRANCE.x, HALL.z0, ENTRANCE.w + 6, 5, 0.06, 0.62);
+    // 💰 the cashier's cage, 🧳 the bell desk, 🍸 the island bar with its tower of bottles, the high-tops
+    block(solid, 0xb8902e, CAGE.x, CAGE_FACE + CAGE.d / 2, CAGE.w, CAGE.d, 0.45);
+    block(solid, 0x5a2a12, BELL_DESK[0], BELL_DESK[1], BELL_DESK[2], 5, 0.25);
+    block(solid, 0x5a2a12, (BAR.x0 + BAR.x1) / 2, BAR.z, BAR.x1 - BAR.x0, BAR.deep * 2, 0.24);
+    block(solid, 0x1a0b12, (BAR.x0 + BAR.x1) / 2, BAR.z, BAR.x1 - BAR.x0 - 8, BAR.deep * 2 - 8, 0.02, 0.24);
+    block(shiny, 0x40e0ff, (BAR.x0 + BAR.x1) / 2, BAR.z, BAR.x1 - BAR.x0 - 22, 5, 0.5);
+    for (const [x, z] of LOUNGE) round(solid, 0x7a1a30, x, z, 5, 5, 0.24);
+    // 🛋️ the sofas, 🎹 the stage, 🚗 the car, 🐐 the goat, 🌴 the palms
+    for (const [x, z, yaw] of SOFAS) block(solid, 0x8a0f24, x, z, Math.abs(Math.sin(yaw)) > 0.5 ? SOFA.d : SOFA.w, Math.abs(Math.sin(yaw)) > 0.5 ? SOFA.w : SOFA.d, 0.18);
+    block(solid, 0x6a3e1c, STAGE.x, HALL.z1 - 1 - STAGE.d / 2, STAGE.w, STAGE.d, 0.12);
+    block(shiny, 0xc88aff, STAGE.x, HALL.z1 - 1 - STAGE.d, STAGE.w, 1.4, 0.05, 0.1);
+    round(solid, 0x15111c, PRIZE.x, PRIZE.z, PRIZE.r, PRIZE.r, 0.06, 0, 28);
+    block(solid, 0xd8101e, PRIZE.x, PRIZE.z, 30, 13, 0.16, 0.06);
+    block(solid, 0x1d2430, PRIZE.x + 1.5, PRIZE.z, 15, 10, 0.1, 0.22);
+    round(solid, marble, STATUE.x, STATUE.z, STATUE.r, STATUE.r - 1, 0.16, 0, 20);
+    round(solid, 0xe8c35a, STATUE.x, STATUE.z, 3.4, 1.6, 0.4, 0.16, 10);
+    for (const [x, z] of PALMS) round(solid, 0x2f8a3a, x, z, 6, 0.3, 0.5, 0.05, 7);
+    this.fixtures = [
+      new THREE.Mesh(mergeGeometries(solid, false), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.15 })),
+      new THREE.Mesh(mergeGeometries(shiny, false), new THREE.MeshBasicMaterial({ vertexColors: true })),
+    ];
+    s.add(...this.fixtures);
+    for (const g of [...solid, ...shiny]) g.dispose();
     this.span = { x0: x0 - 2, x1: x1 + 2, z0: z0 - 2, z1: z1 + 2 };
     this.hallBox = { x0: HALL.x0, x1: HALL.x1, z0: HALL.z0, z1: HALL.z1 };
   }

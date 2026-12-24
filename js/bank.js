@@ -2,7 +2,6 @@
 // to a daily limit that grows with your level), and adding (fake) funds by (fake) card or (fake)
 // Swish. It's all pretend: nothing is charged, stored or sent anywhere.
 
-import { RATE, dailyLimit } from './wallet.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const digits = (s) => s.replace(/\D/g, '');
@@ -36,19 +35,21 @@ function luhn(num) {
  * @param deposit     (amount) => add fake money (the chips fly in once the phone is away)
  * @param reset       () => back to the starting balance (true if it did)
  * @param startBalance what reset goes back to
+ * @param canWatchAd / watchAd  broke? The sponsors have $100 for you
  */
-export function createBank({ sound, toast, wallet, levels, phone, getBalance, onTable, cashOut, deposit, reset, startBalance }) {
+export function createBank({ sound, toast, wallet, levels, phone, getBalance, onTable, cashOut, deposit, reset, startBalance, canWatchAd, watchAd }) {
   let view = null;
   let header = null; // the phone's own header (with its back button), for the main page
   let page = 'home'; // home · card · swish · approve · wait · done
-  let cashAmt = 100; // in wallet dollars; it costs cashAmt × RATE in chips
+  let cashAmt = 100; // in wallet dollars; it costs cashAmt × wallet.rate() in chips
   let amount = 500; // what you're depositing
   let error = ''; // why the card was declined
   let waiting = ''; // what the waiting screen says
   let added = 0;
+  let sure = false; // tapped Reset once
   let nudged = false; // you're broke: the app gets a badge
 
-  const cashMax = () => Math.max(0, Math.min(wallet.left(), Math.floor(getBalance() / RATE)));
+  const cashMax = () => Math.max(0, Math.min(wallet.left(), Math.floor(getBalance() / wallet.rate())));
   const q = (s) => view?.querySelector(s);
   const sub = (title, small) => `<div class="ph-head"><button type="button" class="ph-back" data-page="home" aria-label="Back">‹</button><div><b>${title}</b><small>${small}</small></div></div>`;
   const amountBtns = (custom) =>
@@ -65,7 +66,7 @@ export function createBank({ sound, toast, wallet, levels, phone, getBalance, on
           <div class="bk-card purse"><small>👛 Wallet</small><b class="bk-wallet"></b><span>the store only takes this</span></div>
         </div>
         <h4>💱 Cash out</h4>
-        <p class="bk-rate"><b>${money(RATE)}</b> in chips = <b>$1</b> in your wallet</p>
+        <p class="bk-rate"><b>${money(wallet.rate())}</b> in chips = <b>$1</b> in your wallet</p>
         <div class="wm-limit"><span class="bk-left"></span><div class="wm-bar"><i class="bk-bar"></i></div></div>
         <input type="range" class="bk-range" min="0" step="1" aria-label="Amount to cash out">
         <div class="wm-chips">
@@ -77,6 +78,7 @@ export function createBank({ sound, toast, wallet, levels, phone, getBalance, on
         <button type="button" class="btn gold bk-go" data-cashout></button>
         <p class="bk-foot"></p>
         <h4>💳 Add funds</h4>
+        ${canWatchAd?.() ? '<button type="button" class="btn gold wide bk-ad" data-ad>📺 Watch an ad: +$100</button>' : ''}
         <div class="bk-add">
           <button type="button" class="bk-fund card" data-page="card"><span>💳</span>Card</button>
           <button type="button" class="bk-fund swish" data-page="swish"><span>📱</span>Swish</button>
@@ -163,12 +165,12 @@ export function createBank({ sound, toast, wallet, levels, phone, getBalance, on
       range.disabled = !max;
       const go = q('.bk-go');
       go.disabled = !max;
-      go.textContent = max ? `Swap ${money(cashAmt * RATE)} in chips for ${money(cashAmt)}` : 'Nothing to cash out';
+      go.textContent = max ? `Swap ${money(cashAmt * wallet.rate())} in chips for ${money(cashAmt)}` : 'Nothing to cash out';
       const lvl = levels.level();
       q('.bk-foot').textContent =
-        !left ? `That's today's limit. It resets at midnight, and level ${lvl + 1} raises it to ${money(dailyLimit(lvl + 1))}.` :
-        getBalance() < RATE ? `You need at least ${money(RATE)} in chips to get $1. Win some first (or, you know, the fake card).` :
-        `Resets at midnight. Level ${lvl + 1} raises it to ${money(dailyLimit(lvl + 1))} a day.`;
+        !left ? `That's today's limit. It resets at midnight, and level ${lvl + 1} raises it to ${money(wallet.limit(lvl + 1))}.` :
+        getBalance() < wallet.rate() ? `You need at least ${money(wallet.rate())} in chips to get $1. Win some first (or, you know, the fake card).` :
+        `Resets at midnight. Level ${lvl + 1} raises it to ${money(wallet.limit(lvl + 1))} a day.`;
     }
     const custom = q('[name=custom]');
     view.querySelectorAll('.amount-opt').forEach((b) => b.classList.toggle('active', !custom?.value && +b.dataset.amount === amount));
@@ -334,8 +336,16 @@ export function createBank({ sound, toast, wallet, levels, phone, getBalance, on
           waiting = 'Scanning your imaginary fingerprint…';
           show('wait');
           setTimeout(() => paid(amt, '📱 Swished'), 1500);
+        } else if (t.dataset.ad != null) {
+          phone()?.close();
+          watchAd?.();
         } else if (t.dataset.reset != null) {
-          if (reset()) paint();
+          // (tapped once: are you sure? Twice: there it goes)
+          if (!sure) {
+            sure = true;
+            t.textContent = `Sure? Everything back to ${money(startBalance)}. Tap again`;
+            setTimeout(() => ((sure = false), t.isConnected && (t.textContent = `Reset balance to ${money(startBalance)}`)), 4000);
+          } else if (reset()) show('home');
         } else return false;
         return true;
       },

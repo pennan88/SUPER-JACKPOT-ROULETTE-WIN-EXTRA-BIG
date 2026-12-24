@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildScenery } from './scenery.js';
 import { FirstPerson } from './fpcontrols.js';
-import { inWorld, renderWorld, setBaseFov } from './world.js';
+import { inWorld, renderWorld, setBaseFov, roomEnv } from './world.js';
+import { finish, takeSky } from './decor3d.js';
+import { patient } from './compile.js';
 import {
   N, STEP, TAU, R_IN, R_POCKET, R_OUT, R_REST, DISC_Y, BALL_R, APRON, surfaceY,
   FRET_H, FRET_T, DIAMONDS, DIAMOND_R, DIAMOND_LONG, DIAMOND_SHORT, DIAMOND_H, DIAMOND_LIFT,
@@ -22,6 +24,39 @@ export const colorOf = (n) => (n === 0 ? 'green' : RED.has(n) ? 'red' : 'black')
 const polar = (r, a, y = 0) => new THREE.Vector3(r * Math.cos(a), y, -r * Math.sin(a));
 const wrapPi = (a) => a - TAU * Math.round(a / TAU);
 
+// 🪵 The wheel's veneer: uvs for a lathed piece, in repeats of the walnut (its grain runs along u).
+/** Round a rim: the grain follows it round, `tile` units a repeat (a whole number of them: no seam). */
+const veneerRound = (geo, tile) => {
+  const { points, segments } = geo.parameters;
+  const run = [0]; // how far along the profile each point is
+  for (let j = 1; j < points.length; j++) run.push(run[j - 1] + points[j].distanceTo(points[j - 1]));
+  const n = Math.max(1, Math.round((TAU * points[points.length - 1].x) / tile));
+  const uv = geo.attributes.uv;
+  for (let i = 0; i <= segments; i++) for (let j = 0; j < points.length; j++) uv.setXY(i * points.length + j, (i / segments) * n, run[j] / tile);
+  return geo;
+};
+/** Inside out: a lathe whose profile runs outwards faces down. This turns its good side up (so the
+ *  wheel's woods needn't be two-sided, which is a shader of its own: they share the panelling's). */
+const inOut = (geo) => {
+  const { array } = geo.index;
+  for (let i = 0; i < array.length; i += 3) [array[i], array[i + 1]] = [array[i + 1], array[i]];
+  const n = geo.attributes.normal;
+  for (let i = 0; i < n.array.length; i++) n.array[i] *= -1;
+  return geo;
+};
+/** A sunburst: `leaves` wedges, the grain running out from the middle, each one its neighbour's
+ *  mirror image (book-matched, as a cabinet maker would). An even number, that divides the segments. */
+const veneerBurst = (geo, tile, leaves) => {
+  const { points, segments } = geo.parameters;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i <= segments; i++) {
+    const t = ((i / segments) * leaves) / 2;
+    const a = Math.abs(t - Math.round(t)) * 2 * (TAU / leaves); // (from the seam it's folded at)
+    for (let j = 0; j < points.length; j++) uv.setXY(i * points.length + j, (points[j].x * Math.cos(a)) / tile, (points[j].x * Math.sin(a)) / tile + 0.32);
+  }
+  return geo;
+};
+
 export class RouletteWheel {
   constructor(container, { onTick, onRoll, onClack } = {}) {
     this.container = container;
@@ -29,7 +64,7 @@ export class RouletteWheel {
     this.onRoll = onRoll || (() => {}); // (speed 0..1, trackPos 0..1) every frame while spinning
     this.onClack = onClack || (() => {}); // ball hits a deflector on the way down
 
-    const renderer = (this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }));
+    const renderer = (this.renderer = patient(new THREE.WebGLRenderer({ antialias: true, alpha: true })));
     // (the whole casino goes through this one canvas: past 1.5× the extra pixels cost more than they show)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = true;
@@ -39,10 +74,11 @@ export class RouletteWheel {
     container.appendChild(renderer.domElement);
 
     this.scene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    // the casino's one reflection map (the rooms share it), lit by its HDRI (if that's late, a studio's
+    // lamps, till decor3d.js dressed() behind the curtain)
+    this.scene.environment = roomEnv(renderer, () => takeSky() ?? new RoomEnvironment());
 
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, 700);
+    this.camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1400); // (all the way down the Strip: strip3d.js)
 
     this.addLights();
     this.build();
@@ -102,17 +138,20 @@ export class RouletteWheel {
   build() {
     const gold = new THREE.MeshStandardMaterial({ color: 0xd9ab52, metalness: 1, roughness: 0.25 });
     const chrome = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, metalness: 1, roughness: 0.18 });
-    const woodDark = new THREE.MeshStandardMaterial({ color: 0x2b1409, roughness: 0.3, metalness: 0.05 });
-    const woodRim = new THREE.MeshStandardMaterial({ color: 0x6e3314, roughness: 0.38, metalness: 0.05 });
-    const woodCone = new THREE.MeshStandardMaterial({ color: 0x8c4a1c, roughness: 0.32, metalness: 0.05 });
+    // french-polished walnut (decor3d.js: the scan), darkest in the bowl, where the ball runs; the
+    // rim and the cone a shade redder and lighter. (color: over the scan, linear)
+    const woodDark = finish('wood', { rough: 0.24, color: [0.9, 0.85, 0.8] });
+    const woodRim = finish('wood', { rough: 0.22, color: [1.9, 1.7, 1.5] });
+    const woodCone = finish('wood', { rough: 0.24, color: [2.4, 2.1, 1.7] });
 
     // Static bowl: sloped apron (ball track) + wooden rim
     const lathe = (pts, mat) => {
       const m = new THREE.Mesh(
-        new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 160),
+        inOut(veneerRound(new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), 160), 5)),
         mat
       );
-      mat.side = THREE.DoubleSide;
+      mat.normalScale.negate(); // (turned inside out, its bumps would be dents)
+      mat.shadowSide = THREE.DoubleSide; // (thin as veneer: it casts from both sides)
       m.castShadow = m.receiveShadow = true;
       this.scene.add(m);
       return m;
@@ -171,11 +210,15 @@ export class RouletteWheel {
 
     // Centre cone
     const cone = new THREE.Mesh(
-      new THREE.LatheGeometry(
-        [[2.2, DISC_Y], [2.12, 0.1], [1.6, 0.3], [0.9, 0.45], [0.35, 0.5], [0, 0.5]].map(
-          ([x, y]) => new THREE.Vector2(x, y)
+      veneerBurst(
+        new THREE.LatheGeometry(
+          [[2.2, DISC_Y], [2.12, 0.1], [1.6, 0.3], [0.9, 0.45], [0.35, 0.5], [0, 0.5]].map(
+            ([x, y]) => new THREE.Vector2(x, y)
+          ),
+          128
         ),
-        128
+        3.4,
+        16
       ),
       woodCone
     );
@@ -235,6 +278,41 @@ export class RouletteWheel {
   setChicken(on) {
     this.ball.visible = !on;
     this.chicken.visible = on;
+  }
+
+  /** 🌕 A solid gold ball (a power-up, roulettecards.js), or the usual one. Looks only, like the chicken. */
+  setGolden(on) {
+    const m = this.ball.material;
+    m.color.set(on ? 0xffb827 : 0xffffff);
+    m.metalness = on ? 1 : 0.05;
+    m.roughness = on ? 0.16 : 0.12;
+    m.emissive.set(on ? 0x7a4200 : 0x000000);
+    this.golden = on;
+  }
+
+  /**
+   * ⏪ The last spin again, backwards: the ball climbs out of its pocket, up the bowl and round the
+   * track the wrong way, and the wheel turns back with it. Resolves when it's where it started from.
+   * False if there's no spin to run back. (A new spin cuts it short.)
+   */
+  rewind(ms = 3000) {
+    const plan = this.lastPlan;
+    if (!plan || this.anim) return Promise.resolve(false);
+    this.lastPlan = null;
+    // (the wheel's idled on since: it goes back from where it is now)
+    const turn = this.phi - wheelPhase(plan, plan.T).phi;
+    return new Promise((resolve) => {
+      this.back = { plan, turn, start: performance.now(), ms, ev: plan.events.length, resolve };
+    });
+  }
+  endRewind() {
+    const b = this.back;
+    if (!b) return;
+    this.back = null;
+    this.ballRel = b.plan.frames[0];
+    this.omega = this.idleOmega;
+    this.onRoll(0, 0);
+    b.resolve(true);
   }
 
   makeDiscTexture() {
@@ -421,6 +499,7 @@ export class RouletteWheel {
    */
   spin(target, budgetMs, lateMs = 0, quiet = null) {
     const my = ++this.spinNo;
+    this.endRewind();
     // a ball still rolling from an older spin keeps rolling until this one's ready, but it won't land
     if (this.anim) this.anim.resolve = () => {};
     const opts = {
@@ -456,7 +535,27 @@ export class RouletteWheel {
     let y = DISC_Y + BALL_R;
 
     const a = this.anim;
-    if (a) {
+    if (this.back) {
+      // ⏪ the same run, from its end to its start: slow, then a blur, then slow
+      const b = this.back;
+      const u = Math.min((performance.now() - b.start) / b.ms, 1);
+      const t = b.plan.T * (1 - u * u * (3 - 2 * u));
+      this.phi = wheelPhase(b.plan, t).phi + b.turn;
+      const fr = b.plan.frames;
+      const f = t * FPS;
+      const i = Math.min(Math.floor(f), fr.length / 3 - 2);
+      const k = Math.min(f - i, 1);
+      [rel, r, y] = [0, 1, 2].map((j) => fr[(i * 3) + j] + (fr[i * 3 + 3 + j] - fr[i * 3 + j]) * k);
+      this.onRoll(b.plan.roll[i * 2] * 0.8, b.plan.roll[i * 2 + 1]);
+      let clicks = 0;
+      while (b.ev > 0 && b.plan.events[b.ev - 1].t >= t) {
+        const e = b.plan.events[--b.ev];
+        if (++clicks > 2) continue; // (a frame's worth is plenty)
+        if (e.type === 'tick') this.onTick(e.v);
+        else this.onClack();
+      }
+      if (u >= 1) this.endRewind();
+    } else if (a) {
       const { plan } = a;
       // wall-clock based so a backgrounded tab still finishes on time
       const t = Math.min((performance.now() - a.start) / 1000, plan.T);
@@ -491,6 +590,7 @@ export class RouletteWheel {
       if (t >= plan.T) {
         this.ballRel = rel = plan.endRel;
         this.anim = null;
+        this.lastPlan = plan; // (⏪ rewind() runs it backwards)
         this.onRoll(0, 0);
         // (what the last ball did, for casino.ball.last: landed is the pocket it's drawn sitting in)
         this.lastSpin = { ...plan.info, landed: WHEEL_ORDER[((Math.round(rel / STEP) % N) + N) % N] };

@@ -2,6 +2,9 @@
 // stamps your losses and pays out nothing, and the perks your level unlocks.
 
 import { on } from './events.js';
+import * as powerups from './powerups.js';
+import { paidOut } from './cardfx3d.js';
+import { CARDS, NUMERAL, RARITIES, textAt } from './powerups-math.js';
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const today = () => new Date().toDateString();
@@ -30,6 +33,7 @@ export const CHALLENGES = [
   { id: 'tipper', emoji: '💝', text: 'Tip the blackjack dealer', goal: 1, on: 'blackjack', test: (e) => e.type === 'tip', xp: 50, cash: 10 },
 ];
 const SWEEP = { xp: 100, cash: 50 }; // all three done
+const ORDER = ['jackpot', 'gold', 'silver', 'bronze'];
 
 // ---------- achievements (each one a trophy on the shelf) ----------
 export const ACHIEVEMENTS = [
@@ -105,7 +109,7 @@ function dailyPick(date) {
 /**
  * @param levels   { level(), bonus(xp) }
  * @param wallet   { gift(v) }
- * @param flair    { trophy(kind, tier), stampCard(onDone) }
+ * @param flair    { trophy(kind, tier, { when, onUp }), stampCard(onDone) }
  * @param onChange ()    something on the Goals tab changed
  * @param onPerks  ()    a perk was switched on or off (or unlocked)
  */
@@ -153,11 +157,18 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
   function unlock(a) {
     earned[a.id] = Date.now();
     levels.bonus(ACH_XP);
-    flair.trophy(a.kind, a.tier);
-    sound.blip(660, 0.15, 'triangle', 0.12);
-    sound.blip(990, 0.15, 'triangle', 0.12, 0.12);
-    sound.blip(1320, 0.3, 'triangle', 0.12, 0.24);
-    setTimeout(() => toast(`🏆 Achievement unlocked: ${a.name}! +${ACH_XP} XP. It's on your shelf in 📱 → 🏆 Goals.`), 400);
+    // (it's yours now; the fanfare comes with the trophy, which waits its turn: for the one before it, for
+    // somewhere to stand at Dragon Rush, and till your three cards, the one
+    // you kept, or the kitchen's tablet, are out of your face)
+    flair.trophy(a.kind, a.tier, {
+      when: () => !powerups.holding() && !powerups.inHand() && !document.body.classList.contains('kitchen-on'),
+      onUp() {
+        sound.blip(660, 0.15, 'triangle', 0.12);
+        sound.blip(990, 0.15, 'triangle', 0.12, 0.12);
+        sound.blip(1320, 0.3, 'triangle', 0.12, 0.24);
+        setTimeout(() => toast(`🏆 Achievement unlocked: ${a.name}! +${ACH_XP} XP. It's on your shelf in 📱 → 🏆 Goals.`), 400);
+      },
+    });
   }
 
   // ---------- listening ----------
@@ -209,6 +220,39 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
   };
 
   // ---------- the Goals tab ----------
+  // ---------- 🃏 your deck ----------
+  // every card you've kept, the rarest first, and a gap for each that's still out there. (There's one we
+  // don't mention till you have it.) The same ones hang framed on the hall's south wall: cardwall3d.js
+  function deckHtml() {
+    const d = powerups.deck();
+    if (!d) return '';
+    const all = CARDS.filter((c) => !c.secret || d.has(c.id));
+    const mine = all.filter((c) => d.has(c.id)).length;
+    const cap = d.cap();
+    const paid = Math.min(cap, d.paid());
+    const rows = Object.keys(RARITIES).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((r) => {
+      const list = all.filter((c) => c.rarity === r);
+      const got = list.filter((c) => d.has(c.id));
+      const gone = list.length - got.length;
+      return `<div class="gl-rar" style="--rar:${RARITIES[r].color}">
+        <div class="gl-rar-head"><b>${RARITIES[r].name}</b><small>${got.length} / ${list.length}</small></div>
+        <div class="gl-deck">${got.map((c) => {
+          const n = d.rank(c.id);
+          return `<div class="gl-pu"><i class="gl-pu-pic">${c.emoji}</i><div><b>${c.name}${c.ranks > 1 ? ` <em>${NUMERAL[n]} of ${NUMERAL[c.ranks]}</em>` : ''}</b>
+            <small>${textAt(c, n)}</small>${d.resting(c.id) ? '<small class="gl-rest">Today\'s card money is all paid out. Back at midnight.</small>' : ''}</div></div>`;
+        }).join('')}${gone ? `<div class="gl-gone">${'<i>?</i>'.repeat(gone)}</div>` : ''}</div>
+      </div>`;
+    });
+    return `
+      <h4>Your power-ups <small>${mine} / ${all.length}</small></h4>
+      <div class="gl-cap"><div><b>Card money today</b><small>${money(paid)} of ${money(cap)}</small></div>
+        <div class="gl-bar"><i style="width:${(paid / cap) * 100}%"></i></div>
+        <small>${paid >= cap ? 'All paid out. The cards that pay are resting till midnight.' : `The cards that pay share one pot: $500 a day for every level you have.`}</small></div>
+      ${mine ? '' : '<p class="st-note">Nothing yet. Level up and three cards turn up in front of you: keep one.</p>'}
+      ${rows.join('')}
+      <p class="st-note">They hang framed in the hall too, in the middle of the south wall between the beer pong and the kitchen. Click one to take it down.</p>`;
+  }
+
   function html() {
     fresh();
     const lvl = levels.level();
@@ -231,12 +275,14 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
         .join('')}</div>
       <p class="st-note">${day.swept ? '🌟 All three done today. Show-off.' : `Finish all three for a bonus: +${SWEEP.xp} XP and ${money(SWEEP.cash)}.`}</p>
 
+      ${deckHtml()}
+
       <h4>Loyalty card</h4>
       <div class="gl-card${card.stamps >= CARD_SIZE ? ' full' : ''}">
         <div class="gl-card-head"><b>🎟️ Club Jackpot Rewards</b><small>One stamp for every ${money(STAMP_EVERY)} you lose</small></div>
         <div class="gl-stamps">${Array.from({ length: CARD_SIZE }, (_, i) => `<i class="${i < card.stamps ? 'on' : ''}">${i < card.stamps ? '★' : i + 1}</i>`).join('')}</div>
         <div class="gl-card-foot">
-          <small>${card.stamps >= CARD_SIZE ? 'Full! Redeem it for a fabulous prize.' : `Lose ${money(STAMP_EVERY - card.lost)} more for the next stamp.`}${card.redeemed ? ` Redeemed ${card.redeemed}×.` : ''}</small>
+          <small>${card.stamps >= CARD_SIZE ? powerups.has('loyalty') ? `Full! Ask for the envelope. (${money(powerups.fx('loyalty').pays)}. Tell no one.)` : 'Full! Redeem it for a fabulous prize.' : `Lose ${money(STAMP_EVERY - card.lost)} more for the next stamp.`}${card.redeemed ? ` Redeemed ${card.redeemed}×.` : ''}</small>
           <button type="button" class="btn gold gl-redeem" data-redeem ${card.stamps >= CARD_SIZE ? '' : 'disabled'}>Redeem</button>
         </div>
       </div>
@@ -275,7 +321,11 @@ export function createGoals({ store, levels, wallet, toast, sound, flair, onChan
       save();
       onChange?.();
       flair.stampCard(() => {
-        toast('🎟️ You redeemed 10 stamps for: absolutely nothing. Thank you for your loyalty!');
+        // (unless somebody at the desk owes you a favour: 🎟️ Loyalty Fraud)
+        const got = powerups.money(powerups.fx('loyalty')?.pays ?? 0, 'loyalty');
+        if (got) wallet.gift(got);
+        paidOut('loyalty', got, { line: 'To your wallet. Tell no one' });
+        toast(got ? `🎟️ You redeemed 10 stamps for: ${money(got)}, in an envelope, to your wallet. This never happened.` : '🎟️ You redeemed 10 stamps for: absolutely nothing. Thank you for your loyalty!');
         setTimeout(() => handle('loyalty', {}), 2400); // once the card has gone
       });
       return true;

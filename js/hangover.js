@@ -3,11 +3,12 @@
 // too loud for a while. Unless you pay $5 for water, obviously.
 
 import { HangoverScene } from './hangover3d.js';
+import { waterPrice } from './worldcards.js';
 
 const AWAY_MS = 30_000; // how long you have to be gone for it to count as "the next morning"
 const LEFT_DRUNK_AT = 3; // tipsy-meter units (Buzzed or worse)
 const HANGOVER_S = 60;
-const WATER = 5;
+const WATER = () => (waterPrice() ? money(waterPrice()) : 'free'); // (what the glass by the bed says)
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const pick = (arr) => arr[(Math.random() * arr.length) | 0];
@@ -112,21 +113,21 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
             <li>🍸 You had <b>${info.drinks || 'a lot of'}</b> drink${info.drinks === 1 ? '' : 's'}</li>
             <li>📱 <b>${texts.length}</b> unread texts from Dave</li>
             <li>💸 ${owed ? `Dave owes you <b>${money(owed)}</b>. Dave will never pay you back.` : 'Dave says you owe HIM money. You do not.'}</li>
-            ${reason === 'cab' ? `<li>🚕 Cab: <b>-${money(info.fare || 0)}</b> (4.8× surge, 1 hotel, 0 homes)</li>` : ''}
+            ${reason === 'cab' ? `<li>🚕 Cab: <b>-${money(info.fare || 0)}</b> (${info.surge === 1 ? 'no surge' : '4.8× surge'}, 1 hotel, 0 homes)</li>` : ''}
             <li>🚧 There is a traffic cone in your bed</li>
             ${m.spouse ? `<li>💍 ${m.spouse.name}, your ${m.spouse.title}, is at the end of the bed, arms crossed: <i>"Where were you?"</i></li>` : ''}
             ${HOTEL_LINE[m.hotel] ? `<li>${HOTEL_LINE[m.hotel]}</li>` : ''}
             ${m.paper?.length ? `<li>📰 You made the front page: <b>${m.paper[0]}</b></li>` : ''}
           </ul>
-          <button type="button" class="btn gold wide h-water">💧 Drink the ${money(WATER)} water <small>(cures it)</small></button>
+          <button type="button" class="btn gold wide h-water">💧 Drink the ${WATER()} water <small>(cures it)</small></button>
           <button type="button" class="btn wide h-shades">😎 Sunglasses on, back to the casino</button>
         </div>`;
       const c = ui.querySelector('.h-card');
       c.querySelector('.h-water').addEventListener('click', () => {
-        if (getBalance() < WATER) return toast("💧 You can't afford water. Classic.");
-        spend(WATER);
+        if (getBalance() < waterPrice()) return toast("💧 You can't afford water. Classic.");
+        if (waterPrice()) spend(waterPrice());
         sound.blip(520, 0.2, 'sine', 0.12);
-        toast(`💧 Hydrated. (-${money(WATER)}) The room stops spinning.`);
+        toast(`💧 Hydrated. (${waterPrice() ? '-' : ''}${WATER()}) The room stops spinning.`);
         close(false);
       });
       c.querySelector('.h-shades').addEventListener('click', () => {
@@ -158,41 +159,32 @@ export function createHangover({ store, sound, toast, booze, dave, getBalance, s
   }
 
   // ---------- back at the casino: too bright, too loud ----------
-  let badge = null;
   let left = 0;
   let tick = null;
   function startHangover() {
     left = HANGOVER_S;
     document.body.classList.add('hungover');
     setLoud(true);
-    badge = document.createElement('button');
-    badge.type = 'button';
-    badge.className = 'hangover-badge';
-    badge.title = 'Everything is too bright and too loud. Water fixes it.';
-    document.body.appendChild(badge);
-    const render = () => (badge.innerHTML = `🤕 Hungover <b>${left}s</b> · 💧 ${money(WATER)}`);
-    render();
-    badge.addEventListener('click', () => {
-      if (getBalance() < WATER) return toast("💧 You can't afford water. Classic.");
-      spend(WATER);
-      toast(`💧 Ahh. Much better. (-${money(WATER)})`);
-      endHangover();
-    });
     tick = setInterval(() => {
       if (--left <= 0) {
         toast(pick(['🤕 The headache is gone. Mostly.', '☀️ You can look at the lights again.']));
         endHangover();
-      } else render();
+      }
     }, 1000);
-    toast('😎 Everything is too bright and too loud for a minute.');
+    toast(`😎 Everything is too bright and too loud for a minute. Water fixes it: the coaster on your table, or 🍸 Drinks on your phone (${WATER()}).`);
   }
   function endHangover() {
     clearInterval(tick);
-    badge?.remove();
-    badge = null;
     document.body.classList.remove('hungover');
     setLoud(false);
   }
+
+  // 💧 (booze.js sells it: a glass of water sees to a head like yours as well)
+  booze.curedBy((yes) => {
+    const sore = document.body.classList.contains('hungover');
+    if (yes && sore) endHangover();
+    return sore;
+  });
 
   if (pending) setTimeout(() => whenFree(() => wakeUp(last)), 400);
 

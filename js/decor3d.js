@@ -1,17 +1,126 @@
 // 🏨 The casino's furnishings: carpet, damask wallpaper, mahogany panelling, coffered ceilings,
-// brass, marble, chandeliers, palms, the bar. Painted once (canvases, made the first time anybody
-// asks for them, then kept) and built into a handful of merged meshes, so a whole room of trim
-// costs a few draw calls instead of a few hundred.
+// brass, marble, chandeliers, palms, the bar. The big surfaces are photographed (CC0 scans in
+// assets/textures, with their bumps and their shine: see CREDITS.md), the rest painted once
+// (canvases, made the first time anybody asks for them, then kept), and it's all built into a
+// handful of merged meshes, so a whole room of trim costs a few draw calls instead of a few hundred.
 //
 // Sizes are in the hall's units (hall3d.js: your eyes are 14.8 above the carpet, so 1 unit is about
 // 11 cm). A room in its own units can still use it all: build it in hall units inside a scaled group.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { bitmaps, hdri } from './scans.js';
 
 const TAU = Math.PI * 2;
 export const WAIN = 10; // the wood panelling, floor to dado rail (about a metre)
-export const CARPET_TILE = 36; // one repeat of the carpet: four medallions across, about 4 m
+export const CARPET_TILE = 24; // one repeat of the carpet: two medallions across, about 2.7 m
+
+// ---------- 📷 the photographed finishes and the light (assets/) ----------
+// scans.js has had them on their way since before the game's own files came down, so they're waited
+// for (a moment, below) at next to no cost. One that's late swaps in when it lands, a file a frame;
+// one that never comes leaves the old painting.
+const photos = new Map(); // file → { src, users, ready }
+const queue = []; // (scans that landed late: one a frame swaps in, so no frame sends them all)
+function adopt(t, src) {
+  t.source = src;
+  t.flipY = false; // (the bitmap's flipped already)
+  t.needsUpdate = true;
+}
+function pump() {
+  const p = queue.shift();
+  if (!p) return;
+  for (const t of p.users) adopt(t, p.src);
+  p.users.clear();
+  if (queue.length) requestAnimationFrame(pump);
+}
+function photo(file) {
+  let p = photos.get(file);
+  if (p) return p;
+  p = { src: null, users: new Set(), ready: null };
+  photos.set(file, p);
+  p.ready = bitmaps.get(file).then((bmp) => {
+    if (!bmp) return; // (it never came: scans.js has said so)
+    p.src = new THREE.Source(bmp);
+    if (!p.users.size) return; // (nobody's using its stand-in yet: they'll take it as they're made)
+    if (queue.push(p) === 1) requestAnimationFrame(pump);
+  });
+  return p;
+}
+for (const file of bitmaps.keys()) photo(file);
+
+// the stand-ins till a scan's in (or for good, if it never comes): flat bumps, even shine, no shade
+const flat = (css) => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1;
+  const x = c.getContext('2d');
+  x.fillStyle = css;
+  x.fillRect(0, 0, 1, 1);
+  return c;
+};
+const STAND_IN = { normal: flat('#8080ff'), orm: flat('#ff8000') };
+
+/** A texture of a scan (its own: the material that owns it can throw it away; its pixels are shared). */
+function scanTex(file, { srgb = true, repeat = 1, offset = null, stand, aniso = 8 }) {
+  const p = photo(file);
+  const t = new THREE.Texture();
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = aniso; // (three clamps it to what the GPU can do)
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.repeat.set(...[].concat(repeat, repeat).slice(0, 2));
+  if (offset) t.offset.set(...offset);
+  if (p.src) adopt(t, p.src);
+  else {
+    t.image = stand(); // (painted only if it's needed)
+    t.needsUpdate = true;
+    p.users.add(t);
+    t.addEventListener('dispose', () => p.users.delete(t));
+  }
+  return t;
+}
+
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+// 🌇 the light: a warm casino bar's HDRI (Poly Haven's warm_bar, CC0, white-balanced, with the light
+// boxes a casino hangs over its tables), lit into the casino's one reflection map (world.js roomEnv).
+// Lighting it is a freeze (a third of a second on a new player's browser), so it's only ever done
+// behind the loading curtain: as the map's made, if the file's in by then (it is, on any decent
+// line), or in dressed(), early on. Later than that and the studio light stays, for this visit
+let sky = null; // the HDRI, once it's in (and till it's been used)
+let light = 'studio';
+let wanted = true;
+const skyIn = hdri.then((t) => (wanted ? (sky = t) : t?.dispose()));
+/** The HDRI to make the casino's reflection map from (roomEnv()), if it's in: yours to throw away. */
+export function takeSky() {
+  const t = sky;
+  sky = null;
+  if (t) light = 'casino';
+  return t;
+}
+/** Which light the casino's in: 'casino' (the HDRI) or 'studio' (it never came). casino.light() */
+export const lightName = () => light;
+/**
+ * Behind the curtain, once the hall's built: waits (ms at most) for whatever scans and light
+ * weren't in yet, and lights the reflection map (env: roomEnv()'s texture) if it hasn't been. In
+ * place: every material keeps the texture it was compiled with, so no shader changes.
+ */
+export async function dressed(renderer, env, ms) {
+  await Promise.race([Promise.all([skyIn, ...[...photos.values()].map((p) => p.ready)]), sleep(ms)]);
+  wanted = false; // (from here on it's too late for it)
+  const rt = env?.userData.target;
+  const hdr = rt && light === 'studio' ? takeSky() : null;
+  if (!hdr) return;
+  const pm = new THREE.PMREMGenerator(renderer);
+  // (the first pass sets the generator up; the second draws into the casino's own target)
+  pm.fromEquirectangular(hdr).dispose();
+  pm.fromEquirectangular(hdr, rt);
+  pm.dispose();
+  hdr.dispose();
+}
+
+// (a bounded wait, and none at all when they beat the game's files here, as they do on any decent
+// line: a slow one gets the painted look for a moment, never a stuck curtain. The light can't be left
+// for later: wheel.js makes the reflection map from it, and that's only ever done behind the curtain)
+await Promise.race([Promise.all([skyIn, ...[...photos.values()].map((p) => p.ready)]), sleep(1200)]);
 
 // ---------- the paintings (canvases, made once) ----------
 // a seeded random, so the carpet's the same pattern every visit
@@ -298,6 +407,39 @@ const PAINT = {
         g.fillRect(x + 2, y + 2, 60, 28);
       }
   }],
+  // 💡 …and its ceiling: white tiles hung in a grid, one in nine a light panel
+  hungceil: [384, 384, (g, W, H) => {
+    g.fillStyle = '#b9bdbe';
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 9; i++) {
+      const [x, y] = [(i % 3) * 128, Math.floor(i / 3) * 128];
+      const lit = i === 4;
+      g.fillStyle = '#8e9394'; // (the shadow the grid throws)
+      g.fillRect(x + 3, y + 3, 122, 122);
+      g.fillStyle = lit ? '#ffffff' : ['#eceeec', '#e6e9e8', '#eaecea'][i % 3];
+      g.fillRect(x + 5, y + 5, 119, 119);
+    }
+  }],
+  // what of it glows: the panel, its light on the tiles round it, and enough everywhere else that a
+  // ceiling nothing shines up at is white, not a hole
+  hungceilGlow: [384, 384, (g, W, H) => {
+    g.fillStyle = '#5c5f61';
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 9; i++) {
+      if (i === 4) continue;
+      g.fillStyle = '#777b7d';
+      g.fillRect((i % 3) * 128 + 4, Math.floor(i / 3) * 128 + 4, 120, 120);
+    }
+    const halo = g.createRadialGradient(192, 192, 60, 192, 192, 190);
+    halo.addColorStop(0, 'rgba(255,255,255,0.4)');
+    halo.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = halo;
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = '#6a6d6f';
+    g.fillRect(128, 128, 128, 128);
+    g.fillStyle = '#ffffff';
+    g.fillRect(134, 134, 116, 116);
+  }],
   // 🚫 staff only: bare painted block
   concrete: [256, 256, (g, W, H) => {
     const r = rng(29);
@@ -348,23 +490,97 @@ export function texture(name, { repeat = null } = {}) {
 
 // ---------- the materials ----------
 const std = (o) => new THREE.MeshStandardMaterial(o);
+// The photographed ones: the scan (assets/textures: its colour baked to the shade the casino was
+// tuned with, its bumps, and an ORM map: R the shade in its cracks, G its shine, normalised so G's
+// mean is a half: so `rough` is what it averages out at), the painting (or plain colour) it stands in
+// for till it's in, and how many times finer its bumps repeat than its colour (the carpet's fibres)
+const SCAN = {
+  carpet: { scan: 'carpet', rough: 1, bumps: 0.7, fine: 6, paint: 'carpet', aniso: 16 }, // (mostly seen edge on)
+  paper: { scan: 'damask', bumpScan: 'velvet', rough: 0.8, metal: 0.05, bumps: 0.5, paint: 'damask' },
+  panel: { scan: 'panels', rough: 0.4, metal: 0.05, bumps: 1, paint: 'panel' },
+  wood: { scan: 'walnut', rough: 0.34, metal: 0.05, bumps: 0.6, color: '#2a1209' },
+  // (cream limestone, honed: the pilasters, the columns, the archways, the counter tops)
+  marble: { scan: 'limestone', rough: 0.3, bumps: 0.8, paint: 'marble' },
+  // (the same stone, rough and dark, a courtyard at night: Dragon Rush's)
+  stone: { scan: 'stone', bumpScan: 'limestone', rough: 0.85, bumps: 1, paint: 'stone' },
+  // oxblood, worn soft: the room's sheen stays off it, so a floor of it reads dark, not dusty pink
+  leather: { scan: 'leather', rough: 0.85, bumps: 0.6, env: 0.15, color: '#500e1a' },
+  velvet: { scan: 'velvet', rough: 0.8, bumps: 1, color: '#8a0f24' },
+  // the kitchen's: glazed white brick tiles, slate quarry tiles underfoot (ours: their shine's in the picture as it is)
+  tile: { scan: 'subway', ext: '.png', rough: 0.5, bumps: 1, paint: 'tile' },
+  quarry: { scan: 'quarry', ext: '.png', rough: 0.5, bumps: 1, color: '#62676a' },
+  // the rooms' own: the saloon's and the sports bar's boards and brick, and everything that's staff only
+  planks: { scan: 'planks', rough: 0.68, bumps: 1, paint: 'planks' },
+  brick: { scan: 'brick', rough: 0.9, bumps: 1.1, paint: 'brick' },
+  concrete: { scan: 'concrete', rough: 0.88, bumps: 1, paint: 'concrete' },
+};
+const stand = (s) => () => (s.paint ? painted(s.paint) : flat(s.color));
+/**
+ * A photographed finish (SCAN) as a material of its own. repeat: how many repeats a unit of uv is
+ * (the kit's uvs are in repeats already: 1); offset: its colour's [u, v] offset (the bumps follow).
+ * rough / env / color: the finish's own, changed (color: over the scan's; a hex, or [r, g, b],
+ * linear, over 1 to lighten it).
+ */
+export function finish(key, { repeat = 1, offset = null, rough, env, color } = {}) {
+  const s = SCAN[key];
+  const r = [].concat(repeat, repeat).slice(0, 2);
+  const fine = s.fine ?? 1;
+  const bumpOf = s.bumpScan ?? s.scan;
+  const ext = s.ext ?? '.webp';
+  const aniso = s.aniso ?? 8;
+  const m = std({
+    map: scanTex(s.scan + ext, { repeat: r, offset, stand: stand(s), aniso }),
+    normalMap: scanTex(bumpOf + '_n' + ext, { srgb: false, repeat: r.map((v) => v * fine), offset, stand: () => STAND_IN.normal, aniso }),
+    roughnessMap: null,
+    roughness: 2 * (rough ?? s.rough), // (G's mean is a half)
+    metalness: s.metal ?? 0,
+    envMapIntensity: env ?? s.env ?? 1,
+  });
+  if (Array.isArray(color)) m.color.setRGB(...color);
+  else if (color != null) m.color.set(color);
+  m.normalScale.setScalar(s.bumps);
+  // (one map for both: three reads the shade from R and the shine from G)
+  m.roughnessMap = m.aoMap = scanTex(bumpOf + '_orm' + ext, { srgb: false, repeat: r.map((v) => v * fine), offset, stand: () => STAND_IN.orm, aniso });
+  m.aoMapIntensity = 0.8;
+  return m;
+}
+/**
+ * The photographed finishes all share one shader (a scan, its bumps, its shine and its shade). This
+ * gives a material that only has the first two an even shine and no shade, so it's drawn with that
+ * same shader too: it looks just as it did, and a new player's browser has one less to make.
+ */
+export function evenShine(m) {
+  const t = new THREE.CanvasTexture(STAND_IN.orm);
+  m.roughness *= 255 / 128; // (its G is 128: what you asked for is what comes out)
+  m.roughnessMap = m.aoMap = t;
+  return m;
+}
+/** World-scale uvs for one of the kit's finishes, on any geometry (in the units the kit's in). */
+export function tileUV(geo, key) {
+  if (UV[key]) worldUV(geo, UV[key]);
+  return geo;
+}
 const MAKE = {
-  paper: () => std({ map: texture('damask'), roughness: 0.85, metalness: 0.05 }),
-  panel: () => std({ map: texture('panel'), roughness: 0.42, metalness: 0.05 }),
-  wood: () => std({ color: 0x2a1209, roughness: 0.38, metalness: 0.05 }),
+  paper: () => finish('paper'),
+  panel: () => finish('panel'),
+  wood: () => finish('wood'),
   gold: () => std({ color: 0xd9ab52, metalness: 1, roughness: 0.28 }),
   iron: () => std({ color: 0x1c1714, metalness: 0.6, roughness: 0.5 }),
-  marble: () => std({ map: texture('marble'), roughness: 0.16, metalness: 0.1 }),
-  leather: () => std({ color: 0x5a0f1c, roughness: 0.5 }),
-  velvet: () => std({ color: 0x8a0f24, roughness: 0.8 }),
-  planks: () => std({ map: texture('planks'), roughness: 0.75 }),
-  rafters: () => std({ map: texture('planks'), color: 0x9a8070, roughness: 0.85 }),
-  brick: () => std({ map: texture('brick'), roughness: 0.95 }),
-  stone: () => std({ map: texture('stone'), roughness: 0.9 }),
-  tile: () => std({ map: texture('tile'), roughness: 0.25 }),
-  concrete: () => std({ map: texture('concrete'), roughness: 0.95 }),
-  carpet: () => std({ map: texture('carpet'), color: 0xd8c8c0, roughness: 1 }),
+  marble: () => finish('marble'),
+  leather: () => finish('leather'),
+  velvet: () => finish('velvet'),
+  planks: () => finish('planks'),
+  rafters: () => finish('planks', { rough: 0.85, color: 0x9a8070 }),
+  brick: () => finish('brick'),
+  stone: () => finish('stone'),
+  tile: () => finish('tile'),
+  quarry: () => finish('quarry'),
+  concrete: () => finish('concrete'),
+  carpet: () => finish('carpet'),
   coffer: () => std({ map: texture('coffer'), emissiveMap: texture('cofferGlow'), emissive: 0xffd9a8, emissiveIntensity: 1.1, roughness: 0.7 }),
+  // the kitchen's: a hung ceiling with its light panels on, and stainless (the gold's own shader, both the coffers' and it)
+  hungceil: () => std({ map: texture('hungceil'), emissiveMap: texture('hungceilGlow'), emissive: 0xf2f7ff, emissiveIntensity: 1.1, roughness: 0.7 }),
+  steel: () => std({ color: 0xc3c8cc, metalness: 1, roughness: 0.24 }),
   mirror: () => std({ color: 0x2c2428, metalness: 1, roughness: 0.1 }),
   trunk: () => std({ color: 0x4a3420, roughness: 0.9 }),
   barrel: () => std({ color: 0x6a3e1c, roughness: 0.7 }),
@@ -385,16 +601,22 @@ const COLORED = new Set(['lamp', 'glow', 'paint']);
 // how many units one repeat of each painting covers: [u, v, u offset, v offset]
 const UV = {
   paper: [16, 16],
-  panel: [10, WAIN, 0, -8], // (one raised panel a metre wide, floor to rail: the hall's carpet is at y = -8)
+  // (six panels a repeat, half a metre each: two of them floor to rail. The hall's carpet is at y = -8)
+  panel: [3 * WAIN, 3 * WAIN, 0, -8],
+  wood: [14, 14],
+  leather: [8, 8],
+  velvet: [10, 10],
   planks: [12, 12],
   rafters: [12, 12],
   brick: [14, 14],
-  stone: [18, 18],
-  tile: [6, 6],
+  stone: [24, 24],
+  tile: [14.8, 14.8], // (a tile's 20 cm by 10: eight across a repeat, sixteen up)
+  quarry: [11.2, 11.2], // (15 cm square)
   concrete: [24, 24],
-  carpet: [CARPET_TILE, CARPET_TILE], // (a medallion about half a metre across)
+  carpet: [CARPET_TILE, CARPET_TILE], // (a medallion a good metre across)
   coffer: [16, 16, -96, -64], // (lined up with the hall's grid of downlights)
-  marble: [10, 10],
+  hungceil: [16.5, 16.5, 51.75, 2.25], // (60 cm squares, the lights down the middle of the room)
+  marble: [36, 36], // (four courses of stone a repeat: a block's about a metre tall)
 };
 const INSTANCE = {
   bottle: () => {
@@ -513,7 +735,7 @@ export function frame(x, floor, z, fx, fz) {
 /**
  * How each kind of room is dressed.
  * upper/lower: the wall above and below the dado rail · base: the skirting · trim: the rail ·
- * crown: a moulded cornice · pilasters / posts: between the bays · lights: 'sconce' | 'lantern' ·
+ * crown: a moulded cornice (cornice: what a plain one's made of, if not wood) · pilasters / posts: between the bays · lights: 'sconce' | 'lantern' ·
  * floor / ceil: what's underfoot and overhead (rooms) · beams: rafters across the ceiling
  */
 export const THEMES = {
@@ -523,14 +745,21 @@ export const THEMES = {
   saloon: { upper: 'planks', lower: 'panel', base: 'wood', trim: 'wood', posts: true, lights: 'lantern', floor: 'planks', ceil: 'rafters', beams: true },
   court: { upper: 'stone', lower: 'stone', base: 'wood', trim: 'gold', lights: 'lantern', floor: 'stone', ceil: 'rafters' },
   service: { upper: 'concrete', base: 'wood', floor: 'concrete', ceil: 'concrete' },
-  tile: { upper: 'tile', base: 'wood', trim: 'wood', floor: 'tile', ceil: 'concrete' },
+  tile: { upper: 'tile', base: 'steel', trim: 'steel', cornice: 'steel', floor: 'quarry', ceil: 'hungceil' },
+  // 👗 the boutique's own lining (style3d.js: it hangs its walls a hand in front of the hall's), and what the hall
+  // puts behind it: bare walls, a carpet and a ceiling, for the moment before the shop's there
+  boutique: { upper: 'paper', lower: 'panel', base: 'wood', trim: 'gold', crown: true, floor: 'planks', ceil: 'coffer' },
+  shell: { upper: 'paper', floor: 'carpet', ceil: 'coffer' },
+  // 🍾 the VIP lounge: red velvet over buttoned leather, gold and marble, sconces (all the hall's own finishes)
+  vip: { upper: 'velvet', lower: 'leather', base: 'wood', trim: 'gold', crown: true, pilasters: true, lights: 'sconce', floor: 'wood', ceil: 'coffer' },
 };
 const T = 2; // a wall's thickness
 
 /**
  * One straight run of wall (along x or z) from (ax, az) to (bx, bz), dressed on the side facing
  * n = [nx, nz] (into its room).
- * @param gaps  [[centre, width]] archways through it (the wall carries on over them from `door` up)
+ * @param gaps  [[centre, width, height]] archways through it (the wall carries on over them from `door`
+ *              up, or from their own height)
  * @param skin  another wall already stands on this line (the hall's): just a facing on our side
  * @param cove  a colour for the hidden neon under the cornice (null: none)
  * @param keep  [[from, to]] stretches along it to keep clear of pilasters and lights (a bar's there)
@@ -569,7 +798,7 @@ export function wallRun(kit, { ax, az, bx, bz, floor, h, n, theme, gaps = [], do
     if (th.crown) {
       slab('wood', u0, u1, h - 2.4, h - 0.3, F, 1.3);
       slab(th.trim || 'gold', u0, u1, h - 2.9, h - 2.4, F, 1.55);
-    } else slab('wood', u0, u1, h - 1.4, h, F, 0.7);
+    } else slab(th.cornice || 'wood', u0, u1, h - 1.4, h, F, 0.7);
     if (cove != null) slab('lamp', u0, u1, h - (th.crown ? 3.35 : 1.75), h - (th.crown ? 3.05 : 1.45), F, 0.3, cove);
   };
 
@@ -618,7 +847,7 @@ export function wallRun(kit, { ax, az, bx, bz, floor, h, n, theme, gaps = [], do
   };
 
   let u = a;
-  for (const [c, w] of [...gaps].sort((p, q) => p[0] - q[0])) {
+  for (const [c, w, tall = door] of [...gaps].sort((p, q) => p[0] - q[0])) {
     const g0 = Math.max(a, c - w / 2);
     const g1 = Math.min(b, c + w / 2);
     if (g0 > u) {
@@ -626,8 +855,8 @@ export function wallRun(kit, { ax, az, bx, bz, floor, h, n, theme, gaps = [], do
       if (!skin) colliders.push(rectAlong(alongX, u, g0, fixed));
     }
     // over the archway
-    core(g0, g1, door, h);
-    if (h - door > 4) top(g0, g1);
+    core(g0, g1, tall, h);
+    if (h - tall > 4) top(g0, g1);
     u = g1;
   }
   if (u < b) {
@@ -774,7 +1003,7 @@ export function chair(kit, m) {
   const G = (geo) => kit.add('gold', geo, undefined, m);
   G(new THREE.CylinderGeometry(1.4, 1.6, 0.3, 16).translate(0, 0.15, 0));
   G(new THREE.CylinderGeometry(0.26, 0.26, 5.3, 8).translate(0, 2.95, 0));
-  G(new THREE.TorusGeometry(1.2, 0.1, 6, 20).rotateX(Math.PI / 2).translate(0, 2.5, 0.25));
+  G(new THREE.TorusGeometry(1.2, 0.1, 5, 14).rotateX(Math.PI / 2).translate(0, 2.5, 0.25));
   kit.box('wood', 3.4, 0.45, 3.3, 0, 5.7, 0, undefined, m);
   kit.box('leather', 3.2, 0.75, 3.1, 0, 6.25, 0.05, undefined, m);
   kit.box('wood', 3.4, 4.4, 0.45, 0, 8.4, -1.5, undefined, m);
@@ -852,18 +1081,16 @@ export function hood(kit, x, y, z, w, d, ceiling) {
   }
 }
 
-/** A square marble column, floor to ceiling: a wooden plinth, gold bands, a mirrored band at eye
- *  height (casinos love a mirror), a gilded capital with a warm uplight under it. */
+/** A square stone column, floor to ceiling: a wooden plinth, two brass collars round it at eye
+ *  height, a gilded capital with a warm uplight under it. */
 export function column(kit, x, floor, z, top, s = 4.4) {
   const H = top - floor;
   const B = (key, w, y0, y1, c) => kit.box(key, w, y1 - y0, w, x, floor + (y0 + y1) / 2, z, c);
   B('wood', s + 1.2, 0, 2.6);
   B('gold', s + 0.7, 2.6, 3.0);
-  B('marble', s, 3.0, 11.6);
+  B('marble', s, 3.0, H - 5.2);
   B('gold', s + 0.3, 11.6, 12.0);
-  B('mirror', s + 0.15, 12.0, 19.0);
   B('gold', s + 0.3, 19.0, 19.4);
-  B('marble', s, 19.4, H - 5.2);
   B('lamp', s + 0.5, H - 5.2, H - 4.9, 0xffd8a0);
   B('gold', s + 1.0, H - 4.9, H - 3.8);
   B('wood', s + 1.8, H - 3.8, H);
@@ -946,8 +1173,10 @@ export function cage(kit, m, w, d) {
   return [23.1, front - 0.3 + 0.82];
 }
 
-/** A high-top cocktail table: a brass pedestal, a round marble top at bar height, three bar stools. */
-export function highTop(kit, x, floor, z) {
+/** A high-top cocktail table: a brass pedestal, a round marble top at bar height, three bar stools.
+ *  stools: a list to put the stools' spots in ([x, z, size, yaw]) instead of building them here
+ *  (the hall's are the real ones: furniture3d.js). */
+export function highTop(kit, x, floor, z, stools = null) {
   kit.add('gold', new THREE.CylinderGeometry(1.6, 1.8, 0.3, 18).translate(x, floor + 0.15, z));
   kit.add('gold', new THREE.CylinderGeometry(0.3, 0.3, 9.2, 8).translate(x, floor + 4.8, z));
   kit.add('marble', new THREE.CylinderGeometry(2.7, 2.7, 0.4, 24).translate(x, floor + 9.6, z));
@@ -955,6 +1184,7 @@ export function highTop(kit, x, floor, z) {
   kit.add('lamp', new THREE.CylinderGeometry(0.35, 0.45, 0.9, 10).translate(x, floor + 10.25, z), 0xffc070); // a candle in a glass
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * TAU + 0.5;
-    stool(kit, x + Math.sin(a) * 3.7, floor, z + Math.cos(a) * 3.7);
+    if (stools) stools.push([x + Math.sin(a) * 3.7, z + Math.cos(a) * 3.7, 1, a]);
+    else stool(kit, x + Math.sin(a) * 3.7, floor, z + Math.cos(a) * 3.7);
   }
 }

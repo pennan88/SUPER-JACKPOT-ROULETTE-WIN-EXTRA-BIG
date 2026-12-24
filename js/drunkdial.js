@@ -5,6 +5,7 @@
 // night there's a tattoo on your arm. The typing itself lives in drunkdial-math.js.
 
 import { emit } from './events.js';
+import { roseWash } from './paper3d.js';
 import { CATALOG } from './avatar.js';
 import { pickContact, garble, unsendFail, pickRegrets, pickTattoo } from './drunkdial-math.js';
 
@@ -42,12 +43,11 @@ const PICKED_UP = {
 };
 
 /**
- * @param stage     the roulette stage (the beer goggles go over it)
  * @param dave/gf   met(), here(), text(m) / dating(), name(), emoji(), nudge(d)
  * @param settings  owns(id), give(id): the tattoo goes straight into your Style
  * @param phone()   the phone, once there is one (its ringtone)
  */
-export function createDrunkDial({ stage, store, sound, toast, booze, dave, gf, settings, phone }) {
+export function createDrunkDial({ store, sound, toast, booze, dave, gf, settings, phone }) {
   // sent: last night's texts; peak: the drunkest you got since the last morning; tries: failed unsends, ever
   let log = { sent: [], peak: 0, tries: 0, ...store.get('fr.drunkdial', {}) };
   const save = () => store.set('fr.drunkdial', log);
@@ -57,25 +57,17 @@ export function createDrunkDial({ stage, store, sound, toast, booze, dave, gf, s
   const busy = () => document.body.classList.contains('hangover-on') || booze.blackedOut() || document.hidden;
 
   // ---------- 📤 the slip ----------
-  const banner = document.createElement('button');
-  banner.type = 'button';
-  banner.className = 'dd-banner';
-  document.body.appendChild(banner);
-  banner.addEventListener('click', () => banner.classList.remove('show'));
-
   function slip(level = booze.level(), wantCall = false) {
     const c = pickContact(met());
-    if (wantCall || (level >= 4 && Math.random() < CALL_CHANCE)) return call(c);
+    // (not while you're cracking a safe or on live TV: there it's only ever a text)
+    const free = !['in-heist', 'in-show', 'bonus-active', 'kitchen-on'].some((k) => document.body.classList.contains(k));
+    if (wantCall || (free && level >= 4 && Math.random() < CALL_CHANCE)) return call(c);
     const { name, emoji } = who(c);
     const m = garble(pick(c.lines), Math.max(3, level));
     const entry = { to: c.id, name, emoji, m, t: Date.now() };
     log.sent = [...log.sent, entry].slice(-20);
     save();
-    banner.innerHTML = `<span class="dd-top">📤 Sent · just now</span><b>You texted ${esc(name)} ${emoji}</b><q></q>`;
-    banner.querySelector('q').textContent = m;
-    banner.classList.add('show');
-    clearTimeout(banner.t);
-    banner.t = setTimeout(() => banner.classList.remove('show'), 5500);
+    toast(`📤 You texted ${name} ${emoji}: “${m}”`);
     sound.blip(880, 0.07, 'sine', 0.06);
     sound.blip(1320, 0.12, 'sine', 0.05, 0.06); // the whoosh of no return
     emit('drunkdial', { to: c.id });
@@ -104,36 +96,55 @@ export function createDrunkDial({ stage, store, sound, toast, booze, dave, gf, s
   }
 
   // ---------- 📞 the call (Wasted only) ----------
-  let callEl = null;
+  // It happens on your phone: out it comes, by itself, calling. Hang up in time, if you can hit the button.
+  let ringing = null; // { c, name, emoji, secs, missed, tick }
+  const app = {
+    id: 'ringing',
+    label: 'Calling',
+    emoji: '📞',
+    hidden: true, // (not one of the apps on the home screen: nobody opens this on purpose)
+    html: () => (ringing ? `<div class="dd-call" role="alertdialog" aria-label="Calling ${esc(ringing.name)}"><div class="dd-face">${ringing.emoji}</div><b>${esc(ringing.name)}</b><small class="dd-status">calling… 0:0${ringing.secs}</small>
+      <p>Your pocket is calling ${esc(ringing.name)}.</p>
+      <button type="button" class="dd-hangup${ringing.missed % 2 ? ' dodge' : ''}" aria-label="Hang up">📵</button></div>` : '<div class="dd-call"><b>Call ended</b></div>'),
+    update(v) {
+      const s = v.querySelector('.dd-status');
+      if (s && ringing) s.textContent = `calling… 0:0${ringing.secs}`;
+    },
+    click(b) {
+      if (!b.classList.contains('dd-hangup') || !ringing) return false;
+      // a Wasted thumb misses the first time (at least)
+      if (booze.level() >= 4 && ringing.missed < 2 && Math.random() < 0.6) {
+        ringing.missed++;
+        b.classList.toggle('dodge');
+        sound.blip(200, 0.08, 'square', 0.05);
+        toast(pick(['👍 Missed. Your thumb is enormous.', '📵 You hung up on the wallpaper.', '🤏 So close. The button moved. (It did not move.)']));
+        return true;
+      }
+      const { name } = ringing;
+      end();
+      sound.blip(330, 0.15, 'triangle', 0.07);
+      toast(`📵 Hung up. ${name} will see a missed call. ${name} will call back. Four times.`);
+      return true;
+    },
+  };
+  function end() {
+    clearInterval(ringing?.tick);
+    ringing = null;
+    if (phone()?.current() === 'ringing') phone().open('home');
+  }
   function call(c) {
-    if (callEl) return;
+    if (ringing) return;
     const { name, emoji } = who(c);
-    let secs = 0;
-    let missed = 0;
-    callEl = document.createElement('div');
-    callEl.className = 'dd-call';
-    callEl.setAttribute('role', 'alertdialog');
-    callEl.setAttribute('aria-label', `Calling ${name}`);
-    callEl.innerHTML = `<div class="dd-face">${emoji}</div><b>${esc(name)}</b><small class="dd-status">calling… 0:00</small>
-      <p>Your pocket is calling ${esc(name)}.</p>
-      <button type="button" class="dd-hangup" aria-label="Hang up">📵</button>`;
-    document.body.appendChild(callEl);
-    requestAnimationFrame(() => callEl?.classList.add('on'));
     const ring = () => [440, 480].forEach((f) => sound.blip(f, 0.9, 'sine', 0.035));
+    ringing = { c, name, emoji, secs: 0, missed: 0, tick: 0 };
+    phone()?.open('ringing');
+    if (phone()?.current() !== 'ringing') toast(`📞 Your pocket is calling ${name}. Get your phone out and hang up!`);
     ring();
-    const end = () => {
-      clearInterval(tick);
-      const el = callEl;
-      callEl = null;
-      el.classList.remove('on');
-      setTimeout(() => el.remove(), 400);
-    };
-    const tick = setInterval(() => {
-      secs++;
-      if (!callEl) return clearInterval(tick);
-      callEl.querySelector('.dd-status').textContent = `calling… 0:0${secs}`;
-      if (secs % 2 === 0) ring();
-      if (secs < RING_S) return;
+    ringing.tick = setInterval(() => {
+      ringing.secs++;
+      phone()?.refresh('ringing');
+      if (ringing.secs % 2 === 0) ring();
+      if (ringing.secs < RING_S) return;
       // too slow: they picked up
       end();
       const entry = { to: c.id, name, emoji, m: `📞 Call, 0:47. Mostly breathing, then "RED. RED. RED."`, r: PICKED_UP[c.id], t: Date.now() };
@@ -142,28 +153,11 @@ export function createDrunkDial({ stage, store, sound, toast, booze, dave, gf, s
       toast(`📞 ${name} picked up: "${PICKED_UP[c.id]}"`);
       emit('drunkdial', { to: c.id, call: true });
     }, 1000);
-    callEl.querySelector('.dd-hangup').addEventListener('click', (e) => {
-      // a Wasted thumb misses the first time (at least)
-      if (booze.level() >= 4 && missed < 2 && Math.random() < 0.6) {
-        missed++;
-        e.currentTarget.classList.toggle('dodge');
-        sound.blip(200, 0.08, 'square', 0.05);
-        return toast(pick(['👍 Missed. Your thumb is enormous.', '📵 You hung up on the wallpaper.', '🤏 So close. The button moved. (It did not move.)']));
-      }
-      end();
-      sound.blip(330, 0.15, 'triangle', 0.07);
-      toast(`📵 Hung up. ${name} will see a missed call. ${name} will call back. Four times.`);
-    });
   }
 
   // ---------- 🥽 beer goggles (Wasted) ----------
-  const goggles = document.createElement('div');
-  goggles.className = 'dd-goggles';
-  goggles.setAttribute('aria-hidden', 'true');
-  goggles.innerHTML = `${'<i>💗</i>'.repeat(7)}<b class="dd-caption"></b>`;
-  stage.appendChild(goggles);
+  // (everything goes a little pink round the edges, and you start having thoughts: paper3d.js)
   let gogglesOff = null;
-  let captionT = null;
   let nextGoggles = 0;
   function captions() {
     const m = met();
@@ -179,15 +173,10 @@ export function createDrunkDial({ stage, store, sound, toast, booze, dave, gf, s
   }
   function setGoggles(on) {
     clearTimeout(gogglesOff);
-    clearInterval(captionT);
     document.body.classList.toggle('beer-goggles', on);
+    roseWash(on ? 1 : 0);
     if (!on) return;
-    const cap = goggles.querySelector('.dd-caption');
-    const all = captions();
-    let i = (Math.random() * all.length) | 0;
-    const next = () => (cap.textContent = all[i++ % all.length]);
-    next();
-    captionT = setInterval(next, 3500);
+    toast(`💗 ${pick(captions())}`);
     gogglesOff = setTimeout(() => setGoggles(false), GOGGLES_MS);
     nextGoggles = Date.now() + GOGGLES_GAP;
   }
@@ -209,7 +198,7 @@ export function createDrunkDial({ stage, store, sound, toast, booze, dave, gf, s
     // (the cab home sobers you up right before the hotel morning, hence hangover-on)
     if (!bac && !document.body.classList.contains('hangover-on') && (log.sent.length || log.peak)) (log.sent = []), (log.peak = 0), save();
     const lvl = booze.level();
-    if (lvl < 3 || busy() || callEl) return;
+    if (lvl < 3 || busy() || ringing) return;
     if (Math.random() < TEXT_CHANCE[lvl]) slip(lvl);
     if (lvl >= 4 && Date.now() > nextGoggles && Math.random() < 0.12) setGoggles(true);
   }, CHECK_MS);
@@ -262,5 +251,5 @@ export function createDrunkDial({ stage, store, sound, toast, booze, dave, gf, s
   casino.goggles = () => (setGoggles(!document.body.classList.contains('beer-goggles')), '🥽');
   casino.tattoo = () => ink()?.name || 'You have every tattoo. Every single one.';
 
-  return { morning };
+  return { morning, app };
 }

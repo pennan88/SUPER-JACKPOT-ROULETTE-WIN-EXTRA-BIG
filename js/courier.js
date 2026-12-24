@@ -35,6 +35,7 @@ function buildCourier() {
   const food = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.4, 0.22), new THREE.MeshStandardMaterial({ color: 0xc8a06a, roughness: 0.9 }));
   food.position.set(0, -1.12, 0.1);
   c.armR.g.add(food);
+  c.armR.grip = true;
   c.food = food;
   return c;
 }

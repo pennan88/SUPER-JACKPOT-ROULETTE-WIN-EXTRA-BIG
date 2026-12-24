@@ -8,14 +8,17 @@
 
 import { buildAvatar, DEFAULT_LOOK } from './avatar.js';
 import { on, emit } from './events.js';
+import * as powerups from './powerups.js';
+import { acted } from './cardfx3d.js';
+import { BY_HIGHTOP, SLOTS_SIDE } from './floorplan.js';
+import { often } from './worldcards.js';
 
 const pick = (a) => a[(Math.random() * a.length) | 0];
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v) => Math.max(0, Math.min(100, v));
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 
-const LOUNGE = [-77, 20]; // where they hang about: the high-tops by the bar
-const SLOTS_SIDE = [66, -8]; // someone else, over from the slot banks
+const LOUNGE = BY_HIGHTOP; // where they hang about: the high-top by the bar (someone else: over from the slot banks)
 const GAMES = new Set(['roulette', 'blackjack', 'slots', 'rodeo', 'pong']); // the games they watch you win
 const RETRY_MS = 5 * 60_000; // turned down: another shot in a few minutes
 const BREAKUP_MS = 2 * 60_000; // you ended it: back on the market soon
@@ -292,7 +295,11 @@ export function createGirlfriend({ people, isIdle = () => true, store, sound, to
     if (drunk >= 3) chance -= 0.2; // slurring
     if (me.top !== 'tshirt' || me.hat) chance += 0.1; // made an effort
     if (p.taste === 'rich' && getBalance() < 5000) chance -= 0.2; // "that's all you've got?"
-    return Math.random() < chance;
+    // 💋 Smooth Talker: the same line, said better
+    const luck = powerups.fx('smooth')?.luck ?? 0;
+    const roll = Math.random();
+    if (luck && roll >= chance && roll < chance + luck) acted('smooth', { line: 'That should not have worked' });
+    return roll < chance + luck;
   };
 
   /** Flirting while taken: loyal, caught (SLAP), or a number for later. */
@@ -373,7 +380,7 @@ export function createGirlfriend({ people, isIdle = () => true, store, sound, to
         if (state.dating) fromHer(pick(state.love >= 55 ? TEXTS.happy : state.love >= 25 ? TEXTS.meh : TEXTS.sad));
       }
       scheduleTexts();
-    }, rand(120_000, 240_000));
+    }, rand(120_000, 240_000) / often());
   }
 
   function reply(kind, msg) {
@@ -543,6 +550,7 @@ export function createGirlfriend({ people, isIdle = () => true, store, sound, to
     name: () => name(),
     emoji: () => partner().emoji,
     title,
+    look: () => theirLook(),
     met: () => state.met,
     dating: () => state.dating,
     married: () => !!state.married,

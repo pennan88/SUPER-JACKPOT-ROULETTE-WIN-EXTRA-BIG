@@ -8,7 +8,8 @@ import * as THREE from 'three';
 import { Stage3D, texFrom } from './kitchen3d.js';
 import { buildAvatar, animateAvatar, disposeAvatar, DEFAULT_LOOK } from './avatar.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Kit, materialSet } from './decor3d.js';
+import { Kit, finish } from './decor3d.js';
+import { bumpy, roomSet, slab, tiled, wear, welded } from './roomkit.js';
 import { sew } from './others3d.js';
 
 const lerp = THREE.MathUtils.lerp;
@@ -40,6 +41,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 const PIVOT_Y = 1.25; // the top of the piston, where the bull rocks
 const SCALE = 0.62; // you, bull-sized
+const GRIP = { x: 0.2, y: 1.42, z: 0.47 }; // where the handlebar's rubber grips are, either side
 const HAY_X = 3.3; // where you land when it throws you
 const LIGHTS = [0xffa040, 0xff2d9a, 0x2de0ff];
 const PITCH = -0.5; // a rider looks down at the bull's head (and their hands), not at the rafters
@@ -47,6 +49,9 @@ const BULL_AT = new THREE.Vector3(0, 1.6, 0); // what you look at when you're on
 
 /** Your eyes above the sawdust, standing (the casino's eye height, in this room's units). */
 export const EYE = 2.1;
+const HALL_K = EYE / 14.8; // one of the hall's units in here (for its finishes)
+/** Things that throw a shadow and catch one. */
+const solid = (m) => ((m.castShadow = m.receiveShadow = true), m);
 
 // 🎟️ the operator's booth: front left of the ring, its counter facing the way in, so you pay looking
 // over it at the bull. booth(x, y, z): a spot in the booth's own frame (+z: out of its front)
@@ -79,6 +84,7 @@ export const RING_COLLIDERS = [
 
 // scratch
 const v1 = new THREE.Vector3();
+const v2 = new THREE.Vector3();
 const q1 = new THREE.Quaternion();
 const q2 = new THREE.Quaternion();
 const m1 = new THREE.Matrix4();
@@ -121,13 +127,14 @@ export class RodeoRing extends Stage3D {
     this.buildBooth();
     this.buildSaloon();
     // you: on the bull, seen from inside your own head (so there's no head, just the hat on it)
-    this.me = buildAvatar({ ...look, hat: look.hat || 'cowboy' }); // a loaner hat, if you came without one
+    this.me = buildAvatar({ ...look, hat: look.hat || 'cowboy' }, { looseHat: true, own: true, arms: true }); // a loaner hat, if you came without one
     this.me.root.scale.setScalar(SCALE);
     this.me.head.visible = false;
     // the neck, the hood, the collar: right under your eyes, you'd see their insides
     for (const m of this.me.body.children) if (m !== this.me.head && m.position.y >= 1.45 && !m.isGroup) m.visible = false;
     // shortcut: finds the hat where avatar.js's buildHat puts it (0.34 up the head); update if that moves
-    this.hat = this.me.head.children.find((o) => o.isGroup && o.position.y === 0.34) || null;
+    // (a real person's is handed over, already the right size for their head)
+    this.hat = this.me.hat || this.me.head.children.find((o) => o.isGroup && o.position.y === 0.34) || null;
     // forty-odd little meshes sewn into two or three (others3d.js), each drawn again into the spotlight's
     // shadow: the ride was the most draws in the ring. (The hidden head and collar stay as they are)
     sew(this.me);
@@ -164,11 +171,11 @@ export class RodeoRing extends Stage3D {
     }), this.renderer);
     dust.wrapS = dust.wrapT = THREE.RepeatWrapping;
     dust.repeat.set(6, 6);
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(14, 48), new THREE.MeshStandardMaterial({ map: dust, roughness: 1 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(14, 48), bumpy(new THREE.MeshStandardMaterial({ map: dust, roughness: 1 }), 'carpet', 8, 0.9)); // (trodden sawdust)
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     s.add(floor);
-    s.add(cyl(2.4, 2.5, 0.3, std(0xb0202a, { roughness: 0.45 }), 0, 0.15, 0, 8)); // the crash mat. it smells of regret.
+    s.add(cyl(2.4, 2.5, 0.3, bumpy(std(0xb0202a, { roughness: 0.45 }), 'leather', 5, 0.8), 0, 0.15, 0, 8)); // the crash mat. it smells of regret.
 
     // hay: a wall of bales round the back and sides, stacked two high in places, and a soft pile each side
     const hayTex = texFrom(paint(128, 64, (g) => {
@@ -187,7 +194,7 @@ export class RodeoRing extends Stage3D {
       g.fillRect(30, 0, 4, 64);
       g.fillRect(94, 0, 4, 64);
     }), this.renderer);
-    const hay = new THREE.MeshStandardMaterial({ map: hayTex, roughness: 1 });
+    const hay = bumpy(new THREE.MeshStandardMaterial({ map: hayTex, roughness: 1 }), 'carpet', [0.7, 0.35], 1.4);
     const bale = new THREE.BoxGeometry(1.2, 0.6, 0.65);
     // (all seventeen bales are one draw, and one more for their shadows)
     const spots = [];
@@ -212,8 +219,7 @@ export class RodeoRing extends Stage3D {
       s.add(pile);
     }
     // the mounting block: two steps up to the stirrup, on the booth side
-    const plank = std(0x7a4a22, { roughness: 0.8 });
-    s.add(box(0.55, 0.3, 0.5, plank, -1.45, 0.45, 0.85), box(0.55, 0.3, 0.28, plank, -1.45, 0.75, 0.74));
+    s.add(solid(welded([slab('planks', 0.55, 0.3, 0.5, -1.45, 0.45, 0.85), slab('planks', 0.55, 0.3, 0.28, -1.45, 0.75, 0.74)], wear('planks', HALL_K, { color: [2.1, 2.2, 1.5] }))));
     // the mirror ball: hides in the rafters until DISCO
     this.ball = mesh(new THREE.IcosahedronGeometry(0.45, 1), std(0xffffff, { metalness: 1, roughness: 0.05, flatShading: true }), 0, 8, -0.6);
     s.add(this.ball);
@@ -227,7 +233,8 @@ export class RodeoRing extends Stage3D {
   buildSaloon() {
     const s = this.scene;
     const kit = new Kit();
-    const mats = materialSet();
+    const mats = roomSet(HALL_K, ['wood'], { wood: { color: [3.4, 4.3, 2.8] } }); // (the wagon wheel: as pale as the booth's boards, or it's lost against the panelling)
+    mats.barrel = finish('planks', { repeat: [3, 1.4], color: [1.6, 1.6, 1.1] }); // (staves: twelve round a barrel)
     for (let i = 0; i < 6; i++) {
       const a = ((i + 0.5) / 6) * Math.PI * 2;
       const x = Math.sin(a) * 3.6;
@@ -252,7 +259,7 @@ export class RodeoRing extends Stage3D {
     const [wx, wy, wz] = WHEEL_AT;
     const wheel = [new THREE.TorusGeometry(0.62, 0.05, 6, 28), new THREE.CylinderGeometry(0.1, 0.1, 0.16, 10).rotateX(Math.PI / 2)];
     for (let k = 0; k < 10; k++) wheel.push(new THREE.CylinderGeometry(0.022, 0.026, 0.6, 5).translate(0, 0.31, 0).rotateZ((k / 10) * Math.PI * 2));
-    for (const g of wheel) kit.add('barrel', g.rotateY(Math.PI / 2).rotateZ(-0.12).translate(wx, wy, wz));
+    for (const g of wheel) kit.add('wood', g.rotateY(Math.PI / 2).rotateZ(-0.12).translate(wx, wy, wz));
     kit.build(s, mats);
   }
 
@@ -342,18 +349,17 @@ export class RodeoRing extends Stage3D {
     lever.add(mesh(new THREE.SphereGeometry(0.08, 12, 8), std(0xff2030, { roughness: 0.3 }), 0, 0.62, 0));
     b.add(lever);
     // the saddle, and the grip you hang on to
-    const leather = std(0x6b3514, { roughness: 0.7 });
-    b.add(box(0.95, 0.12, 0.7, leather, 0, 0.63, -0.1));
-    b.add(cyl(0.05, 0.06, 0.2, leather, 0, 0.78, 0.22, 10));
+    const leather = bumpy(std(0x6b3514, { roughness: 0.55 }), 'leather', 2, 0.9);
+    b.add(solid(welded([new THREE.BoxGeometry(0.95, 0.12, 0.7).translate(0, 0.63, -0.1), new THREE.CylinderGeometry(0.05, 0.06, 0.2, 10).translate(0, 0.78, 0.22)], leather)));
     // the handlebar: up on a post from the saddle's front, where your hands are (look down: there they are)
     const post = cyl(0.035, 0.045, 0.72, chrome, 0, 1.08, 0.38, 10);
     post.rotation.x = 0.25;
     b.add(post);
-    const bar = cyl(0.03, 0.03, 0.56, chrome, 0, 1.42, 0.47, 10);
+    const bar = cyl(0.03, 0.03, 0.56, chrome, 0, GRIP.y, GRIP.z, 10);
     bar.rotation.z = Math.PI / 2;
     b.add(bar);
-    for (const x of [-0.2, 0.2]) {
-      const rubber = cyl(0.045, 0.045, 0.16, std(0x161616, { roughness: 0.9 }), x, 1.42, 0.47, 10);
+    for (const x of [-GRIP.x, GRIP.x]) {
+      const rubber = cyl(0.045, 0.045, 0.16, std(0x161616, { roughness: 0.9 }), x, GRIP.y, GRIP.z, 10);
       rubber.rotation.z = Math.PI / 2;
       b.add(rubber);
     }
@@ -370,10 +376,13 @@ export class RodeoRing extends Stage3D {
     g.position.copy(BOOTH_AT);
     g.rotation.y = BOOTH_YAW;
     s.add(g);
-    const wood = std(0x6a3a18, { roughness: 0.75 });
-    const dark = std(0x2a1408, { roughness: 0.6 });
-    g.add(box(1.3, 1.2, 0.6, wood, 0, 0.6, 0));
-    g.add(box(1.4, 0.06, 0.7, dark, 0, 1.23, 0)); // the counter top
+    // (boards, with a corner post each side and a kick plank; the awning's posts are the same piece)
+    const boards = [slab('planks', 1.3, 1.2, 0.6, 0, 0.6, 0), slab('planks', 1.36, 0.12, 0.66, 0, 0.06, 0)];
+    for (const x of [-0.65, 0.65]) boards.push(slab('planks', 0.08, 1.2, 0.08, x, 0.6, 0.3));
+    for (const x of [-0.62, 0.62]) boards.push(slab('planks', 0.075, 2.0, 0.075, x, 2.2, -0.25));
+    g.add(solid(welded(boards, wear('planks', HALL_K, { color: [1.6, 1.45, 1] }))));
+    const dark = wear('wood', HALL_K);
+    g.add(solid(new THREE.Mesh(slab('wood', 1.44, 0.06, 0.74, 0, 1.23, 0), dark))); // the counter top
     const front = texFrom(paint(256, 128, (c) => {
       c.fillStyle = '#3a1a08';
       c.fillRect(0, 0, 256, 128);
@@ -392,7 +401,6 @@ export class RodeoRing extends Stage3D {
     sign.position.set(0, 0.62, 0.305);
     g.add(sign);
     // posts and an awning (the ride's name hangs under it: rodeo.js pins it there)
-    for (const x of [-0.62, 0.62]) g.add(cyl(0.04, 0.04, 2.0, wood, x, 2.2, -0.25, 8));
     const stripes = texFrom(paint(128, 16, (c) => {
       for (let i = 0; i < 8; i++) {
         c.fillStyle = i % 2 ? '#fff1d6' : '#c0182a';
@@ -416,7 +424,7 @@ export class RodeoRing extends Stage3D {
     this.opMan.root.position.y = 1.53 * SCALE;
     sew(this.opMan, [this.opMan.head]); // (a few draws, not forty: and his head still looks about)
     op.add(this.opMan.root);
-    op.add(box(0.32, 0.95, 0.28, dark, 0.05, 0.475, 0.5)); // the control box
+    op.add(solid(new THREE.Mesh(slab('wood', 0.32, 0.95, 0.28, 0.05, 0.475, 0.5), dark))); // the control box
     const lever = (this.opLever = new THREE.Group());
     lever.position.set(0.05, 0.95, 0.5);
     lever.add(cyl(0.02, 0.02, 0.4, this.chrome, 0, 0.2, 0, 8));
@@ -434,11 +442,12 @@ export class RodeoRing extends Stage3D {
     a.legs.forEach((l, i) => l.rotation.set(-0.35, 0, i ? 0.95 : -0.95)); // astride the cabinet
     if (this.hat) {
       a.head.add(this.hat);
-      this.hat.position.set(0, 0.34, 0);
+      this.hat.position.set(0, this.me.hat ? 0 : 0.34, 0);
       this.hat.rotation.set(0, 0, 0);
       this.hat.scale.setScalar(1);
     }
     this.seat.rotation.z = 0;
+    this.saving = false;
     this.lean = this.warn = this.kick = 0;
     this.pose = 'ride';
     this.gone = false;
@@ -504,6 +513,7 @@ export class RodeoRing extends Stage3D {
     gh.flying = true;
     this.lean = 0;
     const a = gh.a;
+    letGo(a);
     this.scene.attach(a.root);
     const from = a.root.position.clone();
     const to = new THREE.Vector3(dir * HAY_X, 0.72, 0.6);
@@ -617,6 +627,57 @@ export class RodeoRing extends Stage3D {
     this.riding = false;
   }
 
+  // ---------- 🃏 your power-ups on the bull ----------
+  /** 🩳 Superglue pants: a shiny puddle on the saddle, and strings of it pulling at you as you lean. */
+  setGlue(rank) {
+    if (!rank === !this.goo?.visible) return;
+    if (!this.goo) {
+      const g = (this.goo = new THREE.Group());
+      const glue = std(0xd8ffe4, { roughness: 0.06, emissive: 0x1c4a30 });
+      const blobs = [[0, 0.1, 0.3], [-0.26, 0.13, 0.17], [0.27, 0.09, 0.19], [-0.1, 0.24, 0.12], [0.13, 0.23, 0.14], [0.38, 0.2, 0.09], [-0.39, 0.02, 0.1]];
+      g.add(new THREE.Mesh(mergeGeometries(blobs.map(([x, z, r]) => new THREE.SphereGeometry(r, 18, 10).scale(1, 0.16, 0.8).translate(x, 0.69, z - 0.05))), glue));
+      const string = new THREE.CylinderGeometry(1, 1, 1, 8, 4);
+      const p = string.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const thin = 0.35 + 0.65 * (2 * p.getY(i)) ** 2; // (thick at both ends, thin in the middle)
+        p.setXYZ(i, p.getX(i) * thin, p.getY(i), p.getZ(i) * thin);
+      }
+      this.strings = [[-0.34, 0.1], [-0.2, 0.2], [0.2, 0.2], [0.34, 0.1]].map(([x, z]) => {
+        const m = new THREE.Mesh(string, glue);
+        m.userData.at = new THREE.Vector3(x, 0.69, z);
+        g.add(m);
+        return m;
+      });
+      this.bull.add(g);
+    }
+    this.goo.visible = !!rank;
+  }
+  stretchGlue() {
+    this.seat.updateMatrix();
+    for (const m of this.strings) {
+      // (from the saddle to the same spot on your trousers, wherever they've gone)
+      const from = m.userData.at;
+      const to = v1.copy(from).sub(this.seat.position).setY(0.16).applyMatrix4(this.seat.matrix);
+      const len = to.distanceTo(from);
+      m.position.lerpVectors(from, to, 0.5);
+      m.quaternion.setFromUnitVectors(UP, v2.subVectors(to, from).normalize());
+      const r = 0.03 * Math.min(1, 0.2 / Math.max(0.1, len));
+      m.scale.set(r, len, r);
+    }
+  }
+  /** 🐂 Bull Whisperer: over the side you go… and you've still got hold of the handlebar. Haul. */
+  regrip(dir) {
+    this.saving = true;
+    this.saveDir = dir;
+    this.saveK = 0;
+    this.warn = 0;
+    if (!calm()) this.shake = 0.35;
+    this.tween(1.5, (k) => (this.saveK = k), () => {
+      this.saving = false;
+      this.saveK = 0;
+    });
+  }
+
   /** 📣 BUCK MODE, 8 SECONDS!: up on the dashboard in front of you for a moment (rodeo.js banner) */
   flash(text, cls = '') {
     const t = plainText(text);
@@ -660,15 +721,21 @@ export class RodeoRing extends Stage3D {
     g.font = '800 40px system-ui, sans-serif';
     g.fillStyle = this.warn ? '#ff8a8a' : fl ? FLASH[fl.cls] || FLASH[''] : '#ffd27a';
     // a buck to the right means lean left, and vice versa (that comes first: it's what keeps you on)
-    const say = this.climbing ? 'Climbing on…' : this.warn > 0 ? '◀ LEAN LEFT' : this.warn < 0 ? 'LEAN RIGHT ▶' : fl?.text || r.text || `SPACE · JUMP OFF $${r.cash.toLocaleString('en-US')}`;
+    const say = this.climbing ? 'Climbing on…' : this.saving ? fl?.text || 'HANG ON!' : this.warn > 0 ? '◀ LEAN LEFT' : this.warn < 0 ? 'LEAN RIGHT ▶' : fl?.text || r.text || `SPACE · JUMP OFF $${r.cash.toLocaleString('en-US')}`;
     g.fillText(say, W / 2, 212, W - 40);
     this.dashTex.needsUpdate = true;
   }
 
+  // your eyes: over the front of your chest, wherever the ride's thrown it (a real person's head nods
+  // about on its own, body3d.js: yours is where the rest of you is, or you'd be seasick)
+  eyes3(v) {
+    const a = this.me;
+    return a.person ? a.body.localToWorld(v.set(0, 2, 0.3)) : a.head.localToWorld(v.set(0, 0.05, 0.3));
+  }
   // where your eyes are on the bull, this frame
   rideEye(pos, quat) {
     this.bull.updateMatrixWorld(true);
-    this.me.head.localToWorld(pos.set(0, 0.05, 0.3));
+    this.eyes3(pos);
     this.seat.getWorldQuaternion(quat);
     // your neck keeps your head a little more level than your body (more so with less motion)
     quat.multiply(q2.setFromAxisAngle(Z, -this.seat.rotation.z * (calm() ? 0.8 : 0.4)));
@@ -707,7 +774,7 @@ export class RodeoRing extends Stage3D {
     b.position.y = PIVOT_Y + on * Math.abs(Math.sin(t * pace)) * 0.04 + k * 0.14;
     // the tell: it looks the way it's about to throw you, eyes blazing
     this.head.rotation.y = lerp(this.head.rotation.y, this.warn * 0.4, 1 - Math.exp(-dt * 10));
-    this.eyes.emissive.setHex(this.warn ? 0xff2a2a : 0x801010);
+    this.eyes.emissive.setHex(this.saving ? 0x30ff90 : this.warn ? 0xff2a2a : 0x801010); // (green: you two understand each other)
     this.lever.rotation.x = -0.5 + on * Math.sin(t * pace * 1.3) * 0.3;
     this.drawDash();
 
@@ -715,18 +782,22 @@ export class RodeoRing extends Stage3D {
     if (this.ghost && !this.ghost.flying) {
       const g = this.ghost.a;
       g.body.rotation.set(0.08 + k * 0.12, 0, 0);
-      g.armL.g.rotation.set(-1.3 - k * 0.2, 0, 0.42);
-      g.armR.g.rotation.set(-1.3 - k * 0.2, 0, -0.42);
+      hold(g, k, this.seat);
     }
     // you
     const a = this.me;
+    if (this.pose !== 'ride') letGo(a);
+    if (this.goo) for (const m of this.strings) m.visible = this.pose === 'ride' && a.root.visible;
     if (this.pose === 'ride') {
-      this.seat.rotation.z = lerp(this.seat.rotation.z, -this.lean * 0.7, 1 - Math.exp(-dt * 14));
+      // (hanging off its side by the handlebar, and back up: regrip)
+      const s = this.saving ? this.saveK : 0;
+      const hang = s ? (s < 0.35 ? ease(s / 0.35) : 1 - ease((s - 0.35) / 0.65)) : 0;
+      this.seat.rotation.z = lerp(this.seat.rotation.z, -(s ? this.saveDir * hang * (calm() ? 0.7 : 1.25) : this.lean * 0.7), 1 - Math.exp(-dt * 14));
+      if (this.goo?.visible) this.stretchGlue();
       a.body.position.y = 0;
       a.body.rotation.set(0.08 + k * 0.12, 0, 0); // hunched over the handlebar
       // both hands on the handlebar, white knuckles, jolted by every buck
-      a.armL.g.rotation.set(-1.3 - k * 0.2, 0, 0.42);
-      a.armR.g.rotation.set(-1.3 - k * 0.2, 0, -0.42);
+      hold(a, k, this.seat);
     } else if (this.pose === 'flop') {
       animateAvatar(a, t);
       a.armL.g.rotation.set(0, 0, -1.3); // starfished in the hay
@@ -777,7 +848,7 @@ export class RodeoRing extends Stage3D {
     } else if (this.view === 'fly') {
       // thrown: you see what your head sees, cartwheel and all
       a.root.updateMatrixWorld(true);
-      a.head.localToWorld(cam.position.set(0, 0.05, 0.3));
+      this.eyes3(cam.position);
       this.flyPitch = lerp(this.flyPitch, this.pose === 'flop' ? -0.55 : 0, 1 - Math.exp(-dt * 3)); // chin up: where's the bull?
       a.root.getWorldQuaternion(cam.quaternion).multiply(TURN).multiply(q2.setFromAxisAngle(X, this.flyPitch));
     } else if (this.view === 'stand' && this.landing) {
@@ -785,6 +856,35 @@ export class RodeoRing extends Stage3D {
       cam.quaternion.copy(this.landing.quat);
     }
     // ('move': a tween has the camera)
+  }
+}
+
+/**
+ * Both hands on the handlebar, jolted by a buck (k). A real person's hands go right round the rubber
+ * grips, wherever the bucking and leaning's left the rest of them (the bar's the bull's, they're the
+ * saddle's); the chunky ones just stick their arms out at it.
+ */
+function hold(a, k, seat) {
+  a.armL.g.rotation.set(-1.3 - k * 0.2, 0, 0.42);
+  a.armR.g.rotation.set(-1.3 - k * 0.2, 0, -0.42);
+  a.armL.grip = a.armR.grip = true;
+  if (!a.person) return;
+  for (const [arm, x] of [[a.armL, -GRIP.x], [a.armR, GRIP.x]]) {
+    seat.updateMatrix();
+    a.root.updateMatrix();
+    v2.set(x, GRIP.y, GRIP.z).applyMatrix4(m1.copy(seat.matrix).multiply(a.root.matrix).invert());
+    v2.y += 0.03; // (they're fat grips)
+    v2.toArray((arm.at ||= []));
+    arm.point = [0, -0.35, 0.94]; // knuckles over the top, fingers round the front
+    arm.palm = [0, -0.94, -0.35];
+    arm.elbow = [0.9, -0.55, -0.4];
+  }
+}
+/** …and off it again. */
+function letGo(a) {
+  for (const arm of [a.armL, a.armR]) {
+    arm.grip = false;
+    if (arm.at) arm.at = arm.point = arm.palm = arm.elbow = null;
   }
 }
 

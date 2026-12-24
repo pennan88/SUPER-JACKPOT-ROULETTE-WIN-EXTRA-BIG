@@ -1,19 +1,34 @@
 // 🍾 VIP BOTTLE SERVICE, in the casino for real. A leather menu stands on your table (and on the bar,
 // and in the VIP booth): click it, or 🍾 Drinks, and it opens in your hands, cover and all. Bar
 // drinks go on your tab and the waiter actually brings them (a first); bottles are paid up front.
-// Order a big enough bottle and you're shown to the VIP booth in the corner by the bar and sat down
-// on the velvet: the bottle girls come out from behind the bar with sparklers blazing and dance on
-// the little floor in front of you to the band's club mix, the disco ball turns, and sometimes Dave
-// turns up. Nothing here covers the casino: it all happens in it.
+// Order a big enough bottle and you're shown into the VIP lounge (its own room in the corner by
+// the bar, floorplan.js VIP_ROOM) and sat down on the velvet: the bottle girls come out from behind
+// the lounge's bar with sparklers blazing and dance on the floor in front of you, the disco ball turns,
+// and sometimes Dave turns up. Nothing here covers the casino: it all happens in it.
+//
+// What they dance to is up to you, on the DJ's slip in the menu: one of the house band's tunes
+// (songbook.js SETLIST: point at one for a taste), a YouTube video (youtube.js, up on the big screen over
+// the bar: vipscreen.js), or a song off your own computer (ownsong.js). They keep the beat to all three.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildAvatar, disposeAvatar } from './avatar.js';
+import { ready, change } from './body3d.js';
 import { knockOver, setLounging, AV_EYE, AV_K } from './you3d.js';
 import { flyToYou } from './waiter3d.js';
-import { frameHooks, here, sittingIn, wingById, FLOOR } from './world.js';
-import { VIP, vipPoint, HALL } from './floorplan.js';
+import { hands } from './hands3d.js';
+import { speech } from './paper3d.js';
+import { frameHooks, here, sittingIn, wingById, doorway, readyInHall, few, kindOf, FLOOR } from './world.js';
+import { myTurn, roomToMake, leaveLine, handedOver } from './compile.js';
+import { VIP, vipPoint, HALL, BAR_CARD, VIP_ROOM, VIP_SERVICE } from './floorplan.js';
 import { TABLE_Y } from './layout.js';
+import { finish, tileUV } from './decor3d.js';
+import { SETLIST, nameOf, tempoOf } from './songbook.js';
+import { Taps, fold } from './beat.js';
+import { OwnSong, clock } from './ownsong.js';
+import { PRESETS, Tube, loadYouTube, parseYouTube, searchUrl } from './youtube.js';
+import { createVipScreen } from './vipscreen.js';
+import { dance, partyTime } from './worldcards.js';
 
 // crew: how many bottle girls carry it in (none: the waiter brings it, like a drink)
 export const MENU = [
@@ -41,6 +56,8 @@ export const MENU = [
 const ITEMS = MENU.flatMap((s) => s.items);
 const BOTTLES = new Set(MENU[1].items.map((i) => i.id));
 
+// each outfit, as body3d.js has it on the rail
+const DRESS = { sequin: 'sequins', party: 'gown', bikini: 'beach' };
 // What the crew wears for the gold bottle. The cheaper bottles always get the sequins.
 export const OUTFITS = [
   { id: 'sequin', emoji: '🪩', name: 'Sequin Classic', desc: 'Sparkly mini dresses', price: 0 },
@@ -48,13 +65,32 @@ export const OUTFITS = [
   { id: 'bikini', emoji: '👙', name: 'Beach Club Bikini', desc: 'Pool party at the casino', price: 10000 },
 ];
 
-// 🎵 what they dance to: the house band (music.js), no outside DJ. Both tempos are exact, so the
-// dancers are always on the beat.
-const SONGS = [
-  { id: 'slots', name: '🐉 Dragon Disco', desc: 'The club mix. Four on the floor, 126 BPM', bpm: 126 },
-  { id: 'lobby', name: '🎺 The lobby big band', desc: 'Swing, 132 BPM. Classy. Allegedly', bpm: 132 },
-];
+// 🎵 what the house band (music.js) will play. The tempos are exact, so the dancers are always on the beat
+const SONGS = SETLIST.map((s) => ({ ...s, name: nameOf(s.id), bpm: tempoOf(s.id) }));
+const tuneOf = (id) => SONGS.find((s) => s.id === id) ?? SONGS[1];
 const PARTY_S = { 2: 48, 4: 62, 6: 80 }; // how long the crew dance (seconds), by crew size
+const OWN_S = 8 * 60; // …and to a song of your own: till it's over, or this long, whichever's first
+const ANY_BPM = 124; // a video nobody's tapped along to yet: most things are about that
+// what you asked the DJ for last time, and the tempos you've tapped or typed (by video)
+const KEPT = 'fr.vipSong';
+function recall() {
+  const o = { src: 'house', tune: 'dragon', video: null, file: '', beats: {} };
+  try {
+    const was = JSON.parse(localStorage.getItem(KEPT)) ?? {};
+    if (SONGS.some((s) => s.id === was.tune)) o.tune = was.tune;
+    if (typeof was.file === 'string') o.file = was.file.slice(0, 120);
+    if (was.beats && typeof was.beats === 'object') {
+      for (const [id, b] of Object.entries(was.beats).slice(-40)) if (fold(+b?.bpm)) o.beats[id] = { bpm: +b.bpm, first: +b.first || 0 };
+    }
+    const v = parseYouTube(was.video?.id);
+    if (v) o.video = { id: v.id, start: +was.video.start || 0, title: String(was.video.title ?? '').slice(0, 120), bpm: fold(+was.video.bpm) || ANY_BPM, first: +was.video.first || 0 };
+    if (was.src === 'file' ? o.file : was.src === 'youtube' && o.video) o.src = was.src;
+  } catch {
+    // (nothing kept, or nothing sensible: the house band it is)
+  }
+  return o;
+}
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); // (a video's title, in the crosshair's label: that's markup)
 
 // the crew: dress colour, skin, hair
 const CREW = [
@@ -76,15 +112,21 @@ const SPOTS = {
 const FACE = VIP.face; // the way the sofa faces: the dance floor, the bar and the corner beyond
 const SEAT_EYE = FLOOR + 4 + AV_EYE * AV_K; // your eyes, sat on the velvet (your hips on the seat)
 const SIT_PITCH = -0.18; // and where they go: the dancers, all of them
-const HALL_END = 90; // the far end of the hall from the booth (east): you're never swung round past it
+// the way out of the lounge from the booth (its archway, and the casino beyond it): you're never
+// swung round past it (degrees round from +z, like the floor plan's)
+const HALL_END = THREE.MathUtils.radToDeg(Math.atan2(VIP_ROOM.door[0] - VIP.x, VIP_ROOM.door[1] - VIP.z));
 const S_G = 3.6; // a bottle girl (heels included)
 const S_D = 4.0; // Dave
 const WALK = 13; // how fast they walk (hall units a second)
-// behind the bar, where they come out from, and the gap at its east end
-const BACKSTAGE = new THREE.Vector3(-80, 0, 53.5);
-const BAR_END = new THREE.Vector3(-56, 0, 53.5);
-const BAR_OUT = new THREE.Vector3(-56, 0, 49.5);
-const DAVE_IN = new THREE.Vector3(-96.5, 0, 0); // Dave: from the bull ring, of course
+// behind the lounge's own bar, where they come out from, the gap at its end, a step out from it
+const BACKSTAGE = new THREE.Vector3(VIP_SERVICE.back[0], 0, VIP_SERVICE.back[1]);
+const BAR_END = new THREE.Vector3(VIP_SERVICE.end[0], 0, VIP_SERVICE.end[1]);
+const BAR_OUT = new THREE.Vector3(VIP_SERVICE.out[0], 0, VIP_SERVICE.out[1]);
+// Dave: from the bull ring, of course (just out of its archway)
+const daveIn = () => {
+  const w = wingById('rodeo');
+  return w ? doorway(w, -3.5) : new THREE.Vector3(HALL.x0 + 3.5, 0, 0);
+};
 const DAVE_LINES = [
   'I love you guys!!', '*hic*', 'Is this the Macarena?', 'Watch this move!', "My wife thinks I'm at a conference",
   'Who ordered this?? ME! 🍾', 'One more song!!', "Guys. GUYS. I'm the high roller now", 'Where are my shoes',
@@ -159,6 +201,16 @@ function text(g, s, x, y, font, color = INK, align = 'left') {
   g.fillText(s, x, y);
   return g.measureText(s).width;
 }
+/** …as big as fits in w. */
+function fitted(g, s, x, y, w, size, { style = '700', color = INK, align = 'left', least = 15 } = {}) {
+  do g.font = `${style} ${size}px ${SERIF}`;
+  while (g.measureText(s).width > w && --size > least);
+  if (g.measureText(s).width > w) {
+    while (s.length > 4 && g.measureText(s + '…').width > w) s = s.slice(0, -1);
+    s += '…';
+  }
+  return text(g, s, x, y, g.font, color, align);
+}
 function header(g, s, y) {
   const w = text(g, s, PW / 2, y, `700 32px ${SERIF}`, WINE, 'center');
   g.strokeStyle = 'rgba(138,20,38,0.45)';
@@ -208,19 +260,6 @@ function tentCanvas() {
   text(g, 'click me', 128, 300, `italic 20px ${SERIF}`, 'rgba(243,220,160,0.6)', 'center');
   return c;
 }
-/** The booth's neon. */
-function signCanvas() {
-  const [c, g] = makeCanvas(512, 176);
-  g.fillStyle = '#0b0408';
-  g.fillRect(0, 0, 512, 176);
-  g.shadowColor = '#ff3da0';
-  g.shadowBlur = 24;
-  text(g, 'VIP', 256, 112, `900 108px ${SERIF}`, '#ffd0ea', 'center');
-  g.shadowBlur = 12;
-  g.shadowColor = '#ffd23f';
-  text(g, '🍾 BOTTLE SERVICE 🍾', 256, 158, '700 28px Inter, system-ui, sans-serif', '#ffe08a', 'center');
-  return c;
-}
 /** A card standing on a table: two leaning panels, the same picture on both. */
 function tentGeometry(w, h) {
   const t = 0.24;
@@ -233,9 +272,8 @@ function tentGeometry(w, h) {
  * @param wheel     the hall (scene, camera, renderer, fp: you)
  * @param route(p, q)  a way across the floor (main.js floorRoute)
  * @param waiter    waiter3d.js: he brings what you order (order(), prop())
- * @param button    the 🍾 Drinks button in the top bar: opens the menu in your hands
  * @param sound     the shared sound object (blip, clink, cash, boom, muted)
- * @param music     the band (music.js: setSong, start, playing, ctx, nextBar)
+ * @param music     the band (music.js: book, taste, guest, inHall, start, playing, song, ctx, nextBar)
  * @param musicOn   () => bool, whether the player wants music at all
  * @param booze     the bar (add, level, blackedOut)
  * @param getBalance / spend  wallet
@@ -246,7 +284,7 @@ function tentGeometry(w, h) {
  * @param discount(bottle)      0..1 off (the VIP booth perk on bottles, happy hour on everything)
  * @param onGames   () => void, 🍺 Bar games: off to the back room
  */
-export function createVip({ wheel, route, waiter, button, sound, music, musicOn, toast, booze, getBalance, spend, onBroke, tab, onDave, onBuy, discount, onGames }) {
+export function createVip({ wheel, route, waiter, sound, music, musicOn, toast, booze, getBalance, spend, onBroke, tab, onDave, onBuy, discount, onGames }) {
   const scene = wheel.scene;
   const fp = wheel.fp;
   const priceOf = (it) => Math.round(it.price * (1 - (discount?.(BOTTLES.has(it.id)) || 0)));
@@ -268,7 +306,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   // on your roulette table, on the bare felt right of the layout, turned to face your spot
   tent(10.1, TABLE_Y, 12.4, Math.atan2(0 - 10.1, 17.2 - 12.4));
   // on the bar counter, facing the floor
-  tent(-71, FLOOR + 10.62, 48, Math.PI, 1.5);
+  tent(BAR_CARD[0], FLOOR + 10.62, BAR_CARD[1], BAR_CARD[2], 1.5);
 
   // the open menu: a back cover, the right page, and a cover on a hinge whose inside is the left page
   const book = new THREE.Group();
@@ -308,8 +346,35 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   const M = { open: false, show: 0, cover: 0, page: 'menu', at: new THREE.Vector3(), eye: new THREE.Vector3(), away: 0, look: 0, pitch: 0, aimed: false, hover: null };
   const boxes = { left: [], right: [] }; // what's where on each page (canvas px): { x, y, w, h, act, id, label }
   let order = null; // the bottle waiting for its song
-  let song = 'slots';
   let outfit = 'sequin';
+  // 🎵 the DJ's slip: what's been asked for (src: 'house', 'youtube' or 'file', and which), and which of
+  // the three lists the left page is showing
+  const ask = recall();
+  let list3 = ask.src;
+  const own = new OwnSong(sound); // 💿
+  let ytText = ''; // what's written on the YouTube line
+  let ytDown = false; // (it couldn't be reached just now)
+  const keep = () => {
+    try {
+      const ids = Object.keys(ask.beats);
+      for (const id of ids.slice(0, Math.max(0, ids.length - 40))) delete ask.beats[id];
+      localStorage.setItem(KEPT, JSON.stringify(ask));
+    } catch {
+      // (no room, or not allowed: he'll have forgotten by tomorrow)
+    }
+  };
+  const videoName = (v) => v.title || `youtu.be/${v.id}`;
+  /** What's been picked: { ok, name, more } (not ok: why there's nothing to pop to yet). */
+  function picked() {
+    if (ask.src === 'youtube') return { ok: true, name: `📺 ${videoName(ask.video)}`, more: `YouTube, on the big screen · ${Math.round(ask.video.bpm)} BPM` };
+    if (ask.src === 'file') {
+      if (own.state === 'none') return { ok: false, name: `💿 ${ask.file}`, more: 'Hand it to the DJ again (left page)', why: '💿 The DJ gave your file back. Pick it again, or pick another song.' };
+      if (own.state === 'bad') return { ok: false, name: `💿 ${own.name}`, more: own.why, why: `💿 ${own.why}. Pick another song.` };
+      return { ok: true, name: `💿 ${own.name}`, more: own.buffer ? `${clock(own.duration)} · ${own.state === 'ready' ? Math.round(own.grid.bpm) + ' BPM' : 'finding the beat…'}` : 'putting it on the decks…' };
+    }
+    const t = tuneOf(ask.tune);
+    return { ok: true, name: `${t.emoji} ${t.name}`, more: `the house band · ${t.kind} · ${t.bpm} BPM` };
+  }
   const extra = () => (order?.gold ? OUTFITS.find((o) => o.id === outfit).price : 0);
 
   function priceLabel(g, it, xr, y, dim) {
@@ -336,7 +401,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     g.fillStyle = 'rgba(43,26,12,0.5)';
     for (let x = 124 + nw + 10; x < 708 - pw - 10; x += 9) g.fillRect(x, y + 36, 3, 3);
     text(g, it.desc, 124, y + 74, `italic 22px ${SERIF}`, '#4a3622');
-    if (it.crew) text(g, `💃 ×${it.crew} bottle girls · 🎵 the band · 🛋️ the VIP booth`, 124, y + 108, `700 20px ${SERIF}`, '#9a6a1c');
+    if (it.crew) text(g, `💃 ×${it.crew} bottle girls · 🎵 your song · 🛋️ the VIP booth`, 124, y + 108, `700 20px ${SERIF}`, '#9a6a1c');
     g.globalAlpha = 1;
     const label = `${it.emoji} <b>${it.name}</b> · ${money(p)}${BOTTLES.has(it.id) ? ' · paid up front' : tab ? ' · on your tab 🧾' : ''}${dim ? ' · <s>you can\'t afford it</s>' : ''}`;
     list.push({ x: 44, y, w: 680, h, act: 'item', id: it.id, label });
@@ -354,8 +419,234 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     list.push({ x, y, w, h, act, id, label });
   }
 
+  // ---------- 🎵 the DJ's list ----------
+  /** The left page while you're filling in the slip: the band's tunes, YouTube, or your own file. */
+  function drawSongs() {
+    const g = lg;
+    const list = (boxes.left = []);
+    parchment(g);
+    text(g, 'What do they dance to?', PW / 2, 100, `italic 700 46px ${SERIF}`, WINE, 'center');
+    [['house', '🎹 House band'], ['youtube', '📺 YouTube'], ['file', '💿 Your file']].forEach(([id, s], i) => {
+      const on = id === list3;
+      button3d(g, list, 50 + i * 226, 126, 216, 58, s, 'list', id, s, { size: 24, ...(on ? { fill: '#c99a3a', ink: '#2a1606' } : {}) });
+    });
+    const lit = (y, h, x = 48, w = 672) => {
+      g.fillStyle = 'rgba(217,171,82,0.3)';
+      g.fillRect(x, y, w, h);
+    };
+    if (list3 === 'house') {
+      SONGS.forEach((s, i) => {
+        const y = 206 + i * 86;
+        const on = ask.src === 'house' && s.id === ask.tune;
+        if (on) lit(y, 80);
+        text(g, s.emoji, 64, y + 52, '40px serif', '#000');
+        fitted(g, (on ? '✓ ' : '') + s.name, 126, y + 38, 440, 29);
+        text(g, s.kind, 126, y + 66, `italic 21px ${SERIF}`, '#4a3622');
+        text(g, `${s.bpm} BPM`, 704, y + 48, `700 24px ${SERIF}`, WINE, 'right');
+        list.push({ x: 44, y, w: 680, h: 80, act: 'tune', id: s.id, label: `${s.emoji} <b>${s.name}</b> · ${s.kind}` });
+      });
+      text(g, musicOn() ? 'Point at one, and the band gives you a taste.' : '(your music is off: 📱 Settings puts it back on)', PW / 2, 936, `italic 23px ${SERIF}`, '#6b5a48', 'center');
+    } else if (list3 === 'youtube') {
+      // the line to write on
+      const on = writing === 'link';
+      g.fillStyle = on ? '#fffaf0' : 'rgba(255,250,235,0.65)';
+      g.fillRect(52, 204, 664, 64);
+      g.strokeStyle = on ? WINE : 'rgba(43,26,12,0.5)';
+      g.lineWidth = on ? 4 : 2;
+      g.strokeRect(52, 204, 664, 64);
+      if (ytText || on) {
+        // (the end of it, if it's long: that's the bit you're writing)
+        let s = ytText;
+        g.font = `26px ${SERIF}`;
+        while (g.measureText(s).width > 620) s = s.slice(1);
+        const w = text(g, s, 68, 245, `26px ${SERIF}`);
+        if (on) {
+          g.fillStyle = WINE;
+          g.fillRect(70 + w, 218, 3, 36);
+        }
+      } else text(g, 'Paste a link, or write what to look for', 68, 245, `italic 25px ${SERIF}`, '#7a6a58');
+      list.push({ x: 52, y: 204, w: 664, h: 64, act: 'write', id: 'link', label: '✍️ <b>A YouTube link, or a song to look for</b> · click, then write (or Ctrl+V)' });
+      const link = parseYouTube(ytText);
+      if (ytText.trim() && !link) button3d(g, list, 52, 278, 664, 50, '🔎 Look for it on YouTube (a new tab)', 'search', '', '🔎 <b>Look for it on YouTube</b> · opens a new tab. Copy the link of the one you like, and paste it here', { size: 23 });
+      else text(g, link ? '✓ That\'s a video. The DJ has it.' : 'It plays on the big screen over the bar.', PW / 2, 312, `italic 23px ${SERIF}`, link ? '#2c6a2c' : '#4a3622', 'center');
+      header(g, 'The DJ knows these', 368);
+      PRESETS.forEach((v, i) => {
+        const wide = i === PRESETS.length - 1;
+        const x = wide ? 216 : 48 + (i % 2) * 340;
+        const y = 388 + (i >> 1) * 76;
+        const sel = ask.src === 'youtube' && ask.video.id === v.id;
+        if (sel) lit(y, 70, x, 332);
+        fitted(g, (sel ? '✓ ' : '') + v.name, x + 14, y + 32, 304, 25);
+        fitted(g, `${v.by} · ${v.bpm} BPM`, x + 14, y + 58, 304, 20, { style: 'italic', color: '#4a3622' });
+        list.push({ x, y, w: 332, h: 70, act: 'video', id: v.id, label: `📺 <b>${v.name}</b> · ${v.by}` });
+      });
+      if (ytDown) text(g, "📡 YouTube can't be reached from here right now.", PW / 2, 800, `700 23px ${SERIF}`, WINE, 'center');
+      else if (ask.src === 'youtube') fitted(g, `✓ ${videoName(ask.video)}`, PW / 2, 800, 640, 25, { align: 'center' });
+      if (ask.src === 'youtube') {
+        const b = writing === 'bpm' ? `${bpmText}|` : Math.round(ask.video.bpm);
+        button3d(g, list, 84, 822, 60, 60, '−', 'bpm', -1, '🥁 A bit slower', { size: 34 });
+        button3d(g, list, 154, 822, 460, 60, `🥁 ${b} BPM`, 'write', 'bpm', '🥁 <b>How fast it goes</b> · click, then type it. Or tap M along with it at the party', { size: 28, ...(writing === 'bpm' ? { fill: '#fffaf0', ink: WINE } : {}) });
+        button3d(g, list, 624, 822, 60, 60, '+', 'bpm', 1, '🥁 A bit faster', { size: 34 });
+      }
+      text(g, 'No idea? Tap M to the beat once it plays,', PW / 2, 918, `italic 22px ${SERIF}`, '#6b5a48', 'center');
+      text(g, 'and the girls fall in with you.', PW / 2, 946, `italic 22px ${SERIF}`, '#6b5a48', 'center');
+    } else {
+      button3d(g, list, 84, 220, 600, 92, '💿 Pick a song off your computer', 'file', '', '💿 <b>Pick a song</b> off your computer (mp3, m4a, ogg, wav, flac…)', { size: 30 });
+      text(g, "It's played right here. Nobody gets a copy:", PW / 2, 356, `italic 23px ${SERIF}`, '#4a3622', 'center');
+      text(g, 'it never leaves your computer.', PW / 2, 386, `italic 23px ${SERIF}`, '#4a3622', 'center');
+      const have = own.state !== 'none';
+      if (have || ask.file) {
+        const sel = ask.src === 'file';
+        if (sel) lit(430, 130);
+        fitted(g, (sel && have ? '✓ ' : '') + (have ? own.name : ask.file), PW / 2, 482, 630, 34, { align: 'center' });
+        const p = own.state === 'bad' ? own.why
+          : own.state === 'reading' ? 'putting it on the decks…'
+            : own.state === 'listening' ? `${clock(own.duration)} · finding the beat…`
+              : have ? `${clock(own.duration)} · ${own.grid.bpm.toFixed(1).replace('.0', '')} BPM${own.found ? '' : ' (a guess: tap M at the party)'}`
+                : 'The DJ gave it back last time. Pick it again.';
+        fitted(g, p, PW / 2, 530, 630, 25, { style: 'italic', align: 'center', color: own.state === 'bad' ? WINE : '#4a3622' });
+        list.push({ x: 48, y: 430, w: 672, h: 130, act: have ? 'mine' : 'file', id: '', label: `💿 <b>${escHtml(have ? own.name : ask.file)}</b>` });
+        if (own.state === 'ready') {
+          text(g, 'Are they dancing too fast, or half asleep?', PW / 2, 620, `italic 23px ${SERIF}`, '#4a3622', 'center');
+          button3d(g, list, 134, 644, 240, 60, '🐢 half as fast', 'retime', 0.5, '🐢 Half as many steps to it', { size: 25 });
+          button3d(g, list, 394, 644, 240, 60, '🐇 twice as fast', 'retime', 2, '🐇 Twice as many steps to it', { size: 25 });
+        }
+      }
+      if (!musicOn()) text(g, '(your music is off: 📱 Settings puts it back on)', PW / 2, 936, `italic 22px ${SERIF}`, '#6b5a48', 'center');
+    }
+    shownLeft = 'slip';
+    leftTex.needsUpdate = true;
+  }
+
+  // ✍️ writing on the page: the letters go to a text box nobody sees (so pasting, a phone's keyboard and
+  // every alphabet there is all work), and the page shows what's in it
+  let writing = null; // 'link', 'bpm', or not
+  let bpmText = '';
+  const pen = document.createElement('input');
+  pen.type = 'text';
+  pen.className = 'vip-pen';
+  pen.maxLength = 300;
+  pen.autocomplete = 'off';
+  pen.spellcheck = false;
+  pen.tabIndex = -1;
+  pen.setAttribute('aria-label', "The DJ's slip: a YouTube link, or a song to look for");
+  document.body.appendChild(pen);
+  function write(what) {
+    writing = what;
+    bpmText = '';
+    pen.inputMode = what === 'bpm' ? 'numeric' : 'text';
+    pen.value = what === 'bpm' ? '' : ytText;
+    pen.focus({ preventScroll: true });
+    redraw('left');
+  }
+  function penDown() {
+    if (!writing) return;
+    writing = null;
+    pen.blur();
+    if (M.page === 'slip') redraw('left');
+  }
+  function wrote() {
+    if (M.page === 'slip') redraw('left'); // (the page you're writing on goes first)
+    if (writing === 'bpm') {
+      bpmText = pen.value = pen.value.replace(/\D/g, '').slice(0, 3);
+      if (+bpmText >= 40 && +bpmText <= 240) setTempo(+bpmText);
+    } else if (writing === 'link') {
+      ytText = pen.value;
+      const v = parseYouTube(ytText);
+      if (v) askVideo(v);
+    }
+  }
+  pen.addEventListener('input', wrote);
+  pen.addEventListener('blur', penDown);
+  for (const type of ['keydown', 'keyup', 'keypress']) {
+    pen.addEventListener(type, (e) => {
+      e.stopPropagation(); // (you're writing: W isn't a step forward)
+      if (type !== 'keydown' || (e.code !== 'Escape' && e.key !== 'Enter')) return;
+      escAt = performance.now();
+      const look = e.key === 'Enter' && writing === 'link' && ytText.trim() && !parseYouTube(ytText);
+      penDown();
+      if (look) search();
+    });
+  }
+  // (pasted without clicking the line first: that's where it goes all the same)
+  document.addEventListener('paste', (e) => {
+    if (!M.open || M.page !== 'slip' || list3 !== 'youtube' || e.target === pen || /INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+    const s = e.clipboardData?.getData('text')?.trim();
+    if (!s) return;
+    ytText = s.slice(0, 300);
+    redraw('left');
+    const v = parseYouTube(ytText);
+    if (v) askVideo(v);
+  });
+
+  /** That video. What's known about it (its name, its tempo) comes along. */
+  function askVideo(v) {
+    const known = PRESETS.find((p) => p.id === v.id);
+    const b = ask.beats[v.id];
+    const same = ask.video?.id === v.id;
+    ask.video = {
+      id: v.id,
+      start: v.start ?? 0,
+      title: known ? `${known.by} – ${known.name}` : same ? ask.video.title : '',
+      bpm: fold(+v.bpm) || b?.bpm || known?.bpm || ANY_BPM,
+      first: b?.first ?? 0,
+    };
+    ask.src = 'youtube';
+    keep();
+    // (the player's fetched now, so it's there when the bottle pops)
+    loadYouTube().then(
+      () => (ytDown = false),
+      () => {
+        ytDown = true;
+        if (M.page === 'slip') redraw('left');
+      }
+    );
+    if (M.page === 'slip') redraw('right');
+  }
+  function setTempo(bpm, first = ask.video.first) {
+    bpm = fold(bpm);
+    if (!bpm || !ask.video) return;
+    ask.video.bpm = bpm;
+    ask.video.first = first;
+    delete ask.beats[ask.video.id]; // (the newest last: the oldest are forgotten first)
+    ask.beats[ask.video.id] = { bpm, first };
+    keep();
+    if (M.page === 'slip') redraw('right');
+  }
+  function search() {
+    const s = ytText.trim();
+    if (!s) return;
+    window.open(searchUrl(s), '_blank', 'noopener');
+    toast('🔎 Copy the link of the one you like, come back, and paste it here (Ctrl+V).');
+  }
+  // 💿 the file: the computer's own window to pick it in, then straight to the DJ
+  const drawer = document.createElement('input');
+  drawer.type = 'file';
+  drawer.accept = 'audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac,.webm';
+  drawer.hidden = true;
+  document.body.appendChild(drawer);
+  let rummaging = false; // (its Esc isn't ours)
+  const rummaged = () => setTimeout(() => (rummaging = false), 400);
+  drawer.addEventListener('cancel', rummaged);
+  drawer.addEventListener('change', () => {
+    rummaged();
+    const f = drawer.files[0];
+    drawer.value = '';
+    if (f) askFile(f);
+  });
+  function askFile(f) {
+    ask.src = 'file';
+    const job = own.load(f, () => {
+      if (own.state !== 'bad') ask.file = own.name.slice(0, 120);
+      if (own.state === 'reading') keep();
+      if (M.page === 'slip') redraw('left', 'right');
+    });
+    return job;
+  }
+
   /** The left page: what's at the bar (on your tab). */
   function drawLeft() {
+    if (M.page === 'slip' && order) return drawSongs();
     const g = lg;
     const list = (boxes.left = []);
     parchment(g);
@@ -365,6 +656,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     header(g, '🍸 At the bar', 246);
     MENU[0].items.forEach((it, i) => itemRow(g, list, it, 268 + i * 98, 94));
     if (onGames) button3d(g, list, 84, 878, 600, 74, '🍺 Bar games · beer pong vs Dave', 'games', '', '🍺 <b>Bar games</b> · beer pong vs Dave in the back room');
+    shownLeft = 'menu';
     leftTex.needsUpdate = true;
   }
   /** The right page: bottle service, or the DJ's slip for the bottle you picked. */
@@ -394,20 +686,12 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
         }
         y += 10;
       }
-      header(g, 'Which song do they dance to?', y + 26);
-      y += 46;
-      for (const s of SONGS) {
-        const on = s.id === song;
-        if (on) {
-          g.fillStyle = 'rgba(217,171,82,0.28)';
-          g.fillRect(48, y, 672, 78);
-        }
-        text(g, `${on ? '✓ ' : ''}${s.name}`, 70, y + 36, `700 28px ${SERIF}`);
-        text(g, s.desc, 70, y + 66, `italic 21px ${SERIF}`, '#4a3622');
-        list.push({ x: 44, y, w: 680, h: 78, act: 'song', id: s.id, label: `🎵 <b>${s.name}</b> · ${s.desc}` });
-        y += 86;
-      }
-      if (!musicOn()) text(g, '(your music is off: they dance to the band in their heads)', PW / 2, y + 22, `italic 19px ${SERIF}`, '#6b5a48', 'center');
+      header(g, 'They dance to', y + 26);
+      const p = picked();
+      fitted(g, p.name, PW / 2, y + 92, 640, 36, { align: 'center' });
+      fitted(g, p.more, PW / 2, y + 130, 640, 24, { style: 'italic', align: 'center', color: p.ok ? '#4a3622' : WINE });
+      text(g, '← any song you like, on the left page', PW / 2, y + 176, `italic 21px ${SERIF}`, '#6b5a48', 'center');
+      if (!musicOn()) text(g, '(your music is off: they dance to it in their heads)', PW / 2, y + 208, `italic 20px ${SERIF}`, '#6b5a48', 'center');
       const total = order.price + extra();
       button3d(g, list, 84, PH - 236, 600, 96, `🍾 Pop it! ${money(total)}`, 'pop', '', `🍾 <b>Pop it!</b> · ${money(total)}, paid now · off to the VIP booth`, { fill: '#c99a3a', ink: '#2a1606', size: 38 });
       button3d(g, list, 164, PH - 120, 440, 60, '← back to the menu', 'back', '', '← back to the menu', { size: 24 });
@@ -415,7 +699,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       header(g, '🍾 Bottle service', 104);
       MENU[1].items.forEach((it, i) => itemRow(g, list, it, 128 + i * 162, 150));
       text(g, 'Bottles are paid up front, and never go on the tab.', PW / 2, 812, `italic 21px ${SERIF}`, INK, 'center');
-      text(g, "$2,500 and up: bottle girls, sparklers, the band's best and the VIP booth.", PW / 2, 842, `italic 21px ${SERIF}`, INK, 'center');
+      text(g, '$2,500 and up: bottle girls, sparklers, any song you like and the VIP booth.', PW / 2, 842, `italic 21px ${SERIF}`, INK, 'center');
       text(g, 'Play money only. Drink water in real life. 💧', PW / 2, 872, `italic 21px ${SERIF}`, '#6b5a48', 'center');
     }
     button3d(g, list, PW - 196, 40, 150, 50, '✕ close', 'close', '', '✕ <b>Close the menu</b> (or Esc)', { size: 22 });
@@ -426,28 +710,89 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   // GPU again) only when one of those changed, so picking the menu up is just picking it up
   let drawn = '';
   let shownRight = ''; // (the bottles, or a DJ slip you walked off from)
+  let shownLeft = '';
   const pageKey = () => ITEMS.map((it) => priceOf(it) + (priceOf(it) > getBalance() ? '!' : '')).join() + (tab ? 't' : '') + (musicOn() ? 'm' : '');
   function drawPages() {
     const key = pageKey();
-    if (key === drawn && shownRight === 'menu' && M.page === 'menu') return;
+    if (!waiting.length && key === drawn && shownRight === 'menu' && shownLeft === 'menu' && M.page === 'menu') return;
     drawn = key;
-    drawLeft();
-    drawRight();
+    redraw('right', 'left');
+  }
+  // ✍️ one page a frame: drawing one and sending it to the GPU is most of what a frame can spare, so
+  // two at once was a hitch. redraw() puts them in line (the one you're acting on first), and the next
+  // frame about to be drawn takes one. It's drawn as things are by then, not as they were when it was
+  // asked for; what was on it can't be clicked meanwhile. Shut the menu first, and it keeps till you open it
+  const waiting = [];
+  function redraw(...pages) {
+    if (!M.open) return;
+    for (const p of pages) {
+      boxes[p] = [];
+      if (!waiting.includes(p)) waiting.push(p);
+    }
+  }
+  function nextPage() {
+    if (!M.open || !waiting.length) return;
+    const p = waiting.shift();
+    if (p === 'left') drawLeft();
+    else drawRight();
+    wheel.renderer.initTexture?.(p === 'left' ? leftTex : rightTex); // (now, even if you're looking away: never both when you look back)
+  }
+  // …and the slip's lettering, a line or a row at a time on a scrap of paper nobody sees: the first
+  // time a letter (or a 🐉) is drawn at a size it has to be made, and that's not for the frame you order on
+  function lettering() {
+    const p = picked();
+    return [
+      [[`italic 700 46px ${SERIF}`, 'What do they dance to?'], [`italic 23px ${SERIF}`, 'Point at one, and the band gives you a taste.']],
+      [[`700 24px ${SERIF}`, '🎹 House band 📺 YouTube 💿 Your file ← back to the menu']],
+      ...SONGS.map((o) => [['40px serif', o.emoji], [`700 29px ${SERIF}`, `✓ ${o.name}`], [`italic 21px ${SERIF}`, o.kind], [`700 24px ${SERIF}`, `${o.bpm} BPM`]]),
+      [[`italic 700 50px ${SERIF}`, 'DJ Request'], [`700 32px ${SERIF}`, 'Dress the crew · They dance to']],
+      ...ITEMS.filter((it) => it.crew).map((it) => [[`700 28px ${SERIF}`, `${it.emoji} ${it.name} · ${money(it.price)}`]]),
+      ...OUTFITS.map((o) => [[`700 27px ${SERIF}`, `✓ ${o.emoji} ${o.name}`], [`italic 20px ${SERIF}`, o.desc], [`700 26px ${SERIF}`, o.price ? '+' + money(o.price) : 'included']]),
+      [[`700 36px ${SERIF}`, p.name], [`italic 24px ${SERIF}`, p.more], [`italic 21px ${SERIF}`, '← any song you like, on the left page']],
+      [[`700 38px ${SERIF}`, '🍾 Pop it! $0123456789,']],
+      ...PRESETS.map((v) => [[`700 25px ${SERIF}`, `✓ ${v.name}`], [`italic 20px ${SERIF}`, `${v.by} · ${v.bpm} BPM`]]),
+      [[`700 28px ${SERIF}`, '🥁 0123456789 BPM'], [`700 30px ${SERIF}`, '💿 Pick a song off your computer']],
+    ];
   }
   // (the pages are drawn and sent to the GPU while nothing's going on, one at a time, not the first
   // time you open it)
-  idle(() => {
-    drawPages();
-    const jobs = [leftTex, rightTex, crestTex, tentTex, signTex];
-    const next = () => {
-      wheel.renderer.initTexture?.(jobs.shift());
-      if (jobs.length) return idle(next);
+  {
+    const r = wheel.renderer;
+    const send = (tex) => r.initTexture?.(tex);
+    // (you've already got it open? Then it's being drawn as it is)
+    const first = (shown, draw, tex) => {
+      if (!M.open && !shown()) {
+        drawn ||= pageKey();
+        draw();
+      }
+      send(tex);
+    };
+    const jobs = [
+      () => first(() => shownLeft, drawLeft, leftTex),
+      () => first(() => shownRight, drawRight, rightTex),
+      () => send(crestTex),
+      () => send(tentTex),
       // and its shaders, before it's ever in your hands (it's hidden, but compile() goes through it)
-      const r = wheel.renderer;
-      if (r.compileAsync) idle(() => r.compileAsync(book, wheel.camera, scene).catch(() => {}));
+      () => void readyInHall([book], 'the menu').catch(() => {}),
+      () => {
+        const [c, g] = makeCanvas(PW, 64);
+        const scrap = texOf(c);
+        for (const row of lettering()) {
+          jobs.push(() => {
+            for (const [font, s] of row) text(g, s, 8, 48, font);
+            scrap.needsUpdate = true;
+            send(scrap); // (sent, or the browser might never get round to drawing it)
+          });
+        }
+        jobs.push(() => scrap.dispose());
+      },
+    ];
+    const next = () => {
+      jobs.shift()();
+      if (jobs.length) idle(next);
     };
     idle(next);
-  });
+  }
 
   function setHover(box, page) {
     M.hover = box;
@@ -488,25 +833,51 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   }
   function closeMenu() {
     if (!M.open) return;
+    penDown();
     M.open = false;
     setHover(null);
+    sample(null);
     sound.blip(260, 0.08, 'triangle', 0.08);
   }
-  button.addEventListener('click', () => (M.open ? closeMenu() : openMenu()));
   // Esc: off the DJ slip, then the menu goes down. true if it was ours (main.js: then it doesn't get
   // you up off your stool too). The Esc that lets go of the mouse can come twice: once is enough
   let escAt = -1e9;
   function escape() {
+    if (rummaging) return true; // (that was the file window's)
     if (!M.open) return false;
     const now = performance.now();
     if (now - escAt < 250) return true;
     escAt = now;
-    if (M.page === 'slip') {
-      M.page = 'menu';
-      order = null;
-      drawRight();
-    } else closeMenu();
+    if (writing) penDown();
+    else if (M.page === 'slip') offSlip();
+    else closeMenu();
     return true;
+  }
+  /** Off the DJ's slip, back to the bottles. */
+  function offSlip() {
+    penDown();
+    sample(null);
+    M.page = 'menu';
+    order = null;
+    redraw('right', 'left');
+  }
+  // 👂 a taste of what you're pointing at (not of everything you brush past on the way down the list)
+  let tasting = null; // the tune you're pointing at
+  let tasteT = 0;
+  let clicked = false; // (picked, not just pointed at: it plays on, wherever you point. A finger doesn't point at all)
+  function sample(id, now = false) {
+    if (id === tasting && !now) return;
+    clicked = now;
+    if (id == null && tasting != null) music.taste(null);
+    tasting = id;
+    tasteT = id == null ? 0 : now ? 0.001 : 0.28;
+  }
+  function sampleFrame(dt) {
+    const h = M.hover;
+    if (h?.act === 'tune' && M.open && M.page === 'slip') sample(h.id);
+    else if (!clicked) sample(null);
+    if (tasteT <= 0 || (tasteT -= dt) > 0) return;
+    if (musicOn()) music.taste(tasting, tuneOf(tasting).from);
   }
   addEventListener('keydown', (e) => e.code === 'Escape' && escape());
 
@@ -555,10 +926,10 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     }
     if (party) return toast('🎉 The party is still going! One crew at a time.');
     order = it;
-    song = musicOn() ? 'slots' : 'lobby';
+    list3 = ask.src;
     outfit = 'sequin';
     M.page = 'slip';
-    drawRight();
+    redraw('right', 'left');
     warmCrew(); // (normally long since done)
     sound.blip(900, 0.05, 'triangle', 0.08);
   }
@@ -583,6 +954,8 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   function pop() {
     if (!order) return;
     if (party) return toast('🎉 The party is still going! One crew at a time.');
+    const what = picked();
+    if (!what.ok) return toast(what.why);
     const plus = extra();
     if (!canAfford(order, plus)) return;
     const it = order;
@@ -592,16 +965,17 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     onBuy?.(cost, true);
     sound.cash();
     closeMenu();
-    startParty(it, SONGS.find((s) => s.id === song) || SONGS[0], it.gold ? outfit : 'sequin');
+    startParty(it, it.gold ? outfit : 'sequin');
   }
 
-  // ================= 🛋️ the VIP booth, in the corner by the bar =================
+  // ================= 🛋️ the VIP booth, in the corner past the bar =================
   const lounge = new THREE.Group(); // (at the spot you're shown to, on the carpet)
   lounge.position.set(VIP.x, FLOOR, VIP.z);
   scene.add(lounge);
-  const velvet = new THREE.MeshStandardMaterial({ color: 0x6a0c22, roughness: 0.85 });
+  const velvet = finish('velvet', { color: 0xc8b8c0 }); // (the lounge's own velvet, a shade deeper than its walls)
   const gold = new THREE.MeshStandardMaterial({ color: 0xd9ab52, metalness: 1, roughness: 0.25 });
-  const lacquer = new THREE.MeshStandardMaterial({ color: 0x0d0a0d, roughness: 0.14, metalness: 0.5 });
+  // (smoked, not mirrored: any shinier and the ceiling's lights pool on it in a white blob)
+  const lacquer = new THREE.MeshStandardMaterial({ color: 0x0d0a0d, roughness: 0.38, metalness: 0.5, envMapIntensity: 0.35 });
   const sector = (r0, r1, from, to) => {
     const s = new THREE.Shape();
     s.absarc(0, 0, r1, rad(from - 90), rad(to - 90), false);
@@ -620,7 +994,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     // the dance floor: black glass, a ring of LEDs round it
     lounge.add(new THREE.Mesh(new THREE.CircleGeometry(VIP.r, 56).rotateX(-Math.PI / 2).translate(mid.x, 0.06, mid.z), lacquer));
     // the sofa, curled round behind you: a deep velvet seat and a tall curved back, piped in gold
-    lounge.add(new THREE.Mesh(mergeGeometries([slab(sector(2.6, 6.3, from - 3, to + 3), 3.2), slab(sector(5.9, 6.8, from - 3, to + 3), 9.4)]), velvet));
+    lounge.add(new THREE.Mesh(tileUV(mergeGeometries([slab(sector(2.6, 6.3, from - 3, to + 3), 3.2), slab(sector(5.9, 6.8, from - 3, to + 3), 9.4)]), 'velvet'), velvet));
     lounge.add(new THREE.Mesh(slab(sector(5.8, 6.9, from - 3.5, to + 3.5), 0.3, 9.7, 0.08), gold));
     // the side table at your right hand: a brass pedestal, a marble top, the ice bucket (and what's in it)
     const tableGeo = mergeGeometries([
@@ -628,7 +1002,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       new THREE.CylinderGeometry(0.28, 0.28, TOP - 0.5, 10).translate(side.x, (TOP - 0.5) / 2 + 0.2, side.z),
     ]);
     lounge.add(new THREE.Mesh(tableGeo, gold));
-    lounge.add(new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 0.35, 28).translate(side.x, TOP - 0.17, side.z), new THREE.MeshStandardMaterial({ color: 0xf2efe8, roughness: 0.25 })));
+    lounge.add(new THREE.Mesh(tileUV(new THREE.CylinderGeometry(1.5, 1.5, 0.35, 28).translate(side.x, TOP - 0.17, side.z), 'marble'), finish('marble')));
   }
   // what's on the table, as you see it from the sofa: the bucket on the left, the menu on the right
   const toTable = side.clone().sub(local(SEAT)).setY(0).normalize(); // (the sofa → the table)
@@ -653,21 +1027,21 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     bucket.add(pail, bottle);
   }
   lounge.add(bucket);
-  // the neon, hung from the ceiling over the far side of the dance floor, facing the sofa
-  const signTex = texOf(signCanvas());
-  {
-    const g = new THREE.Group();
-    g.position.copy(F).multiplyScalar(VIP.ahead + VIP.r + 1.5);
-    g.rotation.y = Math.atan2(-F.x, -F.z);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(10, 3.44), new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false }));
-    sign.position.y = 21;
-    const top = HALL.top - FLOOR;
-    const chains = mergeGeometries([-3.6, 3.6].map((x) => new THREE.CylinderGeometry(0.06, 0.06, top - 22.7, 5).translate(x, (top + 22.7) / 2, 0)));
-    g.add(sign, new THREE.Mesh(chains, gold));
-    lounge.add(g);
-  }
+  // 🥁 a little drum pad at the front of the table, out for a song of your own: tap the beat on it (or M)
+  const pad = new THREE.Group();
+  pad.position.copy(side).addScaledVector(toTable, -0.98).setY(TOP);
+  pad.visible = false;
+  lounge.add(pad);
+  // 📺 the big screen, over the bar's shelves (just under the neon, seen from the sofa)
+  const screen = createVipScreen({ wheel, parent: lounge, gold, at: new THREE.Vector3((VIP_ROOM.bar.x0 + VIP_ROOM.bar.x1) / 2 - VIP.x, 24.8, VIP_SERVICE.face - 2.2 - VIP.z) });
+  const tube = new Tube(screen.host);
+  // (the lounge's one neon, 🍾 BOTTLE SERVICE, is up on the back wall over its bar: hall3d.js. Nothing
+  // hangs in front of it, so from the sofa you read all of it over the dancers' heads)
   const led = new THREE.Mesh(new THREE.RingGeometry(VIP.r, VIP.r + 0.32, 80).rotateX(-Math.PI / 2).translate(mid.x, 0.09, mid.z), new THREE.MeshBasicMaterial({ color: 0xff3da0, toneMapped: false }));
   lounge.add(led);
+  pad.add(new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.44, 0.16, 24).translate(0, 0.08, 0), lacquer));
+  const skin = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 24).translate(0, 0.18, 0), led.material); // (it flashes with the floor)
+  pad.add(skin);
   // 🪩 the disco ball over the middle of the floor, and the lights that only come on for a party
   const BALL = new THREE.Vector3(mid.x, 28, mid.z);
   const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(1.8, 2), new THREE.MeshStandardMaterial({ color: 0xe8e8f0, metalness: 1, roughness: 0.12, flatShading: true, emissive: 0x1a1420 }));
@@ -720,9 +1094,11 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   }
   function buildGirl(i) {
     const L = CREW[i];
-    const a = buildAvatar({ skin: L.skin, hair: L.hair, hairColor: L.hairColor, facial: 'none', face: i % 2 ? 'smirk' : 'grin', top: 'tank', shirt: L.dress, pants: L.skin, shoes: '#111111', build: 'slim' });
+    const look = { sex: 'f', skin: L.skin, hair: L.hair, hairColor: L.hairColor, facial: 'none', face: i % 2 ? 'smirk' : 'grin', top: 'tank', shirt: L.dress, pants: L.skin, shoes: '#111111', build: 'slim' };
+    const real = ready();
+    const a = buildAvatar(look, real ? { dress: DRESS.sequin } : {});
     const torso = a.body.children[0];
-    const dressMat = torso.material;
+    const dressMat = torso.material; // (the chunky ones', when the real people didn't load)
     const skinMat = new THREE.MeshStandardMaterial({ color: L.skin, roughness: 0.65 });
     const shade = new THREE.MeshStandardMaterial({ color: new THREE.Color(L.dress).multiplyScalar(0.75), roughness: 0.35, metalness: 0.2 });
     const part = (geo, mat, y, sz = 0.66) => {
@@ -732,7 +1108,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       a.body.add(m);
       return m;
     };
-    const parts = {
+    const parts = real ? {} : {
       sequin: [part(new THREE.CylinderGeometry(0.47, 0.72, 0.62, 22), dressMat, -0.1, 0.72)],
       party: [part(new THREE.CylinderGeometry(0.47, 1.05, 1.3, 26), dressMat, -0.44, 0.75)],
       bikini: [
@@ -745,11 +1121,14 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       mergeGeometries([-0.15, 0.15].map((x) => new THREE.SphereGeometry(0.11, 10, 8).scale(1, 0.7, 0.4).translate(x, 0.08, 0.39))),
       new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.1, metalness: 0.6 })
     );
-    a.head.add(shades);
-    parts.bikini.push(shades);
+    if (!real) {
+      a.head.add(shades);
+      parts.bikini.push(shades);
+    }
     // the bottle, held up high, and its sparkler (in the body's frame: it stays upright, arm or no arm)
     const bottle = new THREE.Group();
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x1f4d2c, metalness: 0.4, roughness: 0.25 });
+    bottle.userData.grip = 0.42; // (by the neck: hands3d.js)
     bottle.add(new THREE.Mesh(mergeGeometries([new THREE.CylinderGeometry(0.09, 0.1, 0.38, 12).translate(0, 0.19, 0), new THREE.CylinderGeometry(0.035, 0.06, 0.16, 8).translate(0, 0.46, 0)]), glassMat));
     const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfff1a8, toneMapped: false });
     const rays = [];
@@ -767,10 +1146,11 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     noShadows(a.root);
     people.add(a.root);
     const shoulder = new THREE.Vector3(-(0.1 + 0.52 * 0.84), 1.3, 0); // (the left arm's pivot, slim build)
-    return { a, torso, dressMat, skinMat, parts, bottle, glassMat, spark, shoulder, state: 'gone', path: [], k: 0, delay: 0, spot: new THREE.Vector3(), yaw: 0 };
+    a.armL.grip = true;
+    return { a, look, torso, dressMat, skinMat, parts, bottle, glassMat, spark, shoulder, state: 'gone', path: [], k: 0, delay: 0, spot: new THREE.Vector3(), yaw: 0 };
   }
   function buildDave() {
-    const a = buildAvatar({ skin: '#f1c27d', hair: 'spiky', hairColor: '#6b4423', facial: 'stubble', face: 'grin', top: 'tshirt', shirt: '#dce8f6', pants: '#2d3340', shoes: '#5a3418', hat: 'davetie', held: 'beer', build: 'big' });
+    const a = buildAvatar({ skin: '#f1c27d', hair: 'spiky', hairColor: '#6b4423', facial: 'stubble', face: 'sozzled', top: 'tshirt', shirt: '#dce8f6', pants: '#2d3340', shoes: '#5a3418', hat: 'davetie', held: 'beer', build: 'big' });
     a.root.scale.setScalar(S_D);
     a.root.visible = false;
     noShadows(a.root);
@@ -793,9 +1173,9 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
         return soon(next);
       }
       const r = wheel.renderer;
-      const compile = (root) => (r.compileAsync ? r.compileAsync(root, wheel.camera, scene) : Promise.resolve());
-      // (the hidden ones too: compile() goes through everything, seen or not)
-      Promise.all([compile(people), compile(lounge), compile(book)])
+      // (the hidden ones too, a shader at a time, in the one line for the GPU: compile.js. A party that's
+      // waiting for them goes first)
+      readyInHall([people, lounge, book], 'the crew', () => (party ? 3 : 1))
         .catch(() => {})
         .then(() => {
           warmed = true;
@@ -804,6 +1184,8 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
           const maps = new Set();
           people.traverse((o) => o.material && [o.material].flat().forEach((m) => m.map && maps.add(m.map)));
           const left = [...maps];
+          if (!party) nowPlaying({ src: 'house', tune: tuneOf(ask.tune) }); // (its lettering, drawn the once before it's needed)
+          screen.warm();
           const send = () => {
             if (!left.length) return warmHall();
             r.initTexture?.(left.shift());
@@ -824,26 +1206,6 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   const PASSED = ['blackjack', 'rodeo'];
   const NONE = [];
   const blank = new THREE.Scene();
-  // what makes the same material a different shader: instanced, skinned, dots, its paint, extra uvs…
-  const kindOf = (o) => {
-    const at = o.geometry?.attributes ?? {};
-    const mo = o.geometry?.morphAttributes ?? {};
-    return (
-      (o.isInstancedMesh ? 'i' + (o.instanceColor ? 'c' : '') : '') +
-      (o.isBatchedMesh ? 'b' : '') +
-      (o.isSkinnedMesh ? 's' : '') +
-      (o.isPoints ? 'p' : '') +
-      (o.isLine ? 'l' : '') +
-      (at.color ? 'c' + at.color.itemSize : '') +
-      (at.uv1 ? 'u1' : '') +
-      (at.uv2 ? 'u2' : '') +
-      (at.uv3 ? 'u3' : '') +
-      (at.tangent ? 't' : '') +
-      (mo.position ? 'mp' + mo.position.length : '') +
-      (mo.normal ? 'mn' : '') +
-      (mo.color ? 'mc' : '')
-    );
-  };
   let hallWarming = false;
   function warmHall() {
     const r = wheel.renderer;
@@ -878,35 +1240,14 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       }
     };
     lookAround();
-    // once the GPU says a shader's done, it's used for the first time here, in a quiet moment (that
-    // first use asks the GPU about it and waits for the answer: better now than mid-walk). Only with
-    // a GPU that can be asked without waiting; otherwise it's left as it was
-    const canAsk = !!r.extensions?.has?.('KHR_parallel_shader_compile');
-    const props = r.properties;
-    const waiting = new Map(); // program → since when
-    const used = new WeakSet();
-    const noteProgs = (o) => {
-      if (!canAsk) return;
-      for (const m of [o.material].flat()) for (const p of props.get(m).programs?.values() ?? []) if (!used.has(p) && !waiting.has(p)) waiting.set(p, performance.now());
-    };
-    const firstUses = (until) => {
-      for (const [p, t0] of waiting) {
-        const now = performance.now();
-        if (now > until) return;
-        // (thrown away meanwhile, or a GPU that never says: left to be done the old way)
-        if (!p.program || !(p.usedTimes > 0) || now - t0 > 20000) waiting.delete(p);
-        else if (p.isReady?.() ?? true) {
-          waiting.delete(p);
-          used.add(p);
-          p.getUniforms();
-          p.getAttributes();
-        }
-      }
-    };
+    // (once the GPU says a shader's done somebody has to ask it about it: compile.js does, in a quiet
+    // moment, when there's nothing else in hand. And all of this stands in its line, one at a time)
     const ric = window.requestIdleCallback;
     const later = (fn) => (ric ? ric(fn, { timeout: 4000 }) : setTimeout(fn, 200));
     let rounds = 0;
     const step = (dl) => {
+      const rank = party ? 2 : 1; // (you're being walked past them)
+      if (todo.length && !(myTurn(todo, rank) && roomToMake(rank))) return void setTimeout(() => later(step), 60);
       const until = performance.now() + Math.min(6, dl?.timeRemaining?.() ?? 6);
       const reset = r.info.autoReset;
       const planes = r.clippingPlanes;
@@ -915,7 +1256,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       try {
         r.info.autoReset = false; // (the casino's draw counts stand)
         if (target) r.setRenderTarget(null);
-        while (todo.length && performance.now() < until) {
+        while (todo.length && performance.now() < until && roomToMake(rank)) {
           const [o, w] = todo.shift();
           if (w && !w.room?.scene) continue; // (put away meanwhile)
           // an empty draw first: the renderer's set up as that place is drawn (its clipping planes
@@ -925,11 +1266,9 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
             r.clippingPlanes = w ? w.planes : NONE;
             r.render(blank, w ? w.rc : wheel.camera);
           }
-          r.compile(o, w ? w.rc : wheel.camera, w ? w.room.scene : scene);
-          noteProgs(o);
+          r.compile(few([o]), w ? w.rc : wheel.camera, w ? w.room.scene : scene); // (just this: what hangs off it has its own go)
         }
-        // (and only in a moment nothing new was sent off: asking now would wait behind those)
-        if (as === undefined) firstUses(until);
+        if (as !== undefined) handedOver(r);
       } catch {
         // (not ours to fix here: it'll compile the old way, when it's drawn)
       } finally {
@@ -937,7 +1276,8 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
         if (target) r.setRenderTarget(target);
         r.info.autoReset = reset;
       }
-      if (todo.length || waiting.size) return later(step);
+      if (todo.length) return later(step);
+      leaveLine(todo);
       // all done for now: the rooms that weren't built yet (or that have since been) are looked in
       // on every couple of seconds, for the first few minutes
       if (++rounds > 90) return;
@@ -954,52 +1294,37 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     while (crew.length < CREW.length) crew.push(buildGirl(crew.length));
     if (!dave) dave = buildDave();
   }
+  /** What a girl looks like in that outfit (sewn the first time she wears it, kept in her wardrobe). */
+  function sewn(g, id) {
+    return ((g.wardrobe ??= { sequin: { ...g.a, mesh: { geometry: g.a.mesh.geometry }, person: { ...g.a.person } } })[id] ??= buildAvatar({ ...g.look, glasses: id === 'bikini' ? 'aviators' : null }, { dress: DRESS[id] }));
+  }
   function dress(g, isGold, outfitId) {
+    if (g.a.person) change(g.a, sewn(g, outfitId));
     for (const [id, list] of Object.entries(g.parts)) for (const m of list) m.visible = id === outfitId;
-    g.torso.material = outfitId === 'bikini' ? g.skinMat : g.dressMat;
-    g.dressMat.metalness = outfitId === 'sequin' ? 0.55 : 0.12;
-    g.dressMat.roughness = outfitId === 'sequin' ? 0.3 : 0.4;
+    if (!g.a.person) {
+      g.torso.material = outfitId === 'bikini' ? g.skinMat : g.dressMat;
+      g.dressMat.metalness = outfitId === 'sequin' ? 0.55 : 0.12;
+      g.dressMat.roughness = outfitId === 'sequin' ? 0.3 : 0.4;
+    }
     g.glassMat.color.set(isGold ? 0xe8c35a : 0x1f4d2c);
     g.glassMat.metalness = isGold ? 0.9 : 0.4;
     g.bottle.visible = true;
   }
 
+  const pv = new THREE.Vector3();
   // ---------- speech bubbles (the waiter's kind) ----------
   const bubbles = [0, 1].map(() => {
-    const el = document.createElement('div');
-    el.className = 'w3-bubble';
-    document.body.appendChild(el);
-    return { el, t: 0, who: null, h: 0 };
+    const bb = { who: null, h: 0 };
+    bb.talk = speech((v) => {
+      if (here() && !sittingIn()) return false;
+      bb.who.getWorldPosition(v);
+      v.y += bb.h;
+      return v.distanceTo(wheel.camera.position) < 110;
+    });
+    return bb;
   });
   function say(b, who, h, s) {
-    const bb = bubbles[b];
-    bb.el.textContent = s;
-    bb.el.classList.remove('pop');
-    void bb.el.offsetWidth;
-    bb.el.classList.add('pop');
-    Object.assign(bb, { t: 2.8, who, h });
-  }
-  let rect = null;
-  let rectT = 0;
-  const pv = new THREE.Vector3();
-  function placeBubbles(dt) {
-    if ((rectT -= dt) <= 0) {
-      rect = wheel.renderer.domElement.getBoundingClientRect();
-      rectT = 1;
-    }
-    for (const b of bubbles) {
-      if (b.t <= 0) continue;
-      if ((b.t -= dt) <= 0) {
-        b.el.classList.remove('pop');
-        continue;
-      }
-      b.who.getWorldPosition(pv);
-      pv.y += b.h;
-      const far = pv.distanceTo(wheel.camera.position);
-      pv.project(wheel.camera);
-      b.el.style.transform = `translate(${rect.left + ((pv.x + 1) / 2) * rect.width}px, ${rect.top + ((1 - pv.y) / 2) * rect.height}px) translate(-50%, -100%)`;
-      b.el.classList.toggle('off', pv.z > 1 || far > 110 || (here() && !sittingIn()));
-    }
+    Object.assign(bubbles[b], { who, h }).talk.say(s, 2.8);
   }
 
   // ================= 🎉 the party =================
@@ -1015,21 +1340,168 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     return true;
   }
 
-  function startParty(it, tune, outfitId) {
+  // ---------- 🎵 the song ----------
+  /** What the big screen says about it. */
+  function nowPlaying(p) {
+    if (p.src === 'house') screen.say('The house band plays', `${p.tune.emoji} ${p.tune.name}`, `${p.tune.kind} · ${p.tune.bpm} BPM`);
+    else if (p.src === 'file') screen.say('💿 By request', own.name, own.buffer ? clock(own.duration) : 'putting it on the decks…');
+    else screen.say('📺 By request', videoName(p.video), 'any second now…');
+  }
+  /** On it goes: the band strikes up, or sits down and lets yours play. */
+  function strikeUp(p) {
+    music.taste(null);
+    music.guest = p.src !== 'house';
+    // your song's booked whatever happens: with the music off, the band sits this one out, but switch it
+    // on halfway through (📱 Settings) and it's your song they strike up, not the lounge's
+    music.book(p.src === 'house' ? p.tune.id : null);
+    if (musicOn() && !music.playing) music.start();
+    p.barAt = null;
+    p.until = p.t + (p.src === 'house' ? (PARTY_S[p.it.crew] || 50) * partyTime() : OWN_S);
+    p.bpm = p.src === 'house' ? p.tune.bpm : p.src === 'youtube' ? p.video.bpm : ANY_BPM;
+    p.taps = new Taps();
+    p.vol = -1;
+    pad.visible = p.src !== 'house';
+    nowPlaying(p);
+    screen.roll(true);
+    if (p.src !== 'youtube') return;
+    tube.volume(0);
+    tube.play(p.video, {
+      onFail: (why) => fallBack(p, why),
+      onEnd: () => party === p && songDone(p),
+      onTitle: (s) => {
+        if (ask.video?.id !== p.video.id) return;
+        ask.video.title = p.video.title = s.slice(0, 120);
+        keep();
+      },
+    });
+  }
+  /** It isn't happening (no YouTube, a file that won't play): the house band to the rescue. */
+  function fallBack(p, why) {
+    if (party !== p || p.ended || p.src === 'house') return;
+    if (p.src === 'youtube') ytDown = /reached/.test(why);
+    hushSong();
+    p.src = 'house';
+    strikeUp(p);
+    screen.say('📺 No signal', why, `the house band has this: ${p.tune.emoji} ${p.tune.name}`, true);
+    p.signAt = p.t + 9;
+    const lead = crew.find((g) => g.state === 'dance');
+    if (lead) say(0, lead.a.head, 0.9 * S_G, 'No signal, babe. The band has got this 🎺');
+    else toast(`📺 ${why}. The house band steps in with ${p.tune.name}.`);
+  }
+  function hushSong() {
+    tube.stop();
+    own.stop();
+    screen.video(false);
+    pad.visible = false;
+  }
+  /** That was the song. Party over, unless you're the 🪩 Life of it: then there's an encore, half as long
+   *  again. (Your own file from the top; a video's hard to get back, so the band takes that one. When it's
+   *  the band's own party they just play longer in the first place.) */
+  function songDone(p) {
+    const more = p.src === 'house' || p.encore ? 0 : partyTime() - 1;
+    if (more <= 0) return endParty();
+    p.encore = true;
+    const secs = p.t * more;
+    if (p.src === 'file' && own.buffer) {
+      if (own.over) own.play(music.ducker ?? sound.bus()), (p.vol = -1);
+    } else {
+      hushSong();
+      p.src = 'house';
+      strikeUp(p);
+    }
+    p.until = p.t + secs;
+    const lead = crew.find((g) => g.state === 'dance');
+    if (lead) say(0, lead.a.head, 0.9 * S_G, 'ENCORE! Nobody goes home yet 🪩');
+  }
+  /** The party's over: your song off, and the band back to what it was playing. */
+  function songOver(p) {
+    if (p.songOver) return;
+    p.songOver = true;
+    hushSong();
+    screen.roll(false);
+    music.guest = false;
+    music.book(null);
+  }
+  /** Every frame of the party: your song started when it's ready, as loud as it should be, and over when it's over. */
+  function songFrame(p, dt) {
+    if (p.signAt && p.t > p.signAt) {
+      p.signAt = 0;
+      nowPlaying(p);
+    }
+    if (p.src === 'house' || p.songOver) return;
+    // (you hear it where you'd hear the band: out in the hall and in here, not in the rooms, and not
+    // with the music switched off. The last couple of seconds, it fades)
+    const vol = music.inHall ? Math.max(0, 1 - (p.ended ? (p.t - p.endedAt) / 1.6 : 0)) : 0;
+    if (p.src === 'file') {
+      if (own.playing) {
+        p.bpm = own.grid.bpm;
+        if (own.over) return songDone(p);
+      } else if (p.started) return endParty();
+      else if (own.state === 'bad' || own.state === 'none') return fallBack(p, own.why || 'That file has gone missing');
+      else if (own.buffer) {
+        p.started = true;
+        own.play(music.ducker ?? sound.bus(), PARTY_S[p.it.crew] || 50);
+        nowPlaying(p);
+      }
+      if (own.playing && Math.abs(vol - p.vol) > 0.02) own.volume((p.vol = vol), p.ended ? 0.1 : 0.25);
+      return;
+    }
+    tube.tick(dt);
+    if (p.src !== 'youtube') return; // (that was the last straw: fallBack)
+    p.bpm = p.video.bpm;
+    tube.volume(vol * 85);
+    screen.video(tube.ready);
+    if (tube.state === 'waiting' && !p.nudged) {
+      p.nudged = true;
+      toast('📺 The browser wants a click first: click the big screen.');
+    }
+    if (tube.state === 'playing' && !p.tip) {
+      p.tip = true;
+      if (!ask.beats[p.video.id]) toast('🥁 Tap M to the beat a few times, and the girls fall in with you.');
+    }
+  }
+  /** 👏 One tap, on the pad or on M: after a few, that's the beat. */
+  let hitT = 0;
+  function tapBeat() {
+    const p = party;
+    if (!p || p.ended || p.src === 'house') return;
+    hitT = 0.12;
+    sound.blip(170, 0.06, 'sine', 0.12);
+    const t = songTime(p);
+    if (t == null) return;
+    const found = p.taps.tap(t);
+    if (!found) return;
+    if (p.src === 'file') {
+      own.grid = { bpm: found.bpm, first: found.first, bar: 0, beats: null };
+      own.found = own.tapped = true;
+    } else {
+      Object.assign(p.video, found);
+      if (ask.video?.id === p.video.id) setTempo(found.bpm, found.first);
+    }
+    if (p.taps.count === 4) toast(`🥁 Got it: ${Math.round(found.bpm)} BPM.`);
+  }
+  // (M, as in music, is the drum's for as long as your song's on. T's your phone, here like anywhere)
+  addEventListener(
+    'keydown',
+    (e) => {
+      if (e.code !== 'KeyM' || e.ctrlKey || e.metaKey || e.altKey || !party || party.ended || party.src === 'house') return;
+      if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.querySelector('dialog[open]') || document.body.classList.contains('phone-on')) return;
+      e.stopImmediatePropagation();
+      if (!e.repeat) tapBeat();
+    },
+    true
+  );
+
+  function startParty(it, outfitId) {
     const n = it.crew;
-    party = { it, tune, t: 0, until: PARTY_S[n] || 50, ended: false, arrived: false, daveAt: -1, gold: !!it.gold, extraColliders: [], outfitId, crewOut: false };
+    party = { it, src: ask.src, tune: tuneOf(ask.tune), video: ask.video && { ...ask.video }, t: 0, beat: 0, barAt: null, barBeat: 0, until: (PARTY_S[n] || 50) * partyTime(), ended: false, endedAt: 0, arrived: false, daveAt: -1, gold: !!it.gold, extraColliders: [], outfitId, crewOut: false };
     // the crew were built (and their shaders compiled) in idle time long ago. Unless you were very
     // quick: then they're still doing their make-up, and come out the moment they're ready
     warmCrew();
     if (warmed) crewOut();
     // 🍺 Dave might turn up. The drunker you are, the likelier.
     if (Math.random() < Math.min(0.75, 0.35 + booze.level() * 0.1)) party.daveAt = 9 + Math.random() * 6;
-    // the band plays the club mix (if you've got music on at all)
-    party.prevSong = music.song;
-    if (musicOn()) {
-      music.setSong(tune.id);
-      if (!music.playing) music.start();
-    }
+    strikeUp(party);
     beams.forEach((b) => (b.visible = true));
     if (party.gold) {
       for (let i = 0; i < CONF; i++) scatter(i, true);
@@ -1050,7 +1522,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
         fp.routeLock = false;
       }
       toast(`🍾 ${it.name}! This way to your booth, high roller. The bottle girls are on their way 💃`);
-    } else toast(`🍾 ${it.name}! Your booth's ready in the VIP lounge, by the bar. The crew's on the way 💃`);
+    } else toast(`🍾 ${it.name}! Your booth's ready in the VIP lounge. The crew's on the way 💃`);
     sound.blip(1400, 0.05, 'square', 0.18);
     sound.blip(700, 0.12, 'triangle', 0.12, 0.05);
     // (they bump into you, and you into them)
@@ -1081,15 +1553,17 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       g.k = 0;
       g.delay = 0.9 + i * 0.6;
       g.state = 'in';
-      g.a.root.position.set(BACKSTAGE.x, FLOOR + 1.46 * S_G, BACKSTAGE.z);
+      g.a.root.position.set(BACKSTAGE.x, FLOOR + 1.53 * S_G, BACKSTAGE.z);
       g.a.root.rotation.set(0, Math.PI / 2, 0);
     });
   }
 
   function endParty() {
     if (!party || party.ended) return;
-    party.ended = true;
-    const it = party.it;
+    const p = party;
+    p.ended = true;
+    p.endedAt = p.t;
+    const it = p.it;
     // the lead girl hands you the bottle on her way out
     const lead = crew.find((g) => g.state === 'dance') || crew.find((g) => g.state === 'in');
     if (lead) {
@@ -1110,16 +1584,16 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     });
     if (dave && dave.state !== 'gone') {
       say(1, dave.a.head, 0.9 * S_D, pick(['Wait for meee!', 'Best. Night. Ever.', 'Can I get a ride?']));
-      dave.path = [...route(flat(dave.a.root.position), DAVE_IN)];
+      dave.path = [...route(flat(dave.a.root.position), daveIn())];
       dave.k = 0;
       dave.state = 'out';
     }
     // and the band goes back to what it was playing
-    const was = party.prevSong || 'lobby';
-    setTimeout(() => (!party || party.ended) && music.setSong(was), 1800);
+    setTimeout(() => songOver(p), 1800);
   }
   function wrapUp() {
     const hadDave = !!party.daveCame;
+    songOver(party);
     beams.forEach((b) => (b.visible = false));
     confetti.visible = false;
     fp.extra = party.prevExtra;
@@ -1132,12 +1606,13 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     const d = dave;
     // (at the back of the floor on your left, where there's room: the wall's on the right)
     d.spot.copy(inFront(-9.5 - Math.random(), 14 + Math.random()));
+    const DAVE_IN = daveIn();
     d.path = route(DAVE_IN, d.spot);
     d.k = 0;
     d.fallFor = 0;
     d.state = 'in';
     d.line = 3;
-    d.a.root.position.set(DAVE_IN.x, FLOOR + 1.46 * S_D, DAVE_IN.z);
+    d.a.root.position.set(DAVE_IN.x, FLOOR + 1.53 * S_D, DAVE_IN.z);
     d.a.root.rotation.set(0, Math.PI / 2, 0);
     d.a.root.visible = true;
     say(1, d.a.head, 0.9 * S_D, pick(['WOOOOOO! 🍺', 'Ladies!! 🕺', "Is this the VIP?? I'm VIP now"]));
@@ -1183,6 +1658,12 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   // the bottle, held up in her left hand (θ: how far the arm's raised, from hanging down)
   function holdUp(g, th) {
     g.a.armL.g.rotation.set(0, 0, -th);
+    if (g.a.person) {
+      // (where her hand really is, elbow and all: found as she was last posed, so a frame behind)
+      g.bottle.position.set(0, -0.95, 0).applyMatrix4(g.a.armL.g.matrix);
+      g.bottle.position.y -= 0.12; // (by the middle of it)
+      return;
+    }
     g.bottle.position.set(g.shoulder.x - Math.sin(th) * 0.98, g.shoulder.y - Math.cos(th) * 0.98 + 0.05, 0.05);
   }
   function walkPose(g, t) {
@@ -1221,7 +1702,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   function davePose(dt) {
     const d = dave;
     const a = d.a;
-    const tt = party.t * (party.tune.bpm / 60) * 0.71;
+    const tt = party.t * (party.bpm / 60) * 0.71;
     if (d.fallFor > 0) {
       // flat on his back, then up again (he's fine. he's FINE)
       d.fallT += dt;
@@ -1242,17 +1723,57 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     turn(a.root, Math.atan2(me.x - d.spot.x, me.z - d.spot.z) + Math.sin(tt) * 0.6, 3, dt);
   }
 
-  /** The beat they dance to: the band's own bar lines when it's playing their song, a clock if not. */
-  function beatNow() {
-    const bpm = party.tune.bpm;
-    if (music.playing && music.ctx && music.song === party.tune.id && music.nextBar != null) return ((music.ctx.currentTime - music.nextBar) * bpm) / 60;
-    return (party.t * bpm) / 60;
+  // how long after it's played you hear it (a pair of wireless headphones can be a fifth of a second)
+  let late = 0;
+  function lag() {
+    const c = sound.ctx;
+    const l = Math.min(0.35, (c && (c.outputLatency || c.baseLatency)) || 0);
+    late += (l - late) * (Math.abs(l - late) > 0.05 ? 1 : 0.02);
+    return late + 0.02; // (and the wobble in the casino's sound takes a moment too: main.js buildDrunkBus)
+  }
+  /** How far into your own song you're hearing, seconds (null: it hasn't started). */
+  function songTime(p) {
+    if (p.src === 'youtube') return tube.at;
+    return p.src === 'file' && own.playing ? own.time - lag() : null;
+  }
+  /** The beat they dance to, counted right through the party: your song's own (its file's been listened to,
+   *  or you've tapped it), or off the band's own bar lines when it's playing their song, a clock if not. (The band only tells us its latest bar line, and that moves on
+   *  every bar: so we keep count of which beat it was, or nobody would ever get to eight.) */
+  function beatNow(dt) {
+    const p = party;
+    const bps = p.bpm / 60;
+    if (p.src !== 'house') {
+      const t = songTime(p);
+      if (t == null) return (p.beat += dt * bps);
+      const b = p.src === 'file' ? own.beat(t) : (t - p.video.first) * bps;
+      // (the four-count nearest to where they'd got to: a new tempo, or a jump, never sends them spinning)
+      return (p.beat = b + Math.round((p.beat - b) / 4) * 4);
+    }
+    const line = music.playing && music.ctx && music.song === p.tune.id ? music.nextBar : null;
+    if (line == null) {
+      p.barAt = null;
+      return (p.beat += dt * bps);
+    }
+    const now = music.ctx.currentTime - lag();
+    if (line !== p.barAt) {
+      // a new bar line: the four-count nearest to where they'd got to (the band's just come in, or
+      // come back from another room? They fall in with it)
+      const due = p.barAt == null ? p.beat + (line - now) * bps : p.barBeat + (line - p.barAt) * bps;
+      p.barBeat = Math.round(due / 4) * 4;
+      p.barAt = line;
+    }
+    return (p.beat = p.barBeat + (now - line) * bps);
   }
 
   function partyFrame(dt) {
     const p = party;
     p.t += dt;
-    const b = beatNow();
+    songFrame(p, dt);
+    const b = beatNow(dt);
+    screen.tick(dt, b);
+    if (!p.ended) dance(b); // (🪩 the card: and the whole hall with them)
+    if (hitT > 0) hitT -= dt;
+    skin.position.y = hitT > 0 ? -0.04 : 0;
     // (still getting ready backstage: out they come once they're built and compiled, or once they're
     // built and 6 s have gone by, whatever the shaders say. The party clock waits for them)
     if (!p.crewOut && !p.ended) {
@@ -1277,7 +1798,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       g.spark.visible = !p.ended || g.state !== 'out';
       if (g.state === 'in') {
         walkPose(g, p.t);
-        if (stepPath(g, g.a, dt, WALK, FLOOR + 1.46 * S_G)) {
+        if (stepPath(g, g.a, dt, WALK, FLOOR + 1.53 * S_G)) {
           g.state = 'dance';
           g.yaw = g.a.root.rotation.y;
         }
@@ -1293,7 +1814,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
           continue;
         }
         walkPose(g, p.t);
-        if (stepPath(g, g.a, dt, WALK * 1.1, FLOOR + 1.46 * S_G)) {
+        if (stepPath(g, g.a, dt, WALK * 1.1, FLOOR + 1.53 * S_G)) {
           g.state = 'gone';
           g.a.root.visible = false;
         } else out++;
@@ -1324,14 +1845,14 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
           a.legs[0].rotation.x = s * 0.5;
           a.legs[1].rotation.x = -s * 0.5;
           a.body.rotation.z = Math.sin(p.t * 3) * 0.2;
-          const there = stepPath(dave, a, dt, WALK * 0.7, FLOOR + 1.46 * S_D);
+          const there = stepPath(dave, a, dt, WALK * 0.7, FLOOR + 1.53 * S_D);
           if (there && dave.state === 'in') dave.state = 'dance';
           else if (there) {
             dave.state = 'gone';
             a.root.visible = false;
           } else out++;
         } else {
-          a.root.position.y = FLOOR + 1.46 * S_D;
+          a.root.position.y = FLOOR + 1.53 * S_D;
           davePose(dt);
           if ((dave.line -= dt) <= 0) {
             dave.line = 5 + Math.random() * 4;
@@ -1359,7 +1880,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       }
       confGeo.attributes.position.needsUpdate = true;
     }
-    if (!p.ended && p.t > p.until) endParty();
+    if (!p.ended && p.t > p.until) songDone(p);
     if (p.ended && !out && crew.every((g) => g.state === 'gone') && (!dave || dave.state === 'gone')) {
       led.material.color.set(0xff3da0);
       wrapUp();
@@ -1432,6 +1953,17 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
   // (first of everybody's: your body, the people looking at you, all go by where your eyes are)
   frameHooks.unshift((dt) => sofaFrame(Math.min(dt, 0.1)));
 
+  /** Your hands, either side of it. */
+  function holdMenu() {
+    const c = Math.cos(book.rotation.y), s = Math.sin(book.rotation.y);
+    for (const side of [1, -1]) {
+      const turn = (x, y, z) => [x * side * c + z * s, y, z * c - x * side * s];
+      book.updateWorldMatrix(true, false);
+      const at = book.localToWorld(new THREE.Vector3(side * (PAGE_W + 0.25), -0.75, 0.1));
+      hands()?.rest(side > 0 ? 'right' : 'left', { at, point: turn(-0.3, 0.9, -0.45), palm: turn(-0.9, 0, -0.35), elbow: [0.6, -1, 0], fingers: [0.55, 0.6, 0.65, 0.7, 0.3] }, { world: true, rate: 12 });
+    }
+  }
+
   // ================= every frame (once the camera's where it'll be drawn from) =================
   frameHooks.push((dt) => {
     dt = Math.min(dt, 0.1);
@@ -1445,6 +1977,7 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       book.position.y -= (1 - e) * 1.6;
       book.scale.setScalar(0.65 + 0.35 * e);
       hinge.rotation.y = -Math.PI * ease(M.cover);
+      if (M.open) holdMenu();
     }
     if (M.open) {
       // your eyes go to it as it comes up (just the once)
@@ -1463,9 +1996,13 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       if (!M.aimed) setHover(null);
     }
     M.aimed = false;
+    sampleFrame(dt);
+    nextPage();
     if (party) partyFrame(dt);
-    else ball.rotation.y += dt * 0.08;
-    placeBubbles(dt);
+    else {
+      ball.rotation.y += dt * 0.08;
+      if (screen.down) screen.tick(dt, 0);
+    }
   });
 
   // ================= what the crosshair's on =================
@@ -1476,6 +2013,8 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     if (!here()) {
       for (const t of tents) hitList.push(t);
       hitList.push(bucket);
+      if (pad.visible) hitList.push(pad);
+      if (party && tube.state === 'waiting') hitList.push(screen.mesh);
       if (dave && dave.state === 'dance') hitList.push(dave.a.root);
     }
     if (book.visible) hitList.push(front, left, right, base, coverBox);
@@ -1488,14 +2027,17 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     if (!hit) return Infinity;
     // (as far off as pickAt takes them: past that, the click's somebody else's)
     const o = hit.object;
-    const far = o === bucket || o.parent === bucket ? 20 : tents.includes(o) ? 28 : 40;
+    const far = o === bucket || o.parent === bucket || o.parent === pad ? 20 : tents.includes(o) ? 28 : o === screen.mesh ? 90 : 40;
     return hit.distance <= far ? hit.distance : Infinity;
   }
   function pickAt(ray) {
     if (!clickables().length) return null;
     const hit = ray.intersectObjects(hitList, true)[0];
-    if (!hit || hit.distance > 40) return null;
+    if (!hit) return null;
     const o = hit.object;
+    if (o === screen.mesh) return hit.distance > 90 ? null : { vip: true, act: 'kick', distance: hit.distance, label: '▶️ <b>The big screen</b> · click to start your video' };
+    if (hit.distance > 40) return null;
+    if (o.parent === pad) return hit.distance > 20 ? null : { vip: true, act: 'tap', distance: hit.distance, label: `🥁 <b>Tap the beat</b> (or M) · ${Math.round(party?.bpm ?? 0)} BPM` };
     if (o.parent === bucket || o === bucket) {
       if (hit.distance > 20) return null;
       return party && !party.ended
@@ -1515,6 +2057,8 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
       setHover(null);
       return { vip: true, act: 'none', distance: hit.distance, label: '' };
     }
+    // (being written afresh: nothing on it to click this very moment, and what was lit stays lit)
+    if (waiting.includes(page)) return { vip: true, act: 'none', distance: hit.distance, label: M.hover?.label ?? '' };
     const px = hit.uv.x * PW;
     const py = (1 - hit.uv.y) * PH;
     const box = boxes[page].find((q) => px >= q.x && px <= q.x + q.w && py >= q.y && py <= q.y + q.h);
@@ -1539,18 +2083,56 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
         return void setTimeout(() => onGames?.(), 350);
       case 'close':
         return closeMenu();
-      case 'song':
-        song = hit.id;
+      case 'list':
+        penDown();
+        sample(null);
+        list3 = hit.id;
+        sound.blip(900, 0.04, 'triangle', 0.07);
+        return redraw('left');
+      case 'tune':
+        ask.src = 'house';
+        ask.tune = hit.id;
+        keep();
+        sample(hit.id, true);
+        return redraw('left', 'right');
+      case 'video':
+        redraw('left'); // (first: it's the page you clicked)
+        askVideo(PRESETS.find((v) => v.id === hit.id));
+        return sound.blip(1200, 0.04, 'triangle', 0.08);
+      case 'write':
+        sound.blip(1500, 0.03, 'triangle', 0.05);
+        return write(hit.id);
+      case 'search':
+        return search();
+      case 'bpm':
+        redraw('left');
+        return setTempo(Math.round(ask.video.bpm) + hit.id);
+      case 'file':
+        rummaging = true;
+        // (it can say nothing at all when it's shut without picking: the next click in here means it's gone)
+        addEventListener('pointerdown', rummaged, { once: true, capture: true });
+        return drawer.click();
+      case 'mine':
+        ask.src = 'file';
+        keep();
         sound.blip(1200, 0.04, 'triangle', 0.08);
-        return drawRight();
+        return redraw('left', 'right');
+      case 'retime':
+        own.retime(hit.id);
+        sound.blip(1200, 0.04, 'triangle', 0.08);
+        return redraw('left', 'right');
+      case 'tap':
+        return tapBeat();
+      case 'kick':
+        return tube.kick();
       case 'outfit':
         outfit = hit.id;
+        // (they get changed out the back while you're still paying: one of them a spare moment)
+        if (ready()) crew.forEach((g) => idle(() => sewn(g, hit.id)));
         sound.blip(1200, 0.04, 'triangle', 0.08);
-        return drawRight();
+        return redraw('right');
       case 'back':
-        M.page = 'menu';
-        order = null;
-        return drawRight();
+        return offSlip();
       case 'pop':
         return pop();
       case 'end':
@@ -1577,6 +2159,39 @@ export function createVip({ wheel, route, waiter, button, sound, music, musicOn,
     },
     pop,
     end: endParty,
+    /** 🎵 what they'll dance to, from the console: song({ house: 'heavy' }), song({ youtube: link, bpm }),
+     *  song({ file: aFile }) (a promise: read, and its beat found), or song() to see what's picked */
+    song(o) {
+      const now = () => ({ src: ask.src, ...picked(), tune: ask.tune, video: ask.video, file: { name: own.name, state: own.state, why: own.why, grid: own.grid } });
+      const done = () => {
+        list3 = ask.src;
+        if (M.page === 'slip') redraw('left', 'right');
+        return now();
+      };
+      if (!o) return now();
+      if (o.file && !party) return askFile(o.file).then(done);
+      const v = o.youtube && parseYouTube(o.youtube);
+      if (v) askVideo({ ...v, bpm: o.bpm });
+      else if (SONGS.some((s) => s.id === o.house)) {
+        ask.src = 'house';
+        ask.tune = o.house;
+        keep();
+      }
+      return done();
+    },
+    /** 🥁 the beat they're on right now, and when the next one's played (`next`, on `ctx`'s clock: the
+     *  sound's; you hear it `lag` seconds later, and that's when they move) */
+    beat() {
+      const p = party;
+      if (!p) return null;
+      const ctx = sound.ctx?.currentTime ?? 0;
+      const line = music.song === p.tune.id ? music.nextBar : null;
+      const next = p.src === 'file' ? (own.playing ? own.nextBeat() : null)
+        : p.src === 'house' && line != null ? line - Math.floor(((line - ctx) * p.bpm) / 60) * (60 / p.bpm) : null;
+      return { src: p.src, bpm: p.bpm, beat: p.beat, ctx, next, lag: lag(), at: songTime(p), video: tube.state };
+    },
+    tap: tapBeat,
+    screen,
     isOpen: () => M.open,
     isPartying: () => !!party,
     /** 💥 brawl.js: Dave, while he's crashing your party */

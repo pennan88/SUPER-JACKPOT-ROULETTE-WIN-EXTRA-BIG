@@ -44,9 +44,11 @@ export const HOUSE = 100; // 0: you dreamt you were the house
 /** A dream chip on your number: bigger numbers, bigger chip (dreams work like that). */
 export const stakeFor = (n) => 2 + Math.floor(n / 2);
 /** Straight-up pays 35×, capped, because even dreams have a pit boss. */
-export const prizeFor = (n) => (n === 0 ? HOUSE : Math.min(PRIZE_CAP, stakeFor(n) * 35));
+export const prizeFor = (n, cap = PRIZE_CAP) => (n === 0 ? HOUSE : Math.min(cap, stakeFor(n) * oddsFor(cap)));
 /** The cap took some of it (the HUD owns up to it). */
-export const capped = (n) => n !== 0 && stakeFor(n) * 35 > PRIZE_CAP;
+export const capped = (n, cap = PRIZE_CAP) => n !== 0 && stakeFor(n) * oddsFor(cap) > cap;
+/** A pit boss who looks the other way (🌀 Lucid Dreamer: twice the cap) pays you twice the odds as well. */
+export const oddsFor = (cap = PRIZE_CAP) => (35 * cap) / PRIZE_CAP;
 
 const TAU = Math.PI * 2;
 const wrapPi = (a) => a - TAU * Math.round(a / TAU);

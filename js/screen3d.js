@@ -14,11 +14,15 @@
 // to the GPU then). The phone does all that for its apps while you're not looking (prime()); a new
 // thing on a screen (Rot's next clip) gets the same, there and then, a few milliseconds a frame.
 // And nothing's ever drawn with a shader the GPU hasn't finished making (it'd wait for it, there
-// and then: seconds, on a cold GPU): it waits its turn, at the back of the line.
+// and then: seconds, on a cold GPU): it waits its turn, at the back of the line. And all of it waits
+// its turn with everything else that's being got ready in the casino (compile.js myTurn): what's on
+// the screen in your hand goes first, an app nobody's opened yet last (and not at all while an event's
+// got you, unless you've got the phone out).
 
 import * as THREE from 'three';
-import { getRenderer, frameHooks, walkingIn } from './world.js';
+import { getRenderer, frameHooks, walkingIn, kindOf } from './world.js';
 import { setScreenHost } from './kitchen3d.js';
+import { myTurn, quietTurn, roomToMake, leaveLine, handedOver, gpuFree, isNew, pressing, nobodyLooking } from './compile.js';
 
 const NO_PLANES = [];
 const blank = new THREE.Scene();
@@ -26,6 +30,11 @@ const PRIME = 31; // the camera layer a first draw goes on (nothing else uses it
 const WARM_MS = 3; // a frame's worth of getting ready, while the phone's away
 const NOW_MS = 7; // ...and while a screen's waiting for it
 const SETTLE_MS = 20000; // the longest a background compile waits for the GPU's last few shaders
+const LATER = 1; // how much of a hurry it's in (compile.js myTurn): nobody's looking yet…
+export const SOON = 1.9; // …it's the app you'll tap first (after what you're walking up to, before the rest)…
+const ON_SHOW = 4; // …or it's on the screen, in your hand
+// (the phone's out: what it's getting ready is what you might tap next, or the phone itself)
+const hurry = (rank) => (!screens.out() ? rank : rank <= LATER ? 2 : ON_SHOW);
 const MIN_GAP_MS = 9.5; // the least time between two pictures of an app's scene (~100 a second, at most)
 const _vp = new THREE.Vector4();
 const _sc = new THREE.Vector4();
@@ -33,6 +42,13 @@ const _sc = new THREE.Vector4();
 /** The next moment the browser has to spare (resolves with its deadline). */
 const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1000 }) : setTimeout(() => fn({ timeRemaining: () => 6, didTimeout: true }), 30));
 export const idleSlot = () => new Promise((ok) => idle(ok));
+/** The next frame (or a tenth of a second, if there aren't any: the tab's hidden). */
+const nextFrame = () => new Promise((ok) => (requestAnimationFrame(() => ok()), setTimeout(ok, 100)));
+/** …and the GPU's through what it was handed. */
+async function digested() {
+  await nextFrame();
+  while (!nobodyLooking() && !gpuFree()) await nextFrame();
+}
 
 // ---------- shaders, kept ----------
 // three.js throws a shader away when the last material using it goes; the next app (or the same
@@ -56,6 +72,15 @@ function drawables(scene, out = []) {
   scene.traverse((o) => drawable(o) && shown(o.material) && out.push(o));
   return out;
 }
+/** `list`, with whatever's part of one of `later` at the back. */
+function lastly(list, later) {
+  if (!later.length) return list;
+  const waits = (o) => {
+    for (let p = o; p; p = p.parent) if (later.includes(p)) return true;
+    return false;
+  };
+  return [...list.filter((o) => !waits(o)), ...list.filter(waits)];
+}
 const materialsOf = (list, out = new Set()) => {
   for (const o of list) [].concat(o.material).forEach((m) => out.add(m));
   return out;
@@ -64,33 +89,50 @@ const materialsOf = (list, out = new Set()) => {
 /**
  * Compile a scene's shaders in the background, as they'll be drawn on screen (the renderer's
  * clipping planes are part of a shader: an empty render sets them to none first; `target`: drawn
- * into that render target). A few at a time, in the browser's spare moments, never all at once.
+ * into that render target). A few at a time, in the browser's spare moments, never all at once (what's
+ * on the screen in your hand doesn't wait for a spare moment: a few milliseconds of it every frame).
  * Resolves when they're ready, or after `timeout` ms whatever happens; the shaders are kept.
+ * rank: how much of a hurry it's in, in the line for the GPU. later: the things in it that can come last.
+ * who: who's in that line for it.
+ *
+ * One new shader at a time, and the next once the GPU's through with that one: it reads a new one through
+ * from top to bottom before it does anything else (a tenth of a second, for a big one, on a browser that's
+ * never seen it), and three in one go was a third of a second of standing still.
  */
-export function compileQuietly(scene, camera, { timeout = 4000, target } = {}) {
+export function compileQuietly(scene, camera, { timeout = 4000, target, rank = LATER, later = [], who = null } = {}) {
   const r = getRenderer();
   if (!r) return Promise.resolve();
-  const list = drawables(scene);
+  const list = lastly(drawables(scene), later);
   const mats = materialsOf(list);
   const keep = () => keepShaders(r, mats);
   const waits = [];
   let i = 0;
+  const gently = rank !== 2; // (not the phone itself: T, pressed early, makes what's left on the spot)
+  const me = who ?? (rank > LATER ? {} : queue); // (who's in the line: what's for later goes as one)
+  if (!list.length) return Promise.resolve();
   return new Promise((done) => {
-    const step = () => {
+    const step = async () => {
+      // (the app on your screen is waiting for its own: what's for later can wait for that)
+      while (rank < 2 && screens.waiting()) await nextFrame();
+      await quietTurn(me, () => hurry(rank), { makes: () => true, wait: rank > LATER ? 250 : 1000 });
+      const rush = hurry(rank);
       const t0 = performance.now();
       const ac = r.autoClear;
       const planes = r.clippingPlanes;
       const was = r.getRenderTarget();
+      const made = r.info.programs;
+      const n = made?.length;
       try {
         r.autoClear = false; // (the empty render mustn't touch the picture)
         r.clippingPlanes = NO_PLANES;
         if (target !== undefined) r.setRenderTarget(target);
         r.render(blank, camera);
         do {
-          const batch = list.slice(i, (i += 2));
-          // (just these, lit by the whole scene)
-          waits.push(r.compileAsync({ traverse: (fn) => batch.forEach(fn), traverseVisible() {} }, camera, scene));
-        } while (i < list.length && performance.now() - t0 < 4);
+          const one = list[i++];
+          // (just this, lit by the whole scene)
+          waits.push(r.compileAsync({ traverse: (fn) => fn(one), traverseVisible() {} }, camera, scene));
+          noteMade(r, one);
+        } while (i < list.length && performance.now() - t0 < 4 && (!gently || nobodyLooking() || made?.length === n) && roomToMake(rush));
       } catch (err) {
         console.warn('📱 a scene would not compile', err);
         i = list.length;
@@ -100,12 +142,14 @@ export function compileQuietly(scene, camera, { timeout = 4000, target } = {}) {
         if (target !== undefined) r.setRenderTarget(was);
       }
       keep(); // (they're made the moment they're asked for: kept now, in case the scene goes first)
-      if (i < list.length) return idle(step);
+      handedOver(r);
+      if (i < list.length) return void (gently && made?.length !== n ? digested() : nextFrame()).then(step);
+      leaveLine(me);
       // ...and on a cold GPU some take longer than that: done means done (a draw with one that's
       // not would wait for it), up to a good while
       const t1 = performance.now();
       const settle = () => {
-        if (performance.now() - t1 > SETTLE_MS || ![...mats].some((m) => shaderState(r, m) & BUSY)) done();
+        if (performance.now() - t1 > SETTLE_MS || !list.some((o) => waitsFor(r, o) & BUSY)) done();
         else setTimeout(settle, 50);
       };
       Promise.race([Promise.all(waits), new Promise((ok) => setTimeout(ok, timeout))]).then(keep, keep).then(settle);
@@ -118,30 +162,55 @@ export function compileQuietly(scene, camera, { timeout = 4000, target } = {}) {
 // A shader's made in the background (the browser's parallel shader compile), and that can take
 // seconds on a cold GPU. Drawing with one before it's done waits for it, there and then, however
 // long that is (we've seen three seconds, standing still). So nothing's drawn with an unfinished one.
-const BUSY = 1; // its shader's still being made
+const BUSY = 1; // its shader's still being made (or it's made, and compile.js hasn't asked about it yet)
 const NONE = 2; // ...or nobody's asked for one yet
 function shaderState(r, m) {
   const progs = r.properties.get(m).programs;
   if (!progs?.size) return NONE;
-  for (const p of progs.values()) if (p.isReady?.() === false) return BUSY; // (null: the context's gone, nothing's coming)
+  for (const p of progs.values()) if (isNew(r, p)) return BUSY;
   return 0;
 }
 const stateOf = (r, o) => [].concat(o.material).reduce((s, m) => s | shaderState(r, m), 0);
+// Which shaders a thing got, the last time they were asked for. (Everybody in the casino's cut from the
+// same cloth, one material: that it has shaders for the hall says nothing about yours on the turntable,
+// and one that's being made for the blackjack table is nothing to wait for)
+const got = new WeakMap(); // thing → { mats, progs }
+function noteMade(r, o) {
+  const mats = [].concat(o.material);
+  const progs = [];
+  for (const m of mats) {
+    const props = r.properties.get(m);
+    // (glass you can see both sides of has a shader for each)
+    if (m.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass) progs.push(...(props.programs?.values() ?? []));
+    else if (props.currentProgram) progs.push(props.currentProgram);
+  }
+  got.set(o, { mats, progs });
+}
+/** Has this thing had its shaders asked for, in the clothes it's got on now? */
+function askedAbout(o) {
+  const g = got.get(o);
+  const mats = [].concat(o.material);
+  return !!g?.progs.length && g.mats.length === mats.length && g.mats.every((m, i) => m === mats[i]);
+}
+const waitsFor = (r, o) => (askedAbout(o) ? (got.get(o).progs.some((p) => isNew(r, p)) ? BUSY : 0) : stateOf(r, o));
 
-/** Is anything on show in this scene waiting for a shader the GPU's still making? */
+/** Is anything on show in this scene waiting for a shader the GPU's still making? (Then you're looking at
+ *  where it should be: what's made is asked about straight away) */
 export function stillMaking(scene) {
   const r = getRenderer();
   if (!r) return false;
   let busy = false;
   scene.traverseVisible((o) => {
-    if (!busy && drawable(o) && shown(o.material)) busy = (stateOf(r, o) & BUSY) !== 0;
+    if (!busy && drawable(o) && shown(o.material)) busy = (waitsFor(r, o) & BUSY) !== 0;
   });
+  if (busy) pressing(r);
   return busy;
 }
 
 // ---------- first draws, ahead of time ----------
 const seen = new WeakSet(); // things that have been drawn at least once
-const tried = new WeakSet(); // materials that have been drawn with at least once
+const tried = new WeakMap(); // materials that have been drawn with at least once → on what kinds of things
+const used = new WeakSet(); // shaders that have been drawn with at least once
 const asked = new WeakSet(); // things whose shaders we've had made (in the background) for their first draw
 const ASK = 2; // shaders asked for in one go, at most
 const queue = [];
@@ -153,6 +222,38 @@ let madeIn = NaN; // the frame a shader was last made (or first drawn with) in
 let madeAt = -1e9; // ...and when
 const SLOW_MS = 12; // a handful of first draws that takes longer than this had a shader made for it
 const REST_MS = 150; // while nobody's waiting for it, a breather between one of those and the next
+// A shader that's made and asked about still costs the GPU something the first time it's drawn with,
+// and we don't see it: our draw's back in no time, and the picture stands still a moment later. Twenty
+// of those in a row was a tenth of a second of it. So they're counted as well.
+const NEW_A_FRAME = 1; // how many go in one frame, while the phone's away…
+const NEW_ON_SHOW = 2; // …and while it's out
+let newIn = NaN; // the frame the last one went in…
+let newOnes = 0; // …how many that frame's had
+let newAt = -1e9; // …and when
+let chewing = false; // the GPU may still be at it
+const hadEnough = () => madeIn === frameNow() || (newIn === frameNow() && newOnes >= (screens.out() ? NEW_ON_SHOW : NEW_A_FRAME));
+const isUntried = (o, m) => !tried.get(m)?.has(kindOf(o));
+function tryOut(o, m) {
+  if (!tried.has(m)) tried.set(m, new Set());
+  tried.get(m).add(kindOf(o));
+}
+/** `o` has just been drawn: any shader that was the first time for goes on the count. */
+function countNew(r, o) {
+  for (const m of [].concat(o.material)) {
+    if (!m) continue;
+    const props = r.properties.get(m);
+    // (glass you can see both sides of is drawn twice, with a shader for each)
+    const twice = m.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass;
+    for (const p of twice ? props.programs?.values() ?? [] : [props.currentProgram]) {
+      if (!p || used.has(p)) continue;
+      used.add(p);
+      if (newIn !== frameNow()) (newIn = frameNow()), (newOnes = 0);
+      newOnes++;
+      newAt = performance.now();
+      chewing = true;
+    }
+  }
+}
 
 /** What in this scene hasn't been drawn yet. all: the hidden things too (they'll show up later). */
 function unseen(scene, all, out = []) {
@@ -170,11 +271,12 @@ function unseen(scene, all, out = []) {
  * Draw `list` (things in `scene`) once each, a handful at a time, into one pixel of the casino's
  * canvas (the casino paints over it straight after), till `until` (performance.now()). Returns how
  * many it got through. Lit, fogged and clipped exactly as they'll be on screen: same shaders.
+ * rank: how much of a hurry it's in (compile.js), for any shader it finds nobody's asked for.
  */
-function firstDraws(scene, camera, list, from, until) {
+function firstDraws(scene, camera, list, from, until, rank) {
   const r = getRenderer();
   let i = from;
-  if (!r || i >= list.length || madeIn === frameNow()) return i;
+  if (!r || i >= list.length || hadEnough()) return i;
   // the scene's lights, the ones that are really on, are on for it too
   const lights = [];
   const walk = (o) => {
@@ -211,21 +313,21 @@ function firstDraws(scene, camera, list, from, until) {
       let fresh = 0;
       while (i < list.length && batch.length < 4 && skips < list.length - i) {
         const o = list[i];
-        const s = asked.has(o) ? stateOf(r, o) & BUSY : stateOf(r, o);
+        const s = asked.has(o) ? waitsFor(r, o) & BUSY : waitsFor(r, o);
         if (s) {
           // its shader isn't finished (or not started: it's asked for now, in the background):
           // to the back of the line, it's drawn once it's done
-          if (s & NONE && ask.length < ASK) ask.push(o);
+          if (s & NONE && ask.length < (rank >= 3 ? ASK : 1) && roomToMake(rank)) ask.push(o);
           list.splice(i, 1);
           list.push(o);
           skips++;
           continue;
         }
         const mats = [].concat(o.material);
-        const n = mats.filter((m) => !tried.has(m)).length;
+        const n = mats.filter((m) => m && isUntried(o, m)).length;
         if (n && (fresh || n > 1) && batch.length) break;
         fresh += n;
-        mats.forEach((m) => tried.add(m));
+        mats.forEach((m) => m && tryOut(o, m));
         batch.push(o);
         i++;
       }
@@ -263,6 +365,7 @@ function firstDraws(scene, camera, list, from, until) {
         } finally {
           for (let k = undo.length - 1; k >= 0; k--) undo[k]();
         }
+        for (const o of batch) countNew(r, o);
       }
       // a shader was made (or waited for): that's this frame's one, the rest wait for the next
       if ((made?.length ?? 0) > n || performance.now() - t0 > SLOW_MS) {
@@ -270,6 +373,7 @@ function firstDraws(scene, camera, list, from, until) {
         madeAt = performance.now();
         break;
       }
+      if (hadEnough()) break; // (and that's enough shaders it's never drawn with)
     } while (i < list.length && skips < list.length - i && performance.now() < until);
   } catch (err) {
     console.warn('📱 a first draw went wrong', err);
@@ -289,14 +393,23 @@ function firstDraws(scene, camera, list, from, until) {
 
 /**
  * Get a scene drawn once, all of it (the hidden things too), a few milliseconds a frame while the
- * casino's drawn: then its first time on screen costs no more than any other. Resolves when done
- * (or after a while anyway: the casino may not be drawing).
+ * casino's drawn: then its first time on screen costs no more than any other. Resolves when it's all
+ * been drawn, however long the line is (or if the casino hasn't drawn a thing for a good while).
  */
-export function prime(scene, camera) {
+export function prime(scene, camera, rank = LATER) {
   if (!getRenderer()) return Promise.resolve();
   return new Promise((done) => {
-    queue.push({ scene, camera, list: null, i: 0, done });
-    setTimeout(done, 8000);
+    // (what you'll reach for first, the phone itself, goes ahead of the apps)
+    const at = queue.findIndex((j) => j.rank < rank);
+    const job = { scene, camera, list: null, i: 0, done, rank };
+    queue.splice(at < 0 ? queue.length : at, 0, job);
+    const since = performance.now();
+    const look = () => {
+      if (!queue.includes(job)) return;
+      if (performance.now() - Math.max(since, hookAt) > STOPPED_MS) done();
+      else setTimeout(look, 1000);
+    };
+    setTimeout(look, STOPPED_MS);
   });
 }
 /** A scene that's being thrown away before prime() got through it: off the list (drawing it now
@@ -304,18 +417,32 @@ export function prime(scene, camera) {
 export function unprime(scene) {
   for (let k = queue.length - 1; k >= 0; k--) if (queue[k].scene === scene) queue.splice(k, 1)[0].done();
 }
+const STOPPED_MS = 8000; // the casino hasn't drawn for this long: nobody waits for it any more
+let hookAt = -1e9; // when it last did
 frameHooks.push(() => {
+  hookAt = performance.now();
   // (not in the moment you walk in from behind the loading curtain: see world.js walkingIn)
-  if (!queue.length || walkingIn() || performance.now() - madeAt < REST_MS) return;
+  if (!queue.length || walkingIn()) return;
+  if (queue[0].rank < 2 && screens.waiting()) return void leaveLine(queue); // (the app on your screen first)
+  const rank = hurry(queue[0].rank);
+  if (!myTurn(queue, rank) || hookAt - madeAt < REST_MS) return;
+  if (!screens.out()) {
+    // nobody's looking: the GPU gets through the last new shader first, and what's for later has a rest
+    if (rank < 2 && hookAt - newAt < REST_MS) return;
+    if (chewing && !gpuFree()) return;
+  }
+  chewing = false;
   const until = performance.now() + WARM_MS;
   while (queue.length && performance.now() < until) {
     const job = queue[0];
     job.list ??= unseen(job.scene, true);
-    job.i = firstDraws(job.scene, job.camera, job.list, job.i, until);
+    job.i = firstDraws(job.scene, job.camera, job.list, job.i, until, rank);
     if (job.i < job.list.length) break;
     queue.shift();
     job.done();
   }
+  handedOver(getRenderer());
+  if (!queue.length) leaveLine(queue);
 });
 
 // ---------- the screen host: scenes inside the phone's apps ----------
@@ -328,6 +455,7 @@ class ScreenHost {
     this.pool = [];
     this.park = null; // where the spare canvases wait
     this.density = 1; // device pixels per pixel of the phone's screen, as it's shown right now
+    this.outAt = -1e9; // when the phone was last seen in your hand (it says so every frame it is)
     // how big each canvas is on the screen, as the browser tells us once it's laid the page out:
     // asking it in the frame (clientWidth) laid a freshly opened app out there and then
     this.sizes = new WeakMap();
@@ -337,6 +465,10 @@ class ScreenHost {
             for (const it of list) this.sizes.set(it.target, { w: it.contentRect.width, h: it.contentRect.height });
           })
         : null;
+  }
+  /** Is the phone in your hand? */
+  out() {
+    return performance.now() - this.outAt < 500;
   }
   /** A canvas's size on the screen (CSS pixels), 0 × 0 if it's not on show. */
   sizeOf(c) {
@@ -383,12 +515,14 @@ class ScreenHost {
   /**
    * Draw `view` into `canvas` every frame the phone's out. view: { scene, camera, tick?(dt),
    * draw?(renderer, w, h) (draws itself; default: the scene through its camera), scenes?() ([[scene,
-   * camera], …] if it draws more than one), exposure? }
+   * camera], …] if it draws more than one), exposure?, later?() (the things in it that can turn up a
+   * moment after the rest: the first picture doesn't wait for their shaders. Only for a scene whose lights
+   * never change: a light more or less is a new shader for everything) }
    */
   add(view, canvas) {
     const ctx = canvas.getContext('2d');
     const was = this.memo.get(view);
-    this.views.set(view, { canvas, ctx, known: was?.known ?? new WeakSet(), sig: was?.sig ?? '', busy: false, at: -1e9 });
+    this.views.set(view, { canvas, ctx, known: was?.known ?? new WeakSet(), sig: was?.sig ?? '', busy: false, at: -1e9, since: performance.now(), been: false, held: [] });
     // its size in its new spot, once the browser's laid it out (watched afresh: the same canvas can go
     // from one app to the next in one go, and the size it had there isn't the one it has here)
     this.sizes.delete(canvas);
@@ -404,6 +538,32 @@ class ScreenHost {
     this.release(e.canvas);
   }
 
+  /** Is a scene on the screen waiting for its shaders? */
+  waiting() {
+    for (const e of this.views.values()) if (e.busy) return true;
+    return false;
+  }
+  /** Leave out what can turn up later and hasn't got its shaders yet (into `held`: letGo() puts it back).
+   *  false: something that can't be left out is waiting too. */
+  holdBack(pairs, later, held) {
+    const r = getRenderer();
+    const late = new Set();
+    for (const o of later) o?.traverse((x) => late.add(x));
+    let all = true;
+    for (const [scene] of pairs)
+      scene.traverseVisible((o) => {
+        if (!drawable(o) || !shown(o.material) || !(!askedAbout(o) || waitsFor(r, o))) return;
+        if (late.has(o)) held.push(o);
+        else all = false;
+      });
+    for (const o of held) o.visible = false;
+    return all;
+  }
+  letGo(e) {
+    for (const o of e.held) o.visible = true;
+    e.held.length = 0;
+  }
+
   /**
    * Is this view ready to draw? A material it's never had gets compiled in the background first
    * (it keeps its last picture till then: a frame or two), and so does everything after its lights
@@ -412,6 +572,7 @@ class ScreenHost {
    */
   ready(view, e, until) {
     const pairs = view.scenes?.() ?? [[view.scene, view.camera]];
+    const later = view.later?.() ?? null;
     let sig = '';
     let fresh = false;
     const look = (o, m) => {
@@ -435,17 +596,18 @@ class ScreenHost {
       fresh = true;
     }
     if (fresh) {
+      pressing(getRenderer()); // (you're looking at an empty screen: whatever's made is asked about now)
       if (!e.busy) {
         e.busy = true;
         const mats = new Set();
         for (const [scene] of pairs) materialsOf(drawables(scene), mats);
         const { known } = e;
-        Promise.all(pairs.map(([s, c]) => compileQuietly(s, c))).then(() => {
+        Promise.all(pairs.map(([s, c]) => compileQuietly(s, c, { rank: ON_SHOW, later: later ?? [], who: view }))).then(() => {
           for (const m of mats) known.add(m);
           e.busy = false;
         });
       }
-      return false;
+      if (!later || !this.holdBack(pairs, later, e.held)) return false;
     }
     // (a shader the background compile gave up waiting for, still being made: not yet)
     for (const [scene] of pairs) if (stillMaking(scene)) return false;
@@ -453,8 +615,12 @@ class ScreenHost {
     let left = false;
     for (const [scene, camera] of pairs) {
       const list = unseen(scene, false);
-      if (list.length && firstDraws(scene, camera, list, 0, until) < list.length) left = true;
+      if (!list.length) continue;
+      if (!myTurn(view, ON_SHOW)) return false;
+      if (firstDraws(scene, camera, list, 0, until, ON_SHOW) < list.length) left = true;
+      handedOver(getRenderer());
     }
+    if (!left && !e.busy) leaveLine(view);
     return !left;
   }
 
@@ -474,10 +640,13 @@ class ScreenHost {
     for (const [view, e] of this.views) {
       const { canvas } = e;
       if (!canvas.isConnected) {
+        // (the phone's own screen isn't on the page yet, the very first time it comes out: a moment)
+        if (!e.been && performance.now() - e.since < 2000) continue;
         // its app redrew itself without letting go of it: back in the pool it goes (and the scene with it)
         this.drop(view);
         continue;
       }
+      e.been = true;
       const { w: cw, h: ch } = this.sizeOf(canvas);
       if (!cw || !ch) continue;
       // in CSS pixels of the casino's canvas, whole ones (so the renderer's sums come out exact)
@@ -514,6 +683,8 @@ class ScreenHost {
         // one app's scene going wrong mustn't take the phone (or the casino) down with it
         console.warn('📱 an app scene failed to draw', err);
         this.drop(view);
+      } finally {
+        this.letGo(e);
       }
     }
     r.toneMappingExposure = exp;
@@ -652,7 +823,7 @@ export function snapshotAsync(scene, camera, w, h, opts) {
   if (!getRenderer()) return Promise.reject(new Error('no renderer yet'));
   // (compiled as it'll be drawn: into a render target, which changes the shader)
   targets(Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
-  return compileQuietly(scene, camera, { target: rtHDR })
+  return compileQuietly(scene, camera, { target: rtHDR, rank: opts?.quiet ? LATER : 2 })
     .then(() => opts?.quiet && idleSlot())
     .then(() => snapshot(scene, camera, w, h, opts));
 }

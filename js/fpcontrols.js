@@ -7,13 +7,20 @@
 // for one) then hits whatever the crosshair is on, without knowing anything about this file.
 
 import * as THREE from 'three';
+import { canvasRect } from './world.js';
+import { aimAt, aimTag, tentCard } from './paper3d.js';
+import { BODY, pushOut } from './floorplan.js';
 
 const EYE = 6.8;          // eye height (the felt is at -0.42, the carpet at -8)
-const RADIUS = 1.1;       // how wide you are
+const RADIUS = BODY;      // how wide you are
 // (the hall is ~9 units a metre: a brisk stroll and a proper jog, not a museum shuffle)
 const WALK = 24;
 const RUN = 42;
 const LOOK = 0.0022;
+const CELL = 24; // (near(): the floor in squares this big)
+const NOTHING = [];
+const STRIDE = 0.9;       // the furthest you go between two looks at what's in the way (a wall's 2 thick)
+const STUCK = 2.5;        // seconds of getting no closer to the next point of a walk before it's given up on
 
 // what the crosshair can click: a console pinned into a room (.in-3d), or a button in a room's own layer
 const consoleAt = (el) => !!el.closest?.('.in-3d') || !!(el.closest?.('.world-room') && el.closest('button, a, input, select, label'));
@@ -38,7 +45,13 @@ export class FirstPerson {
     this.bob = 0;
     this.locked = false;
     this.blocked = () => false; // set by main.js: something else has the screen
-    this.onPick = () => {};     // (ray, button) a click on the world
+    this.onPick = () => {};     // (ray, button, finger) a click on the world, as the button comes up (finger: a tap)
+    this.onPress = () => false; // (ray, button) …and as it goes down, crosshair or right button only: true, and it's dealt with
+    this.onLetGo = () => {};    // the right button's up again, after an onPress that wanted it (or we lost it: Esc, alt-tab)
+    this.held = false;          // …and it's down
+    this.rightDown = false;     // (the button itself, whatever it was pressed on)
+    this.slow = 1;              // how much of your usual pace you've got (your arms up: brawl.js)
+    this.woozy = null;          // 🥴 what a few drinks do to your feet and your neck (drunk3d.js)
     this.onAim = () => {};      // (ray | null) every frame: what you're looking at
     this.ray = new THREE.Raycaster();
     this.ray.far = 60;
@@ -62,16 +75,10 @@ export class FirstPerson {
       host.appendChild(e);
       return e;
     };
-    this.cross = el('fp-cross');
-    this.label = el('fp-aim');
-    this.hint = el(
-      'fp-hint',
-      // (the full list of keys is the controls card, top right: controls.js)
-      `<b>🖱️ Click to play · or drag to look around</b><span>WASD walk · the rest of the controls are top right</span>`
-    );
+    // (the crosshair, the tag on what you're looking at and the click-to-play card are things in front of
+    // your eyes: paper3d.js. All there is on the page is the stick, for your thumb)
     this.touch = matchMedia('(pointer: coarse)').matches;
     if (this.touch) {
-      this.hint.innerHTML = '<b>👆 Drag to look · stick to walk · tap to bet</b>';
       this.stickEl = el('fp-stick', '<i></i>');
       const knob = this.stickEl.firstChild;
       let id = null;
@@ -90,7 +97,7 @@ export class FirstPerson {
         c = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         this.stickEl.setPointerCapture(id);
         move(e);
-        this.hint.classList.add('gone');
+        this.gotIt();
       });
       this.stickEl.addEventListener('pointermove', (e) => e.pointerId === id && move(e));
       const end = (e) => {
@@ -104,14 +111,21 @@ export class FirstPerson {
     }
   }
 
-  /** What the click-to-play hint says (mouse only): how to get the mouse back, whatever just happened. */
+  /** You've got the hang of it (no mouse to grab on this one): that card can go. */
+  gotIt() {
+    if (this.got) return;
+    this.got = true;
+    this.setHint();
+  }
+
+  /** What the click-to-play card says: how to get the mouse back, whatever just happened. */
   setHint() {
-    if (this.touch) return;
-    const b = this.hint.querySelector('b');
-    if (this.noLock) b.textContent = '🖱️ Drag to look around';
-    else if (this.lockFails) b.textContent = '🖱️ Click again to grab the mouse · or drag to look';
-    else b.textContent = this.played ? '🖱️ Click to look around' : '🖱️ Click to play · or drag to look around';
-    this.hint.classList.toggle('mini', !!this.played);
+    if (this.got) return tentCard(null);
+    if (this.touch) return tentCard('👆 Drag to look', 'stick to walk · tap to bet');
+    if (this.noLock) tentCard('🖱️ Drag to look around', 'WASD walk · Tab: watch · T: phone');
+    else if (this.lockFails) tentCard('🖱️ Click again', 'to grab the mouse · or drag to look');
+    else if (this.played) tentCard('🖱️ Click to look around');
+    else tentCard('🖱️ Click to play', 'WASD walk · Tab: watch · T: phone');
   }
 
   /** Something else has the screen (the phone, a dialog…): let go of the mouse now, not next frame.
@@ -122,9 +136,27 @@ export class FirstPerson {
       this.releasing = true; // (that's us letting go, not you pressing Esc)
       document.exitPointerLock?.();
     }
-    if (b) this.setHover(null);
+    if (b) this.setHover(null), this.letGo();
     document.body.classList.toggle('fp-blocked', b);
     return b;
+  }
+
+  /** The right button goes down: does anybody want it? */
+  hold(ray) {
+    if (this.held || this.blocked() || this.handBusy?.()) return false;
+    return (this.held = !!this.onPress(ray, 2));
+  }
+  /** It went down on something else (your phone, now back in your pocket), and it still is: does anybody want it now? */
+  stillHolding() {
+    if (!this.rightDown) return false;
+    const r = this.dom.getBoundingClientRect();
+    return this.hold(this.rayAt(r.left + r.width / 2, r.top + r.height / 2));
+  }
+  /** …and it's up again. However that happened: it never sticks. */
+  letGo() {
+    if (!this.held) return;
+    this.held = false;
+    this.onLetGo();
   }
 
   /** The console button under the crosshair lights up, the way it would under a free mouse
@@ -154,8 +186,7 @@ export class FirstPerson {
   setLabel(html) {
     if (this.labelHtml === html) return;
     this.labelHtml = html;
-    this.label.innerHTML = html || '';
-    this.label.classList.toggle('on', !!html);
+    aimTag(html || '');
   }
 
   // ---------- keys ----------
@@ -186,11 +217,13 @@ export class FirstPerson {
       document.body.classList.toggle('fp-locked', this.locked);
       asked = null;
       if (this.locked) {
+        aimAt(null);
         this.lockFails = 0;
         this.played = true;
       } else {
         this.keys.clear();
         down = null;
+        this.letGo();
         this.setHover(null);
         this.unlockedAt = performance.now(); // (so the Esc that did it isn't also an Esc for the game)
         // You let go of it: that was Esc (the browser keeps that key to itself), and Esc means "get me
@@ -227,8 +260,16 @@ export class FirstPerson {
     };
     dom.addEventListener('pointercancel', drop);
     dom.addEventListener('lostpointercapture', (e) => !this.locked && down?.id === e.pointerId && !down.grab && drop());
-    addEventListener('blur', drop);
-    document.addEventListener('visibilitychange', () => document.hidden && drop());
+    addEventListener('blur', () => (drop(), (this.rightDown = false), this.letGo()));
+    document.addEventListener('visibilitychange', () => document.hidden && (drop(), this.letGo()));
+    for (const type of ['pointerdown', 'mousedown']) addEventListener(type, (e) => e.button === 2 && (this.rightDown = true), true);
+    for (const type of ['pointerup', 'mouseup', 'pointercancel']) addEventListener(type, (e) => (type === 'pointercancel' || e.button === 2) && (this.rightDown = false), true);
+    // the right button let go of, wherever that was and whatever else is held down with it (a second
+    // button going up or down is only a mouse event: pointerup waits for the last one)
+    for (const type of ['pointerup', 'mouseup', 'pointercancel']) addEventListener(type, (e) => (type === 'pointercancel' || e.button === 2) && this.letGo(), true);
+    for (const type of ['mousemove', 'mousedown']) addEventListener(type, (e) => this.held && !(e.buttons & 2) && this.letGo(), true);
+    // …and it's never a menu, wherever in the casino you press it (bar a box you type in)
+    addEventListener('contextmenu', (e) => !e.target.closest?.('input, textarea, [contenteditable]') && e.preventDefault());
     document.addEventListener('mousemove', (e) => {
       if (!this.locked) return;
       // (a game that wants the mouse for itself, pong's throwing hand: it listens for this one itself)
@@ -248,6 +289,8 @@ export class FirstPerson {
           e.stopImmediatePropagation();
           if (type === 'contextmenu') return e.preventDefault();
           const r = dom.getBoundingClientRect();
+          // the right button: up go your arms, whatever's under the crosshair (bar your own chips on the felt)
+          if ((type === 'pointerdown' || type === 'mousedown') && e.button === 2 && (this.held || this.hold(this.rayAt(r.left + r.width / 2, r.top + r.height / 2)))) return;
           // a room's console (DOM, pinned into the 3D room) under the crosshair gets the click
           // (or a room's own pop-up, like Dragon Rush's buy menu: its buttons)
           const under = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -274,10 +317,22 @@ export class FirstPerson {
     }
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    // Grabbed, a click that isn't on anything is a punch, and that's as the button goes down. (With the
+    // other button held there's no pointerdown for it, only a mousedown: so both, but once each)
+    let pressed = -1;
+    const press = (e) => this.locked && e.button === 0 && !this.blocked() && !this.handBusy?.() && !!this.onPress(this.rayAt(e.clientX, e.clientY), 0);
+    dom.addEventListener('mousedown', (e) => {
+      const twice = pressed === e.button;
+      pressed = -1;
+      if (!twice && press(e)) down = null;
+    });
     dom.addEventListener('pointerdown', (e) => {
       document.activeElement?.blur?.();
       if (this.syncBlocked()) return;
-      down = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId, moved: 0, button: e.button, type: e.pointerType };
+      pressed = e.button;
+      if (press(e)) return void (down = null);
+      if (!this.locked && e.pointerType === 'mouse' && e.button === 2) this.hold(this.rayAt(e.clientX, e.clientY));
+      down = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, id: e.pointerId, moved: 0, button: e.button, type: e.pointerType, held: this.held };
       try {
         if (!this.locked) dom.setPointerCapture(e.pointerId); // keep turning when the drag leaves the canvas
       } catch {}
@@ -316,9 +371,8 @@ export class FirstPerson {
       if (!this.locked) {
         this.mouse = { x: e.clientX, y: e.clientY };
         // with a free mouse the label for what you point at follows it
-        const r = dom.getBoundingClientRect();
-        this.label.style.setProperty('--mx', e.clientX - r.left + 'px');
-        this.label.style.setProperty('--my', e.clientY - r.top + 'px');
+        const r = canvasRect(dom);
+        aimAt([((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2]);
       }
       // dragging always looks around too (with a mouse, a touch, or wherever the mouse can't be grabbed)
       if (!down || this.locked || e.pointerId !== down.id) return;
@@ -330,18 +384,20 @@ export class FirstPerson {
       down.ly = e.clientY;
       down.moved += Math.abs(dx) + Math.abs(dy);
       this.turn(dx * 0.006, dy * 0.006);
-      if (this.touch || this.noLock) this.hint.classList.add('gone');
+      if (this.touch || this.noLock) this.gotIt();
     });
     dom.addEventListener('pointerleave', () => (this.mouse = null));
     dom.addEventListener('pointerup', (e) => {
       const d = down;
       down = null;
+      pressed = -1;
       if (!d || d.moved > 10 || this.blocked()) return;
       // the click that grabbed the mouse (or tried to) isn't a bet
       if (d.grab) return;
       if (this.handBusy?.()) return; // (it's the game's click: a throw, not something in the hall)
       this.rayAt(e.clientX, e.clientY);
-      this.onPick(this.ray, e.button);
+      if (e.button === 2 && d.held) return; // (that was your arms up, not your chips back)
+      this.onPick(this.ray, e.button, d.type !== 'mouse');
     });
   }
 
@@ -369,46 +425,86 @@ export class FirstPerson {
 
   /** Bounce back a few steps (a door that wouldn't let you in). */
   pushBack(dist = 5) {
-    const f = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    this.pos.addScaledVector(f, -dist);
+    this.go(Math.sin(this.yaw) * dist, Math.cos(this.yaw) * dist);
     this.vel.set(0, 0, 0);
-    this.collide();
   }
 
-  collide() {
-    const p = this.pos;
-    for (let pass = 0; pass < 2; pass++) {
-      for (const c of this.extra ? [...this.colliders, ...this.extra()] : this.colliders) {
-        if (c.circle) {
-          const [x, z, r] = c.circle;
-          const dx = p.x - x;
-          const dz = p.z - z;
-          const d = Math.hypot(dx, dz);
-          const min = r + RADIUS;
-          if (d < min && d > 1e-6) {
-            p.x = x + (dx / d) * min;
-            p.z = z + (dz / d) * min;
+  /** Shoved: a step back, and you feel it. from: who did it ({ x, z }; nobody: from the front). */
+  shove(dist = 2.5, from = null) {
+    if (this.frozen || this.route) return;
+    let x = Math.sin(this.yaw), z = Math.cos(this.yaw);
+    const dx = from ? this.pos.x - from.x : 0, dz = from ? this.pos.z - from.z : 0, d = Math.hypot(dx, dz);
+    if (d > 0.01) (x = dx / d), (z = dz / d);
+    this.vel.x += x * dist * 8; // (it's gone again in an eighth of a second: update())
+    this.vel.z += z * dist * 8;
+  }
+
+  /** Walk this far, bumping into things: a stride at a time, so a slow frame never takes you through a wall. */
+  go(dx, dz) {
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / STRIDE));
+    const extra = this.extra?.() ?? NOTHING;
+    for (let i = 0; i < n; i++) {
+      this.pos.x += dx / n;
+      this.pos.z += dz / n;
+      this.collide(extra);
+    }
+  }
+
+  /**
+   * You're being walked somewhere, and your keys can't stop it (the producers have you by the elbow).
+   * It always gets you there: if you get stuck on the way, or the way runs out too soon, or something
+   * sits you down before you've arrived, you're put there instead.
+   * @param id     where to (so whoever sent for you can call it off)
+   * @param there  () => true once you've arrived
+   * @param land   () => puts your feet there
+   */
+  escort(route, { id, there, land }) {
+    this.route = route;
+    this.routeLock = true;
+    this.led = { route, id, there, land };
+  }
+  /** Whoever's walking you (null: nobody, or it's a walk of your own by now). */
+  escorted() {
+    return this.led && this.routeLock && this.route === this.led.route ? this.led : null;
+  }
+  /** The walk's over, however it went (and if you were being walked, you're there). */
+  endRoute() {
+    const led = this.escorted();
+    this.route = null;
+    this.routeLock = false;
+    this.led = null;
+    if (!led || led.there()) return;
+    led.land();
+    this.vel.set(0, 0, 0);
+  }
+
+  /** What's near enough to walk into. There's a thousand things standing on a floor this size, so
+   *  they're filed by where they are (again, if there's more of them than there was). */
+  near(x, z) {
+    const all = this.colliders;
+    if (this.filed !== all.length) {
+      this.filed = all.length;
+      this.cells = new Map();
+      for (const c of all) {
+        const [cx, cz, hw, hd] = c.circle ? [c.circle[0], c.circle[1], c.circle[2], c.circle[2]] : c.rect;
+        const M = RADIUS + 3; // (you never get further than this in a frame)
+        for (let i = Math.floor((cx - hw - M) / CELL); i <= Math.floor((cx + hw + M) / CELL); i++)
+          for (let j = Math.floor((cz - hd - M) / CELL); j <= Math.floor((cz + hd + M) / CELL); j++) {
+            const k = i * 4096 + j;
+            const at = this.cells.get(k);
+            if (at) at.push(c);
+            else this.cells.set(k, [c]);
           }
-        } else if (c.rect) {
-          // a rounded rectangle: push out from the nearest point of its inner rectangle
-          const [cx, cz, hw, hd, cr] = c.rect;
-          const ix = hw - cr;
-          const iz = hd - cr;
-          const qx = THREE.MathUtils.clamp(p.x - cx, -ix, ix);
-          const qz = THREE.MathUtils.clamp(p.z - cz, -iz, iz);
-          const dx = p.x - cx - qx;
-          const dz = p.z - cz - qz;
-          const d = Math.hypot(dx, dz);
-          const min = cr + RADIUS;
-          if (d < min) {
-            if (d > 1e-6) {
-              p.x = cx + qx + (dx / d) * min;
-              p.z = cz + qz + (dz / d) * min;
-            } else p.z = cz + hd + RADIUS; // dead centre: out the front
-          }
-        }
       }
     }
+    return this.cells.get(Math.floor(x / CELL) * 4096 + Math.floor(z / CELL)) ?? NOTHING;
+  }
+
+  collide(extra = this.extra?.() ?? NOTHING) {
+    const p = this.pos;
+    // (what comes and goes, the rooms' things, a rope; then what's standing in the hall; twice. The
+    // walls are the hall's, and they have the last word: a stool never leaves you standing in one)
+    for (let pass = 0; pass < 4; pass++) pushOut(p, pass % 2 ? this.near(p.x, p.z) : extra);
     const d = Math.hypot(p.x, p.z);
     if (this.bounds && d > this.bounds) {
       p.x *= this.bounds / d;
@@ -418,19 +514,24 @@ export class FirstPerson {
 
   place() {
     const moving = Math.min(1, this.vel.length() / WALK);
-    this.camera.position.set(this.pos.x, EYE + Math.sin(this.bob * 2) * 0.09 * moving, this.pos.z);
+    this.camera.position.set(this.pos.x, EYE + Math.sin(this.bob * 2) * 0.09 * moving * (this.woozy?.bounce ?? 1), this.pos.z);
     this.camera.rotation.set(this.pitch, this.yaw, Math.sin(this.bob) * 0.006 * moving);
+    const v = this.woozy?.view;
+    if (!v) return;
+    this.camera.position.y += v.y;
+    this.camera.rotation.set(this.pitch + v.pitch, this.yaw + v.yaw, this.camera.rotation.z + v.roll);
   }
 
   update(dt) {
     const blocked = this.syncBlocked();
+    this.woozy?.begin(dt, blocked);
 
     const k = this.keys;
     let fx = 0;
     let fz = 0;
     if (!blocked && this.frozen) {
       // sat at a game (world.js): no walking off, and the arrows are the game's; Q / E turn your head
-      this.route = null;
+      if (this.route) this.endRoute();
       this.yaw += ((k.has('KeyQ') ? 1 : 0) - (k.has('KeyE') ? 1 : 0)) * 1.6 * dt;
     } else if (!blocked) {
       if (k.has('KeyW') || k.has('ArrowUp')) fz += 1;
@@ -449,6 +550,7 @@ export class FirstPerson {
     // walking somewhere by itself (the Map): head for the next point, turning to face the way
     let auto = false;
     let toward = null; // (walking by itself: straight at the next point, so it can never orbit it)
+    let left = Infinity; // …and how far that is
     if (this.route?.length && !blocked && !this.frozen) {
       const p = this.route[0];
       const dx = p.x - this.pos.x;
@@ -458,11 +560,12 @@ export class FirstPerson {
       if (this.routeAt !== p) (this.routeAt = p), (this.routeBest = dist), (this.routeT = 0);
       else if (dist < this.routeBest - 0.5) (this.routeBest = dist), (this.routeT = 0);
       else this.routeT += dt;
-      if (dist < 2.5 || this.routeT > 2.5) {
+      const stuck = this.routeT > STUCK;
+      if (stuck && this.escorted()) this.endRoute(); // (your keys are dead till you're there: no trying the rest one by one)
+      else if (dist < 2.5 || stuck) {
         this.route.shift();
         if (!this.route.length) {
-          this.route = null;
-          this.routeLock = false;
+          this.endRoute();
           this.onArrive?.();
         }
       } else {
@@ -476,8 +579,10 @@ export class FirstPerson {
         // the feet go where you're going, the head catches up: steering by the head's yaw at a jog makes a
         // turning circle wider than the point you're after, and round and round you go. Ease in at the end
         const last = this.route.length === 1;
-        const sp = last ? Math.min(RUN, Math.max(WALK * 0.4, dist * 3)) : RUN;
+        const run = RUN * (this.pace?.() ?? 1); // (👟 worldcards.js)
+        const sp = last ? Math.min(run, Math.max(WALK * 0.4, dist * 3)) : run;
         toward = new THREE.Vector3((dx / dist) * sp, 0, (dz / dist) * sp);
+        left = dist;
       }
     }
     const len = Math.hypot(fx, fz);
@@ -485,17 +590,18 @@ export class FirstPerson {
       fx /= len;
       fz /= len;
     }
-    if (len > 0.05 && this.touch) this.hint.classList.add('gone');
-    const speed = auto || k.has('ShiftLeft') || k.has('ShiftRight') ? RUN : WALK;
+    if (len > 0.05 && this.touch) this.gotIt();
+    const speed = (auto || (this.slow === 1 && (k.has('ShiftLeft') || k.has('ShiftRight'))) ? RUN : WALK) * (auto ? 1 : this.slow) * (this.pace?.() ?? 1);
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     // forward is -z when yaw is 0
     const want = toward ?? new THREE.Vector3((-sin * fz + cos * fx) * speed, 0, (-cos * fz - sin * fx) * speed);
+    this.woozy?.steer(want, dt, left); // (…more or less where you meant to go)
     // ease into it and glide to a stop, the same at 30 fps or 144
-    this.vel.lerp(want, 1 - Math.exp(-dt * (toward ? 10 : len > 0.05 ? 7 : 9)));
-    this.pos.addScaledVector(this.vel, dt);
-    this.collide();
-    this.bob += this.vel.length() * dt * 0.26; // (about two steps a second walking: faster feet, not a faster wobble)
+    this.vel.lerp(want, 1 - Math.exp(-dt * (toward ? 10 : len > 0.05 ? 7 : 9 * (this.woozy?.brakes ?? 1))));
+    this.go(this.vel.x * dt, this.vel.z * dt);
+    this.bob += this.vel.length() * dt * 0.26 * (this.woozy?.stride ?? 1); // (about two steps a second walking: faster feet, not a faster wobble)
+    this.woozy?.look(dt);
     this.place();
 
     // what you're looking at: the crosshair when grabbed, the mouse when free, nothing on touch
