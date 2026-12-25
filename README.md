@@ -31,6 +31,7 @@ A full 3D European roulette table, lovingly over-engineered with Three.js, WebAu
 ### 🏛️ A casino the size of a casino
 - Your roulette table stands under a **dome**, in a rotunda on eight marble columns, below a chandelier the size of a house. Round it an **atrium two floors high**, with a gallery full of people looking down at your losses.
 - **Four pits** and the craps tables, over three hundred slot machines in two great fields, an **island bar** in the middle, a lounge with a live trio, the cashier's cage, a car you could win, a golden goat, and glass doors out to **the Strip at night**.
+- **⛲ The fountain**, on the marble avenue between those doors and your table: black marble and brass, two bowls spilling into a basin, eight jets, koi, everybody's lucky chips on a mosaic floor, and another golden goat on top of it all. The water bends what's under it and throws a net of light over the bottom, the columns and the stone round it, and you see the casino (and yourself) upside down in both. Toss a chip in for luck: it costs a dollar, and it pays nothing. That's what a wish is.
 - Hundreds of guests, in at the tables, on the stools, along the rail. Some are on their way somewhere, and step aside for you.
 - Marble avenues lead from your table to every room's portal, and its name's up on the gallery. Hold `Shift` and none of them is more than about ten seconds away.
 
@@ -48,6 +49,7 @@ A full 3D European roulette table, lovingly over-engineered with Three.js, WebAu
 ### 🪙 Chips with *physics energy*
 - Your balance lives in a **chip rack** as real stacks of chips, a stack of every colour side by side like a real player's rack: a few small ones kept back as change, the rest in big ones. Click a stack to pick your weapon.
 - Every bet **throws chips** from your rack onto the table in a spinning arc.
+- Big bets get **bigger chips** ($5k, $25k, $100k… every one a colour of its own) in a few low piles side by side, here and at blackjack: it looks like the money it is, and it never stands in front of your cards.
 - Winnings rain in from the wheel, then fly home to you. Losing chips get swept off to the house. Rest in peace, little guys.
 
 ### 🎯 Every bet in the book
@@ -248,7 +250,7 @@ Drink the $5 water to feel fine, or put your sunglasses on and go back to the ca
 ### 📱 YOUR PHONE
 Press `T` (as in telephone; `P` works too), or tap **📱**: your hand goes to your pocket, a **3D phone** comes up in it, right there in the casino, and the screen wakes up: the room carries on round you (no dimming, no pause). They're your own hands, in your own sleeves: the left one holds it, your right index finger taps it. When somebody texts, it buzzes in your pocket. Its screen is fully clickable, and everything lives on it: the map, the bank, your style, the store, your goals, the settings and the roadmap. `T` again, `Esc` or a tap anywhere past the phone puts it away, and so does trouble: throw a punch (`V`) or hold the right button to block, and it's back in your pocket first. It works **mid-game** too: the wheel, the reels and the goats keep going while you text, the bull, beer pong and the heist wait for you. It's drawn by the casino's own renderer and built while you're not looking, so taking it out never stutters.
 
-- **🗺️ Map**: the whole casino floor as a little **3D diorama**, laid out like the real one: the slot fields, the pits, the rotunda's columns, the island bar and the doors to the Strip where they really stand, your roulette table with its wheel spinning, Dave hanging around, and every room off the hall on a glowing pad outside its archway (🐉 Dragon Rush, 🃏 Blackjack, 🍺 Beer Pong, 🐂 Ol' Payout, the 📺 studio, the 🛎️ hotel, 🚫 Staff Only and the 🍽️ kitchen; closed ones have their velvet rope up). **You** are on it where you really are, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail (the way you'll really walk it), then the phone goes away and off you go.
+- **🗺️ Map**: the whole casino floor as a little **3D diorama**, laid out like the real one: the slot fields, the pits, the rotunda's columns, the island bar, the fountain and the doors to the Strip where they really stand, your roulette table with its wheel spinning, Dave hanging around, and every room off the hall on a glowing pad outside its archway (🐉 Dragon Rush, 🃏 Blackjack, 🍺 Beer Pong, 🐂 Ol' Payout, the 📺 studio, the 🛎️ hotel, 🚫 Staff Only and the 🍽️ kitchen; closed ones have their velvet rope up). **You** are on it where you really are, as your own character, with a bouncing arrow over your head. It swoops in from above, drifts, and you can drag it to look around. Tap a room and a beam of light marks it; hit **Go ➜** and you walk there along a glowing trail (the way you'll really walk it), then the phone goes away and off you go.
 - **🏦 Bank**: your casino chips and your wallet, cashing out, and adding fake funds (below).
 
 - **💬 Messages**: your whole conversation with Dave, and a proper phone **text tone** every time he writes. Reply with one tap and watch his **mood** (🥰 → 😐 → 😤): be nice and he sends you a drink (or, once in a blue moon, some of your money back). Ask "who is this?" and he floods you with *ITS DAVE*. Be mean enough and he texts **"omw 😤"**, closes your phone, storms over to wherever you are **red-faced with steam coming out of his ears**, takes your chips "as interest" or pours his beer over the table (it's sticky now), and refuses to leave until you say **"Sorry, Dave 🥺"** (to his face: `1`, or by text). Leave him on read and he notices.
@@ -281,7 +283,7 @@ On your phone, Style, Store and Goals open with your 3D character on a spotlit t
 
 - **👤 Style**: walks you to the boutique, and changes you between your four saved looks wherever you are.
 - **🛍️ Store**: the things you don't wear: phone cases, wallpapers, ringtones, win styles, selfie emotes, hotel rooms, betting systems and the chicken. Tap anything to try it before you buy.
-- **⚙️ Settings**: sound, music, Dave's text banners, and **reduce motion** (no screen shake, drunken stumbling, double vision or head-bob; the warm colours and the woolly sound stay).
+- **⚙️ Settings**: sound, music, Dave's text banners, and **reduce motion** (no screen shake, drunken stumbling, double vision or head-bob; the warm colours and the woolly sound stay). And **🎚️ Graphics**: how much of the fancy light you get (the glow round the neon and the bulbs, the shade where things meet the floor). **Auto** watches your frames and turns it down if your computer can't keep up; **High**, **Medium** and **Low** are up to you, and remembered.
 
 ### 🃏 BLACKJACK
 Open the **🗺️ Map** on your phone and walk to **🃏 Blackjack** for a 3D blackjack room, dealt by a very smug dealer in a tux (built with the same character creator as you). Six decks, **blackjack pays 3 to 2**, the dealer **stands on all 17s**, double down on any two cards, split once, and insurance when the dealer shows an ace ("insurance against *what*, exactly?").
@@ -471,6 +473,7 @@ It's a static site. [vercel.json](vercel.json) tells Vercel to serve the folder 
 | **Click a chip stack** in your rack, `1`–`6` or **scroll** | Choose your chip value |
 | The buttons on the table, or `Z` `C` `R` `X` | Undo / Clear / Rebet / ×2 |
 | **☢️ ALL IN** (or `G`), then a spot | Bet everything. EVERYTHING. |
+| ⛲ At the fountain: **click** the water, or `F` | Toss in a chip for luck, where you're looking. $1, and you never see it again |
 | Walk through a **neon archway**, or click a slot machine | Blackjack, Ol' Payout, Beer Pong, Dragon Rush, the 🏁 Goat Derby out back, the 🕹️ Arcade (a neon room off the west wall), the 🍾 VIP lounge. They're real rooms off the floor: no doors, no loading, you see in from the hall |
 | In a room: `W` `A` `S` `D` (`Shift` to run), **drag** or `Q` `E` to look | Walk round it. Its controls are consoles in the room |
 | Walk up to **any free stool** at 🃏 blackjack (somebody on the one you want? `V` changes that), the 🐉 Dragon Rush stool, **your end of the 🍺 pong table** or an **🕹️ arcade cabinet** (the one you're looking at), then **click it** or press `F` (or press `F` anywhere in the room: you walk up to the nearest free one and sit) | Sit down / step up: you play from your own eyes, the controls built into the table rail, the machine's button deck or a stand beside you. The mouse stays grabbed: it turns your head, and the crosshair clicks the buttons (the one it's on lights up). `F` (or `Esc`) again gets you up; after `Esc`, one click grabs the mouse again |
@@ -522,7 +525,8 @@ js/paper3d.js         everything the casino has to tell you, as things: slips of
 js/watch3d.js         the watch on your left wrist: your chips, your level, how many you've had
 js/fixtures3d.js      brass plates on the tables, your coaster, the ticker along the gallery, the casino's name in lights over it
 js/drinksapp.js       the 🍸 Drinks app: what you've had, water, your tab, the menu
-js/layout.js          the betting layout on the felt: where every bet is, and which one you're aiming at
+js/layout.js          the betting layout on the felt: where every bet is, which one you're aiming at, and how its chips stand on it (check: scripts/check-chips.mjs)
+js/chips.js           🪙 every kind of chip from $1 to $500T, and how any amount becomes a few low piles of them: roulette and blackjack both (check: scripts/check-chips.mjs)
 js/table3d.js         the table up close: chips on the felt, your rack, the table's buttons, flying chips
 js/world.js           one casino: every room drawn into the hall by one renderer, the seat you glide into, stools; every room built and its shaders (shadows too) compiled behind the loading curtain, what the curtain could not wait for done as you come up to each room, and the rest of the hall in quiet moments after
 js/you3d.js           your own body under the camera: walks when you walk, sits when you sit, hands on the rail when there's one in front of you
@@ -532,6 +536,8 @@ js/brawl.js           💥 the bar fight: punching, blocking, the golden gun and
 js/secret3d.js        what's in that hidden room: the gun's marble stand, its name in gold, and the two who owned it before you
 js/hall3d.js          the hall: walls, portals and the rooms' shells (the kitchen's counters and range, the garage's cars), the 🍾 VIP lounge; the table-games pit (tables, hoods, croupier and dealers, the pit boss), the side pits and craps, slot-bank end caps with progressive meters, the cage, the island bar, the lounge and its stage, the car you could win
 js/atrium3d.js        🏛️ the middle of the casino: the atrium two floors high, its gallery, the rotunda, the dome and the chandelier over your table; the low coffered ceiling round it
+js/water3d.js         ⛲ the fountain: its stone and brass, the water (waves, what's under it, the net of light they throw on the bottom and round about), the falls and jets, its sound, and a chip for luck
+js/reflect3d.js       🪞 the casino's one mirror: the fountain's water and the black stone round it take turns in it, half size, a picture every other frame (one a frame while you're on the move, or somebody's walking on the stone) and none when they're out of sight; the boutique's mirror takes its pictures the same way
 js/strolls.js         🚶 how the guests on their rounds get about: keeping right, giving way, never through anybody (check: scripts/check-strolls.mjs)
 js/gaze.js            👀 everybody who looks round when the lights go down for you, each in their own time, and claps for your card
 js/strip3d.js         🌃 the front doors, and the Strip outside them at night: canopy, traffic, towers, the big wheel
@@ -540,6 +546,8 @@ js/floorplan.js       where everything on the casino floor stands (every archway
 js/decor3d.js         the casino's furnishings: carpet, panelling, damask, coffers, brass, stone, chandeliers, chairs, tables, hoods, columns, merged into a few draws; makes the photographed finishes and lights the casino's reflection map with the HDRI
 js/scans.js           the casino's photographs and its light (assets/textures, assets/env), fetched and decoded before the rest of the game has loaded
 js/roomkit.js         what the rooms off the hall share: the hall's finishes at a room's own scale, and its real furniture merged into a room's few draws
+js/shadows3d.js       🌗 soft shadows with a direction: the one light over the floor and its two pictures (what never moves, drawn once; what moves near you, every frame), softer the higher up whatever's in the way is; the rooms' lamps get the same edge. `casino.fxLight.shadows(false)` in the console turns them off
+js/shafts3d.js        🔦 light you can see in the air: shafts out of the dome, cones under the chandeliers and the rooms' lamps, the spots on the stage, the lounge and the show, and a little smoke low over the floor by the bar. `casino.fxLight.fog(false)` turns it off, `casino.fxLight.state()` says how much of both you're getting (and `there`, how far the hall's has come up: it fades in once you're through the curtain)
 js/furniture3d.js     the casino's real furniture: crystal chandeliers, the slot cabinets, leather-and-brass bar stools (assets/props/hall-props.glb), every kind one instanced draw, brought in behind the curtain
 js/room3d.js          every room in first person: walking about, the way out, the room's panels pinned into it in 3D
 js/ballphysics.js     the ball: simulated up front with real collisions, then played back; always lands on the number that gets paid
@@ -549,7 +557,9 @@ js/fx.js              WIN / MEGA WIN / JACKPOT! celebrations and YOU DIED: when,
 js/drinks.js          the waiter (never stops at your table): his lines, the 2D one
 js/waiter3d.js        the waiter on the casino floor, in 3D: his rounds, and bringing what you order; drinks flying into your hand
 js/booze.js           what you've had, how far gone you are, and the consequences
-js/drunk3d.js         🥴 being drunk, in the 3D world: your eyes (one full-screen pass, only while you've had some), your feet, your hands, and what everybody says about it
+js/picture3d.js       📸 what the casino's frame goes through before you see it: a soft glow round everything that shines (and nothing that doesn't), a bit of dark in the corners, under the furniture and round everything that stands on the floor, your drunk eyes last; one chain, one copy
+js/quality.js         🎚️ how much of the fancy light your computer gets: the Graphics setting, and the dial that turns itself down when the frames can't keep up (check: scripts/check-quality.mjs)
+js/drunk3d.js         🥴 being drunk, in the 3D world: your eyes (one full-screen pass, only while you've had some, the last of picture3d.js), your feet, your hands, and what everybody says about it
 js/drunk-math.js      …its numbers: how far gone, the walk that wanders and corrects itself, the reeling (check: scripts/check-drunk.mjs)
 js/vip.js             the drinks menu in your hands, your booth in the VIP lounge (you sit on its sofa; the lounge's walls and bar: hall3d.js), the DJ's slip, the bottle girls and Dave, in 3D
 js/vipscreen.js       📺 the big screen over the lounge's bar: YouTube's player under the canvas, lined up with a hole in it
@@ -569,6 +579,7 @@ js/phone3d.js         the 3D handset (CSS3D screen): out of your pocket and into
 js/screen3d.js        3D on the phone's screen (the apps' scenes) and pictures of 3D things, all with the casino's one renderer; shaders compiled and first draws done ahead, one new shader at a time (an app opened before its own are in shows what's ready, the rest a moment later)
 js/bake3d.js          fewer draw calls: a model of many little meshes becomes one mesh per material, its parts still moving (they're its bones)
 js/compile.js         shaders compiled in the background and never waited for in a frame, the one line everybody getting something ready for the GPU stands in, how many shaders are in the making at once (check: scripts/check-compile.mjs), and whoever's thrown away meanwhile waits for them to finish first
+js/surface3d.js       what things are made of, close up: light in skin and through ears and fingers, a thin edge of the light behind people, goats, chips, bottles and gold, soft wear that never repeats in leather, marble, brass, wood, carpet and velvet, and the one clay every chip is made of; all in three.js's own standard shader
 js/courier.js         Marco the food courier, in through the kitchen with your order, to wherever you are
 js/tablelife.js       Grandma, being on fire, and the UFO: life around the roulette table
 js/happenings.js      the PA ding-dong: fire drills, DJ Mild Sauce, blackouts, happy hour, the pigeon
@@ -621,7 +632,7 @@ js/events.js          a tiny event bus (spins, drinks, selfies…) the goals lis
 js/trophies3d.js      the 3D trophies and the shelves behind your character
 js/blackjack.js       BLACKJACK: the rules, the chips, the dealer's opinions
 js/blackjack3d.js     the 3D blackjack room: table, shoe, cards, chips, the smug dealer
-js/felt.js            where every card, bet and pay-out lies on that table, from any stool, one hand or three
+js/felt.js            where every card, bet and pay-out lies on that table, from any stool, one hand or three, with a phone held up too, and how high chips can stand there without hiding a card of yours (check: scripts/check-felt.mjs)
 js/perks3d.js         the high-roller velvet ropes and felt, and the inflatable whale
 js/ads.js             the totally real sponsors on a TV trolley ($100 for the broke)
 js/slots.js           DRAGON RUSH WIN BIG: tumbles, markers, free spins, buy bonus, autoplay

@@ -18,7 +18,7 @@ import { screens, compileQuietly, prime } from './screen3d.js';
 import { rig, unrig } from './bake3d.js';
 import {
   HALL, ATRIUM, ATRIUM_COLUMN, ROTUNDA, ENTRANCE, atriumColumns, rotundaColumns, BANKS, CAROUSELS, MACHINE, bankXZ, bankHalf, ROULETTE, TABLES, KIDNEY, PIT, SIDE_PITS,
-  CRAPS, CAGE, CAGE_FACE, BAR, LOUNGE, STAGE, SOFAS, SOFA, PRIZE, STATUE, BELL_DESK, PALMS, DOOR_W, DOORS, VIP_ROOM,
+  CRAPS, CAGE, CAGE_FACE, BAR, LOUNGE, STAGE, SOFAS, SOFA, PRIZE, STATUE, FOUNTAIN, BELL_DESK, PALMS, DOOR_W, DOORS, VIP_ROOM,
 } from './floorplan.js';
 
 // the hall, turned a quarter so its long side runs up the phone: east (Dragon Rush) at the top,
@@ -824,7 +824,7 @@ export class CasinoMap {
     block(solid, 0x1a0b12, (BAR.x0 + BAR.x1) / 2, BAR.z, BAR.x1 - BAR.x0 - 8, BAR.deep * 2 - 8, 0.02, 0.24);
     block(shiny, 0x40e0ff, (BAR.x0 + BAR.x1) / 2, BAR.z, BAR.x1 - BAR.x0 - 22, 5, 0.5);
     for (const [x, z] of LOUNGE) round(solid, 0x7a1a30, x, z, 5, 5, 0.24);
-    // 🛋️ the sofas, 🎹 the stage, 🚗 the car, 🐐 the goat, 🌴 the palms
+    // 🛋️ the sofas, 🎹 the stage, 🚗 the car, 🐐 the goat, ⛲ the fountain (and his little brother on it), 🌴 the palms
     for (const [x, z, yaw] of SOFAS) block(solid, 0x8a0f24, x, z, Math.abs(Math.sin(yaw)) > 0.5 ? SOFA.d : SOFA.w, Math.abs(Math.sin(yaw)) > 0.5 ? SOFA.w : SOFA.d, 0.18);
     block(solid, 0x6a3e1c, STAGE.x, HALL.z1 - 1 - STAGE.d / 2, STAGE.w, STAGE.d, 0.12);
     block(shiny, 0xc88aff, STAGE.x, HALL.z1 - 1 - STAGE.d, STAGE.w, 1.4, 0.05, 0.1);
@@ -833,6 +833,14 @@ export class CasinoMap {
     block(solid, 0x1d2430, PRIZE.x + 1.5, PRIZE.z, 15, 10, 0.1, 0.22);
     round(solid, marble, STATUE.x, STATUE.z, STATUE.r, STATUE.r - 1, 0.16, 0, 20);
     round(solid, 0xe8c35a, STATUE.x, STATUE.z, 3.4, 1.6, 0.4, 0.16, 10);
+    {
+      const { x, z, r, stone, bowls } = FOUNTAIN;
+      round(solid, 0x1d1a20, x, z, stone, stone, 0.03, 0, 32);
+      round(solid, 0x2a262e, x, z, r, r, 0.13, 0.03, 28);
+      round(shiny, 0x3ac8d8, x, z, r - 1.6, r - 1.6, 0.02, 0.15, 28);
+      round(solid, marble, x, z, bowls[0][0], bowls[0][0], 0.06, 0.24, 20);
+      round(solid, 0xe8c35a, x, z, 2.6, 1.2, 0.36, 0.26, 10);
+    }
     for (const [x, z] of PALMS) round(solid, 0x2f8a3a, x, z, 6, 0.3, 0.5, 0.05, 7);
     this.fixtures = [
       new THREE.Mesh(mergeGeometries(solid, false), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.15 })),

@@ -7,6 +7,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { take, attach, detach, canvas as worldCanvas, getRenderer, roomEnv, readyRoom } from './world.js';
 import { patient } from './compile.js';
 import { MAPS, bumpy, tiled, wear, welded } from './roomkit.js';
+import { SHEET, surface } from './surface3d.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -448,7 +449,7 @@ function buildTill(stage, rows) {
   const lip = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.04, 0.18), new THREE.MeshStandardMaterial({ color: 0x050506 }));
   lip.position.set(0, 1.125, -0.05);
   printer.add(lip);
-  till.led = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ color: 0x33ff77 }));
+  till.led = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ userData: { shine: 3 }, color: 0x33ff77 }));
   till.led.position.set(1.3, 0.3, 0.71);
   printer.add(till.led);
   const brand = document.createElement('canvas');
@@ -920,7 +921,8 @@ export class DishScene extends Stage3D {
 
     // stainless counter with a hole for the basin
     // (brushed: the walnut's grain, very fine, all the one way)
-    this.steel = bumpy(new THREE.MeshStandardMaterial({ color: 0xbcc2c7, metalness: 1, roughness: 0.27 }), 'wood', [0.6, 9], 0.18);
+    // (and hardly worn: a big flat sheet right under your nose shows every patch, and then it's you who hasn't wiped it)
+    this.steel = surface(bumpy(new THREE.MeshStandardMaterial({ color: 0xbcc2c7, metalness: 1, roughness: 0.27 }), 'wood', [0.6, 9], 0.18), 'metal', { much: SHEET });
     const bw = 5.2;
     const bd = 3.6;
     const top = [];

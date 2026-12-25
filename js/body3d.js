@@ -13,6 +13,7 @@
 // What's hung on the puppet (a tray on armR.g, steam on head) ends up in the real hand, on the real head.
 
 import * as THREE from 'three';
+import { surface } from './surface3d.js';
 import { ALONG, BONES, ELBOW, FIST_AT, JOINTS, half, knuckles, whole } from './hand-rig.js';
 
 const DIR = new URL('../assets/people/', import.meta.url);
@@ -136,6 +137,7 @@ function body(meta, bin, [map, normalMap]) {
     skull: null, eye: null, mouth: null,
     arm: names.map(isArm),
     limb: names.map(isLimb),
+    finger: names.map(isFinger),
     sleeve: names.map((n) => (/^lowerarm/.test(n) ? 0.84 : /^upperarm/.test(n) ? 0.94 : 0)), // (their coats came out a size too big)
   };
   const onHead = (p) => p.map((v, i) => B.head[i] + (v - B.head[i]) * HEAD_K);
@@ -659,6 +661,7 @@ export const upFront = (vertexShader, much = '1.0') =>
 /** Everybody's one material: the page of cloth and skin, tinted by each vertex, as shiny as each vertex says. */
 function cloth(map, normalMap, own = '') {
   const m = new THREE.MeshStandardMaterial({ map, normalMap, vertexColors: true, roughness: 1, metalness: 1 });
+  surface(m, null, { rim: 1, people: true }); // (an edge of the light behind them, and skin that lets some in: surface3d.js)
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 finish;\nvarying vec2 vFinish;')
@@ -670,7 +673,11 @@ function cloth(map, normalMap, own = '') {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vFinish;')
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFinish.x;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vFinish.y;');
+      // (skin's never metal: that number's how thin it is, an ear or a fingertip. Two kinds of skin: SKIN, OWN_SKIN)
+      .replace('#include <metalnessmap_fragment>', `bool isSkin = min(abs(vFinish.x - ${(SKIN / 255).toFixed(5)}), abs(vFinish.x - ${(OWN_SKIN / 255).toFixed(5)})) < 0.0015;
+      float metalnessFactor = isSkin ? 0.0 : vFinish.y;`)
+      .replace('#include <lights_physical_fragment>', `if (isSkin) { surfSkin = uSurf.x; surfThin = uSurf.x * vFinish.y; surfDeep = ${own ? '1.0' : '0.25'}; }
+      #include <lights_physical_fragment>`);
     if (own) (s.vertexShader = s.vertexShader.replace('#include <project_vertex>', UP_SLEEVE)), (s.fragmentShader = ownSkin(s.fragmentShader));
   };
   m.customProgramCacheKey = () => (own ? `people-${own}` : 'people');
@@ -685,20 +692,50 @@ function cloth(map, normalMap, own = '') {
  * that up, instead of going white.
  */
 const NAIL = 20;
-/** An arm up a sleeve is always behind the cloth, however it's bent: it's where it is, only drawn as if it were a bit further off. */
+/** How shiny skin is, as it's written down for every vertex: that's how the shader knows it when it sees it. (And your own hands', and ink.) */
+const SKIN = 143, OWN_SKIN = 138;
+/** …and the skin the tattoos are drawn on, on everybody's page. */
+const PAGE_SKIN = '0.791, 0.672, 0.665';
+/**
+ * How much light comes through a bit of them from behind (0 … 255): their ears, the wings of their nose,
+ * their fingers. p: a head or a pair of hands, as they were cut.
+ */
+function thinness(B, name, { P, J, W }, i) {
+  if (name === 'hands') {
+    let w = 0;
+    for (let k = i * 4; k < i * 4 + 4; k++) if (B.finger[J[k]]) w += W[k];
+    return w * 0.7;
+  }
+  const x = Math.abs(P[i * 3]), y = P[i * 3 + 1], z = P[i * 3 + 2];
+  if (y < 1.84 || y > 2.06) return 0; // (the eyes are at 2, on everybody)
+  return z < 0.05 ? 255 * smooth(0.165, 0.198, x) : 80 * smooth(0.225, 0.26, z) * smooth(0.09, 0.05, x) * smooth(1.99, 1.95, y);
+}
+/** An arm up a sleeve is always behind the cloth, however it's bent: it's where it is, only drawn as if it were a bit further off.
+ *  (finish.y: from a half up, how far up the sleeve; under it, how thin your finger is there) */
 const UP_SLEEVE = `#include <project_vertex>
   if (uv.x > 5.0) {
-    vec4 further = projectionMatrix * vec4(mvPosition.xyz * (1.0 + finish.y * 0.12), 1.0);
+    vec4 further = projectionMatrix * vec4(mvPosition.xyz * (1.0 + max(0.0, finish.y * 2.0 - 1.0) * 0.12), 1.0);
     gl_Position.z = further.z / further.w * gl_Position.w;
-    vFinish.y = 0.0;
+    vFinish.y = finish.y < 0.5 ? finish.y * 2.0 : 0.0;
   }`;
 const ownSkin = (frag) =>
   frag
     .replace('#include <map_fragment>', `
       bool skin = vMapUv.x > 5.0;
       float nail = 0.0;
-      if (!skin) diffuseColor *= texture2D(map, vMapUv);
-      if (abs(vFinish.x - 0.5608) + vFinish.y < 0.0015) diffuseColor.rgb *= 0.84; // (the skin the rest of you has: as brown as your hands)`)
+      bool ink = !skin && abs(vFinish.x - ${(OWN_SKIN / 255).toFixed(5)}) < 0.0015;
+      if (!skin) {
+        vec4 page = texture2D(map, vMapUv);
+        if (ink) {
+          // (🖋️ your own tattoo: only what's inked. The skin it's drawn on isn't yours, so that's not there at all)
+          page.rgb /= vec3(${PAGE_SKIN});
+          float drawn = 1.0 - smoothstep(0.78, 0.94, min(page.r, min(page.g, page.b)));
+          if (drawn <= 0.0) discard;
+          page.rgb = mix(vec3(1.0), page.rgb, drawn);
+        }
+        diffuseColor *= page;
+      }
+      if (abs(vFinish.x - ${(SKIN / 255).toFixed(5)}) < 0.0015) diffuseColor.rgb *= 0.84; // (the skin the rest of you has: as brown as your hands)`)
     .replace('#include <color_fragment>', `#include <color_fragment>
       vec2 onNail = vMapUv - ${NAIL}.0;
       float edge = pow(pow(abs(onNail.x), 2.6) + pow(abs(onNail.y), 2.6), 1.0 / 2.6), fuzz = clamp(fwidth(edge), 0.02, 0.5);
@@ -715,7 +752,7 @@ const ownSkin = (frag) =>
       #include <normal_fragment_maps>
       if (skin) normal = smoothNormal;`)
     .replace('#include <opaque_fragment>', `
-      if (skin) {
+      if (skin || ink) {
         float most = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));
         if (most > 0.26) outgoingLight *= (0.26 + 0.36 * (1.0 - exp((0.26 - most) / 0.5))) / most;
       }
@@ -739,7 +776,7 @@ function wardrobe(look, opts, B) {
   const out = [];
   const on = (names, col, fin, o) => names.split(' ').forEach((n) => out.push([n, col, fin, o || {}]));
   const skin = rgb(look.skin, 1 / 0.72);
-  const SK = [0.56, 0]; // (ownSkin() knows it by this)
+  const SK = [SKIN / 255, 0]; // (the shader knows it by this)
   const shirt = rgb(look.shirt);
   const belt = B.rest[B.J.pelvis * 3 + 1] + 0.05 * B.U;
   // (cut through the neck: what's under it is still there when your own head isn't)
@@ -1102,6 +1139,7 @@ function* weaving(B, look, opts, extras) {
     if (o.tied) tie(B, pos, si, sw, v0, p.n, o.tied);
     const r = Math.round(f[0] * 255), mt = Math.round(f[1] * 255);
     for (let i = v0; i < v0 + p.n; i++) (fin[i * 2] = r), (fin[i * 2 + 1] = mt);
+    if (r === SKIN && !mt && (name === 'head' || name === 'hands')) for (let i = 0; i < p.n; i++) fin[(v0 + i) * 2 + 1] = thinness(B, name, p, i);
     if (name === 'head') flush.push([v0, p.n, c]);
     const sewn = own?.map((t) => t.length);
     const bins = [tris[lod * 3], tris[lod * 3 + 1], tris[lod * 3 + 2]];
@@ -1137,7 +1175,7 @@ function* weaving(B, look, opts, extras) {
       const v = v0 + i;
       if (e.decal && G.uv) (uv[v * 2] = e.decal[0] + G.uv.getX(i) * e.decal[2]), (uv[v * 2 + 1] = e.decal[1] + G.uv.getY(i) * e.decal[3]);
       else (uv[v * 2] = 0.984), (uv[v * 2 + 1] = 0.06);
-      col.set(e.color, v * 3);
+      col.set(e.tint ? e.tint.subarray(i * 3, i * 3 + 3) : e.color, v * 3);
       fin[v * 2] = e.finish[0] * 255;
       fin[v * 2 + 1] = e.finish[1] * 255;
       if (e.wind) e.wind(v, pos, si, sw);
@@ -1159,7 +1197,7 @@ function* weaving(B, look, opts, extras) {
     const P = plug(B, pos, si, sw, own[2].slice(0, worn), !covered);
     yield;
     const dye = (v, c, r, m) => { for (let k = 0; k < 3; k++) col[v * 3 + k] = c[k]; (uv[v * 2] = 0.984), (uv[v * 2 + 1] = 0.06), (fin[v * 2] = r), (fin[v * 2 + 1] = m); };
-    const c = shirt ? shirt[1] : rgb(look.skin, 0.78 / 0.72), f = shirt ? shirt[2] : [0.56, 0];
+    const c = shirt ? shirt[1] : rgb(look.skin, 0.78 / 0.72), f = shirt ? shirt[2] : [(SKIN + 0.5) / 255, 0];
     pos.set(P.pos, v0 * 3);
     nor.set(P.nor, v0 * 3);
     si.set(P.J, v0 * 4);
@@ -1180,7 +1218,10 @@ function* weaving(B, look, opts, extras) {
         col[d + k] = tone[k] * ((LIB.hand.C[q * 3 + (opts.gloves ? 1 : k)] / 255) * 1.2);
       }
       for (let k = 0; k < 2; k++) uv[(v0 + i) * 2 + k] = NAIL + (opts.gloves ? 8 : LIB.hand.U[q * 2 + k] / 4000);
-      (fin[(v0 + i) * 2] = opts.gloves ? 105 : 138), (fin[(v0 + i) * 2 + 1] = 255 * (cuffed ? smooth(-4, -18, x) : short ? smooth(-314, -330, x) : 0)); // (it's not made of metal: that's how far up a sleeve it is, see UP_SLEEVE)
+      const up = cuffed ? smooth(-4, -18, x) : short ? smooth(-314, -330, x) : 0;
+      // (light gets through a fingertip, and in between the fingers, where the sculpture's darkest: the blood shows there)
+      const red = Math.max(smooth(72, 112, x), 0.75 * smooth(0.86, 0.5, (LIB.hand.C[q * 3 + 1] / 255) * 1.2) * smooth(-20, 10, x));
+      (fin[(v0 + i) * 2] = opts.gloves ? 105 : OWN_SKIN), (fin[(v0 + i) * 2 + 1] = up > 0 ? 128 + 127 * up : opts.gloves ? 0 : 100 * red); // (it's not made of metal: that's how far up a sleeve it is, or how thin, see UP_SLEEVE)
     }
     si.set(mine.J, v0 * 4);
     sw.set(mine.W, v0 * 4);
@@ -2180,7 +2221,29 @@ function tattoo(B, look, opts, ink, mine = null) {
     joint = B.J.neck_01;
     geo = wrap(verts, n.clone().lerp(h, 0.05), n.clone().lerp(h, 0.95), new THREE.Vector3(-1, 0, 0.35), 0.85, g[6], n, h);
   }
-  return { geo, color: rgb(look.skin, 1 / 0.72), finish: [0.6, 0], joint, wind, top: !bare, decal: [ink * 0.125 + 0.002, 0.002, 0.121, 0.121] };
+  // (your own arm's got a colour and a shine of its own: the ink has whatever's right under it. And on the
+  // rest of you, from outside, it's lit like the skin round it: ownSkin())
+  const tint = bare && mine ? under(geo, mine, rgb(look.skin, 0.8), opts.gloves) : null;
+  return { geo, color: rgb(look.skin, 1 / 0.72), tint, finish: [((opts.own && !mine ? SKIN : OWN_SKIN) + 0.5) / 255, 0], joint, wind, top: !bare, decal: [ink * 0.125 + 0.002, 0.002, 0.121, 0.121] };
+}
+/** What your own arm (the first of the two) looks like under each corner of a patch on it: turns the patch's normals the arm's way, → its colours. */
+function under(geo, { n, P, N }, tone, gloves) {
+  const at = geo.attributes.position.array, nor = geo.attributes.normal.array, C = LIB.hand.C, tint = new Float32Array(at.length);
+  for (let i = 0; i < at.length; i += 3) {
+    let sum = 0, x = 0, y = 0, z = 0, r = 0, g = 0, b = 0;
+    for (let v = 0; v < (n / 2) * 3; v += 3) {
+      const d = (P[v] - at[i]) ** 2 + (P[v + 1] - at[i + 1]) ** 2 + (P[v + 2] - at[i + 2]) ** 2;
+      if (d > 0.02) continue;
+      const w = 1 / (d * d + 1e-7);
+      sum += w;
+      x += w * N[v]; y += w * N[v + 1]; z += w * N[v + 2];
+      r += w * C[gloves ? v + 1 : v]; g += w * C[v + 1]; b += w * C[gloves ? v + 1 : v + 2];
+    }
+    const l = Math.hypot(x, y, z);
+    if (l) (nor[i] = x / l), (nor[i + 1] = y / l), (nor[i + 2] = z / l);
+    [r, g, b].forEach((c, k) => (tint[i + k] = tone[k] * (sum ? (c / sum / 255) * 1.2 : 1)));
+  }
+  return tint;
 }
 /** A patch of picture wrapped on a limb, just over the skin. */
 function wrap(p, a, b, face, half, grow, j0, j1) {

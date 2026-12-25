@@ -103,6 +103,23 @@ for (const sex of ['m', 'f'])
     }
 assert.deepEqual(complaints, [], 'looking down at yourself');
 
+// ---------- 🖋️ ink on your own arm ----------
+// (it's the colour of the arm under it, and lit like it, or it's a strip of paper somebody stuck on you)
+for (const sex of ['m', 'f'])
+  for (const [skin, gloves] of [['#ffdbac', false], ['#c68642', false], ['#5c3a1e', false], ['#5c3a1e', true]]) {
+    const a = people.buildPerson({ sex, top: 'tank', build: 'regular', skin, shirt: '#2f6fd0', pants: '#33507a', shoes: '#ffffff', hair: 'short', hairColor: '#4a2f1b', face: 'happy', tattoo: 'tatmom' }, { own: true, arms: true, gloves }, { ...kit, ink: () => 1 });
+    const G = a.mesh.geometry.attributes, of = (g, i) => g.array.subarray(i * 3, i * 3 + 3), arm = [], ink = [];
+    for (let i = 0; i < G.position.count; i++)
+      if (G.uv.array[i * 2] > 5) arm.push(i);
+      else if (G.finish.array[i * 2] === 138) ink.push(i);
+    assert.equal(ink.length, 63, 'one patch of it on the arm you see');
+    for (const i of ink) {
+      const p = of(G.position, i), far = (v) => Math.hypot(...of(G.position, v).map((x, k) => x - p[k])), v = arm.reduce((b, v) => (far(v) < far(b) ? v : b));
+      of(G.color, v).forEach((c, k) => assert.ok(Math.abs(of(G.color, i)[k] / c - 1) < 0.06, `ink on ${skin}: ${[...of(G.color, i)]} on an arm that's ${[...of(G.color, v)]}`));
+      assert.ok(of(G.normal, v).reduce((s, x, k) => s + x * of(G.normal, i)[k], 0) > 0.95, 'and it faces the way the arm does');
+    }
+  }
+
 /** What's wrong with what you see from your own eyes, if anything. */
 function peek(a, pitch, yaw, fov, lining) {
   // (is this way of looking right through you? Past your spine, that is, or a wrist, closer than you're thick)

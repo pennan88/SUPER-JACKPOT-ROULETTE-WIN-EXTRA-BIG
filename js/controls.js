@@ -31,7 +31,7 @@ const HALL = [
   ['Space', 'spin · 1–6 picks a chip'],
   WATCH,
   PHONE,
-  ['F', 'sit down · get up'],
+  ['F', 'sit · get up · a chip in the ⛲'],
   ['B', 'see yourself (third person)'],
   ['Esc', 'free the mouse'],
 ];

@@ -208,7 +208,7 @@ export class FoamBubble {
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.anisotropy = 4;
-    const print = new THREE.MeshBasicMaterial({ map: this.tex, toneMapped: false, fog: false });
+    const print = new THREE.MeshBasicMaterial({ userData: { shine: 0 }, map: this.tex, toneMapped: false, fog: false });
     const foam = new THREE.MeshStandardMaterial({ color: 0xe9e4f6, roughness: 0.95, emissive: 0x8a7fb0, emissiveIntensity: 0.25 });
     this.root = new THREE.Group();
     this.root.visible = false;

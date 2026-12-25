@@ -13,7 +13,7 @@ const names = [...new Set([...(read('../js/body3d.js') + read('../js/you3d.js'))
 const REAL = {
   Color: `class Color { constructor(c) { const n = typeof c === 'string' ? parseInt(c.slice(1), 16) : +c || 0;
     [this.r, this.g, this.b] = [16, 8, 0].map((s) => ((v) => (v < 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))(((n >> s) & 255) / 255)); } }`,
-  BufferAttribute: 'class BufferAttribute { constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; this.count = array.length / itemSize; } }',
+  BufferAttribute: 'class BufferAttribute { constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; this.count = array.length / itemSize; } getX(i) { return this.array[i * this.itemSize]; } getY(i) { return this.array[i * this.itemSize + 1]; } }',
   Float32BufferAttribute: 'class Float32BufferAttribute extends BufferAttribute { constructor(array, itemSize) { super(Float32Array.from(array), itemSize); } }',
   BufferGeometry: `class BufferGeometry extends Thing { constructor() { super(); this.attributes = {}; }
     setAttribute(k, a) { this.attributes[k] = a; return this; } setIndex(i) { this.index = i; return this; } setDrawRange() {} dispose() {}
@@ -23,7 +23,7 @@ const REAL = {
   // (where your own two arms go on them is worked out with these: body3d.js ownArms())
   Vector3: `class Vector3 extends Spot { set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
     clone() { return new Vector3(this.x, this.y, this.z); } copy(v) { return this.set(v.x, v.y, v.z); }
-    fromArray(a, i = 0) { return this.set(a[i], a[i + 1], a[i + 2]); } toArray(a = [], i = 0) { a[i] = this.x; a[i + 1] = this.y; a[i + 2] = this.z; return a; }
+    fromBufferAttribute(a, i) { return this.fromArray(a.array, i * 3); } fromArray(a, i = 0) { return this.set(a[i], a[i + 1], a[i + 2]); } toArray(a = [], i = 0) { a[i] = this.x; a[i + 1] = this.y; a[i + 2] = this.z; return a; }
     addScaledVector(v, k) { return this.set(this.x + v.x * k, this.y + v.y * k, this.z + v.z * k); } add(v) { return this.addScaledVector(v, 1); } sub(v) { return this.addScaledVector(v, -1); }
     multiplyScalar(k) { return this.set(this.x * k, this.y * k, this.z * k); } negate() { return this.multiplyScalar(-1); }
     dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; } lengthSq() { return this.dot(this); } length() { return Math.sqrt(this.dot(this)); } normalize() { return this.multiplyScalar(1 / (this.length() || 1)); }
@@ -47,6 +47,7 @@ registerHooks({
     : !c.parentURL?.endsWith('/you3d.js') ? next(s, c)
     : s === './world.js' ? js('export const EYE_H = 14.8, FLOOR = 0; export const allWings = 0, frameHooks = 0, world = 0, wingAt = 0;')
     : s === './avatar.js' ? js('export const avatarBits = 0, buildAvatar = 0, disposeAvatar = 0;')
+    : s === './shadows3d.js' ? js('export const shadowHead = 0;')
     : s === './hands3d.js' ? js('export const Arms = 0, Fighter = 0, compiled = 0, flat = 0, setHands = 0;')
     : next(s, c),
 });

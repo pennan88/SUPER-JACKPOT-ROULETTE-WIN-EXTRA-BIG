@@ -19,6 +19,7 @@ import { buildGoat, animateGoat, goatReady } from './goatbody3d.js';
 import { neonLines, neonText } from './letters3d.js';
 import { paint, Clickables, Primer, keepShaders, standAt } from './heist3d.js';
 import { bumpy, welded } from './roomkit.js';
+import { airLevel, beams } from './shafts3d.js';
 import { WEDGES, PEGS } from './gameshow-math.js';
 import { Audience, castStep, PERSON, SEAT_H } from './showcrowd3d.js';
 import { pad, slice, dye, dyedMesh, paintwork, emblem, words, faced, FoamBubble, tvCamera } from './showkit3d.js';
@@ -366,6 +367,11 @@ export class Studio extends Stage3D {
     this.beams.raycast = () => {};
     this.beams.renderOrder = 5;
     s.add(this.beams);
+    // (the soft ones, the same places: these are what you get when the good light's off. The pink one's got a
+    // pink curtain behind it, so it's paler and there's more of it; all of them are nearly out by the wheel)
+    const lit = [[0xff5ab0, 0.38], [0x4fdcff, 0.18], [0xffd860, 0.22]];
+    this.shafts = beams(lit.map(([color, k]) => ({ from: [0, 0, 0], to: [0, -1, 0], r0: 0.18, r1: 1.15, color, k, fade: 0.75, edge: 0.7 })));
+    s.add(this.shafts);
     this.aimLights(0, 0);
   }
 
@@ -633,7 +639,7 @@ export class Studio extends Stage3D {
     const to = eye.sub(card.position);
     card.rotation.order = 'YXZ';
     card.rotation.set(-Math.atan2(to.y, Math.hypot(to.x, to.z)), Math.atan2(to.x, to.z), 0.03);
-    card.add(mesh(faced(0.56, 0.385, 0.022), [new THREE.MeshBasicMaterial({ map: this.cueTex, toneMapped: false }), std(0xe8e2d2, { roughness: 0.9 })]));
+    card.add(mesh(faced(0.56, 0.385, 0.022), [new THREE.MeshBasicMaterial({ userData: { shine: 0 }, map: this.cueTex, toneMapped: false }), std(0xe8e2d2, { roughness: 0.9 })]));
     card.add(mesh(pad(0.2, 0.07, 0.06, 0.02), gold, 0, 0.19, 0));
     const arm = new THREE.CatmullRomCurve3([V(-0.45, 1.72, 0.05), V(-0.62, 1.66, 0), V(-0.8, 1.86, 0.02), V(-0.78, 2.14, 0.08)]);
     cue.add(card, mesh(new THREE.TubeGeometry(arm, 20, 0.018, 8), gold));
@@ -1201,8 +1207,10 @@ transformed.z += cos(foilT * 1.5 + fall.y * 2.0) * 0.26;`);
       q.setFromUnitVectors(DOWN, v);
       this.heads[i].quaternion.copy(q);
       this.beams.setMatrixAt(i, m4.compose(l.position, q, one));
+      this.shafts.aim(i, l.position, v.multiplyScalar(8.2).add(l.position));
     });
     this.beams.instanceMatrix.needsUpdate = true;
+    this.beams.count = airLevel() > 0 ? 0 : this.sweep.length;
   }
 
   /** What the audience makes of it, and where it's looking. */

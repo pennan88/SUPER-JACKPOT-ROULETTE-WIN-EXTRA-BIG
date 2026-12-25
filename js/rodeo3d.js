@@ -10,6 +10,7 @@ import { buildAvatar, animateAvatar, disposeAvatar, DEFAULT_LOOK } from './avata
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Kit, finish } from './decor3d.js';
 import { bumpy, roomSet, slab, tiled, wear, welded } from './roomkit.js';
+import { beams } from './shafts3d.js';
 import { sew } from './others3d.js';
 
 const lerp = THREE.MathUtils.lerp;
@@ -109,6 +110,8 @@ export class RodeoRing extends Stage3D {
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
     s.add(key, key.target);
+    // …and you can see it come down through the dust
+    s.add(beams([{ from: [1.5, 8, 4], to: [0, 0.6, 0], r0: 0.25, r1: 1.9, color: 0xffd9a0, k: 0.14, fade: 0.5, edge: 0.5 }]));
     // a warm lamp hung low over the ring, so the bull's lit from above from the door (the one
     // light the saloon's lanterns share)
     const over = new THREE.PointLight(0xffb060, 9, 7, 1.5);

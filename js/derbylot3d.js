@@ -441,7 +441,7 @@ export function* buildVenue(scene, { send, tex }) {
     k.box('paint', 1.02, 0.52, 0.05, 0, 0, -0.05, STEEL, m);
     for (const u of [-0.25, 0.25]) for (const v of [-0.125, 0.125]) {
       k.add('paint', new THREE.CylinderGeometry(0.115, 0.075, 0.13, 16, 1, true).rotateX(H).translate(u, v, 0.02), 0x8d9197, m);
-      k.add('lamp', new THREE.SphereGeometry(0.1, 14, 8).scale(1, 1, 0.4).translate(u, v, 0.055), 0xfff2d6, m);
+      k.add('bulb', new THREE.SphereGeometry(0.1, 14, 8).scale(1, 1, 0.4).translate(u, v, 0.055), 0xfff2d6, m);
     }
     k.add('glow', new THREE.PlaneGeometry(2.6, 2.2), 0xffdca0, m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.15)));
   }
@@ -454,7 +454,7 @@ export function* buildVenue(scene, { send, tex }) {
     [[0.2, 3.75, -12.8, 1], [9.65, 4.12, -12.8, 1, 0.12], [14.9, 4.12, -12.8, 1], [21.5, 3.75, -12.8, 1]],
   ];
   const n = 8; // (bulbs between one and the next)
-  const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.052, 12, 8).scale(1, 1.25, 1), mats.lamp, n * 6);
+  const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.052, 12, 8).scale(1, 1.25, 1), mats.bulb, n * 6);
   bulbs.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(bulbs.geometry.attributes.position.count * 3).fill(1), 3));
   const warm = [0xffd58a, 0xffc060, 0xffe2b0].map((c) => new THREE.Color(c));
   let i = 0;
@@ -482,7 +482,7 @@ export function* buildVenue(scene, { send, tex }) {
     one2.parts[key] = list;
     const [m] = one2.build(scene, mats);
     m.castShadow = cast.has(key);
-    m.receiveShadow = key !== 'lamp' && key !== 'glow';
+    m.receiveShadow = key !== 'lamp' && key !== 'bulb' && key !== 'glow';
     yield;
   }
 

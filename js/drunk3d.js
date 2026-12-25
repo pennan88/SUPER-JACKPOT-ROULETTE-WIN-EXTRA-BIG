@@ -11,12 +11,13 @@
 //                then you lose the thread
 // Whatever you're looking at to click on it always comes clear, and your feet always answer at once.
 //
-// The picture's part is one full-screen pass in the casino's own renderer (world.js lensHooks): the frame
+// The picture's part is one full-screen pass in the casino's own renderer (the last of picture3d.js): the frame
 // that's just been drawn, copied, and drawn back through your eyes. Sober it doesn't run at all.
 // Reduce motion: the warm colours and the woolly sound, and everything else holds still.
 
 import * as THREE from 'three';
-import { EYE_H, FLOOR, world, here, allWings, frameHooks, lensHooks, walkingIn } from './world.js';
+import { EYE_H, FLOOR, world, here, allWings, frameHooks, walkingIn } from './world.js';
+import { lookThrough, sheet } from './picture3d.js';
 import { hands, flat } from './hands3d.js';
 import { speech } from './paper3d.js';
 import { ROULETTE, PIT, TABLES, CAGE, CAGE_FACE, HALL, ATRIUM } from './floorplan.js';
@@ -133,13 +134,13 @@ void main() {
 }`;
 
 const NO_PLANES = [];
-/** The pass itself: a copy of the frame, its smaller and smaller sisters (that's all the blur there is), one rectangle. */
+/** The pass itself: the frame (the picture's developed straight onto our sheet; without one, a copy of the canvas), its smaller and smaller sisters (that's all the blur there is), one rectangle. */
 class Eyes {
   constructor(renderer) {
     this.r = renderer;
     this.size = new THREE.Vector2();
     this.origin = new THREE.Vector2();
-    this.tex = null;
+    this.rt = null;
     this.ready = false;
     this.u = {
       uTex: { value: null }, uPx: { value: new THREE.Vector2() }, uTan: { value: new THREE.Vector2(1, 1) }, uPitch: { value: new THREE.Vector2(0, 1) },
@@ -180,28 +181,30 @@ class Eyes {
   }
   fit() {
     const s = this.r.getDrawingBufferSize(this.size);
-    if (this.tex && this.tex.image.width === s.x && this.tex.image.height === s.y) return;
-    this.tex?.dispose();
-    const t = (this.tex = new THREE.FramebufferTexture(s.x, s.y));
-    t.magFilter = THREE.LinearFilter;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
-    t.generateMipmaps = true; // (room for them)
-    this.r.initTexture(t);
-    t.generateMipmaps = false; // (…and we say when they're made: draw())
-    this.u.uTex.value = t;
+    if (this.rt && this.rt.width === s.x && this.rt.height === s.y) return this.rt;
+    this.rt?.dispose();
+    this.rt = sheet(s.x, s.y, { min: THREE.LinearMipmapLinearFilter, mips: true });
+    const was = this.r.getRenderTarget();
+    this.r.setRenderTarget(this.rt); // (made now, room for its little sisters and all)
+    this.r.setRenderTarget(was);
+    this.u.uTex.value = this.rt.texture;
     this.u.uPx.value.set(1 / s.x, 1 / s.y);
     this.u.uAspect.value = s.x / s.y;
     this.u.uLod.value = Math.log2(s.y / 816); // (as soft on a big screen as on a small one)
+    return this.rt;
   }
-  draw() {
+  /** there: the frame's on our sheet already (and its little sisters with it: three.js makes them as it's drawn) */
+  draw(there = false) {
     const { r } = this;
-    this.fit();
-    r.copyFramebufferToTexture(this.origin, this.tex);
-    const gl = r.getContext();
-    r.state.bindTexture(gl.TEXTURE_2D, r.properties.get(this.tex).__webglTexture);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    r.state.unbindTexture();
+    if (!there) {
+      this.fit();
+      const { texture } = this.rt;
+      r.copyFramebufferToTexture(this.origin, texture);
+      const gl = r.getContext();
+      r.state.bindTexture(gl.TEXTURE_2D, r.properties.get(texture).__webglTexture);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      r.state.unbindTexture();
+    }
     // (a room leaves its own clipping planes behind, and with them this would be another shader)
     const planes = r.clippingPlanes;
     r.clippingPlanes = NO_PLANES;
@@ -215,12 +218,12 @@ class Eyes {
     if (!ext) return Promise.resolve(null);
     return new Promise((done) => (this.time = { gl, ext, done }));
   }
-  timed() {
+  timed(there) {
     const { gl, ext, done } = this.time;
     this.time = null;
     const q = gl.createQuery();
     gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
-    this.draw();
+    this.draw(there);
     gl.endQuery(ext.TIME_ELAPSED_EXT);
     let tries = 0;
     const look = () => {
@@ -721,15 +724,15 @@ export function startDrunk({ booze, sound, toast, people, waiter, others = () =>
   }
 
   let idle = 0;
-  lensHooks.push(() => {
-    if (!eyes.ready) {
+  lookThrough({
+    awake() {
+      if (eyes.ready) return awake();
       // (the curtain lifted before there was time for it: a quiet moment, before you've found the bar)
       if (!eyes.warming && !document.hidden && (awake() || (!walkingIn() && ++idle > 240))) eyes.warm();
-      return;
-    }
-    if (!awake()) return;
-    if (eyes.time) eyes.timed();
-    else eyes.draw();
+      return false;
+    },
+    sheet: () => eyes.fit(),
+    look: (there) => (eyes.time ? eyes.timed(there) : eyes.draw(there)),
   });
 
   const api = {

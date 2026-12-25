@@ -1082,8 +1082,8 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
     sideStaked = side.pairs + side.trips;
     sideBack = 0;
     hands.forEach((h, i) => table.setStack('bet' + i, bet, SPOTS.bet(i, nHands)));
-    if (side.pairs) table.setStack('side-pairs', side.pairs, SPOTS.side('pairs'));
-    if (side.trips) table.setStack('side-trips', side.trips, SPOTS.side('trips'));
+    if (side.pairs) table.setStack('side-pairs', side.pairs, SPOTS.side('pairs', false, nHands));
+    if (side.trips) table.setStack('side-trips', side.trips, SPOTS.side('trips', false, nHands));
     if (sideStaked && chatty(0.3)) say('side');
     // everyone else puts their chips down
     for (const b of seated()) {
@@ -1136,7 +1136,7 @@ export function createBlackjack({ sound, toast, getBalance, adjust, onOpen, onCl
       if (!hit) continue;
       const win = amt * hit[1];
       sideBack += win + amt;
-      table.setStack('sidepay-' + kind, win, SPOTS.side(kind, true));
+      table.setStack('sidepay-' + kind, win, SPOTS.side(kind, true, hands.length));
       banner(`${hit[0]}! ×${hit[1]}`, 'win');
       sound.win(hit[1] >= 25 ? 2 : 1);
       say('sideWin');

@@ -7,7 +7,7 @@
 // Laid out like a Vegas floor, and as big as one: 69 metres by 40. In from the Strip through the glass
 // doors in the north wall, down a stone avenue between the palms, and the ceiling goes up: the atrium,
 // nine and a half metres high, a gallery round it with people leaning on the rail, and in the middle of
-// that a rotunda on eight columns, a dome, and a chandelier the size of a house over the roulette
+// that (past the ⛲ fountain) a rotunda on eight columns, a dome, and a chandelier the size of a house over the roulette
 // table you play at. Pits full of dealers either side of it, the island bar behind you. Round the
 // atrium, under the gallery, it's lower and cosier: the slot fields out west and out east (rows of
 // banks, the odd carousel), the live-music lounge in the south-east, the 🍾 VIP lounge walled off in
@@ -22,7 +22,7 @@
 //   z -196 ┌────────┴───────────────┴──────────────┤ 🚪🚪 ├──────▓▓▓──────┴──────────────┴──────┐
 //          │   ▓▓▓▓  ▓▓▓▓       🌴            🌴   ┊      ┊  🌴   🚗   🌴        ▓▓▓▓  ▓▓▓▓      │
 //        [🕹️]              ┌col────col────col────┊──────┊────col────col────col┐                [🏁]
-//          │   ▓▓▓▓  ▓▓▓▓   │   craps   craps    ┊      ┊    craps   craps     │  ▓▓▓▓  ▓▓▓▓      │
+//          │   ▓▓▓▓  ▓▓▓▓   │   craps   craps    ┊ (⛲) ┊    craps   craps     │  ▓▓▓▓  ▓▓▓▓      │
 //          │   ▓▓▓▓   ◯    col  ┌─ ◗ ◗ ◗ ─┐    (  poker  )    ┌─ ◗ ◗ ◗ ─┐    col   ◯    ▓▓▓▓     │
 //        [🐂] ═ ═ ═ ═ ═ ═ ═ │   │  pit W  │   ( ◖ boss ◗ )   │  pit E  │     │ ═ ═ ═ ═ ═ ═ ═ [🐉]
 //          │   ▓▓▓▓  ▓▓▓▓  col  └─ ◖ ◖ ◖ ─┘    ( roulette )   └─ ◖ ◖ ◖ ─┘    col  ▓▓▓▓  ▓▓▓▓     │
@@ -65,6 +65,16 @@ export const atriumColumns = () => [
 // a wall of glass and brass in the north wall (x: its middle, w: how wide), its doors (shut: it's a
 // casino, nobody's ever seen leaving), and the Strip at night on the other side (strip3d.js)
 export const ENTRANCE = { x: 0, w: 56, h: 34 };
+
+// ---------- ⛲ the fountain ----------
+// In the middle of the avenue in off the Strip, under its own chandelier, the craps tables either side: the
+// first thing you see as you come in, and what you see over the roulette wheel when you look up. (water3d.js
+// builds it and runs the water.) Heights are over the carpet.
+// r: the outside of its basin (what you can't walk through), in: the inside of it, brim: how high the brim
+// is, water: how high the water, bed: the bottom; drum: how thick the middle of it is, under the water;
+// bowls: [how wide, how high its lip] the two over that; top: the goat's marble; stone: the dark polished
+// marble you walk round it on
+export const FOUNTAIN = { x: 0, z: -92, r: 11.6, in: 10.2, brim: 4.3, water: 3.7, bed: 0.9, drum: 2.7, bowls: [[5.4, 9.6], [2.9, 14.2]], top: 15.2, stone: 21 };
 
 // ---------- 🚪 the archways, and the rooms behind them ----------
 // Where each room's archway is on the hall's wall (at: its middle), the way the room runs off it,
@@ -446,6 +456,7 @@ export const HANGOUTS = [
   towards(DOORS.rodeo, 16), // Ol' Payout
   [VIP_ROOM.x1 + 16, VIP_ROOM.door[1], VIP_ROOM.x1, VIP_ROOM.door[1]], // the VIP lounge's rope: who's in there tonight?
   [-22, 27, 0, 8], // the wheel, over somebody's shoulder
+  [FOUNTAIN.x, FOUNTAIN.z + 16.5, FOUNTAIN.x, FOUNTAIN.z], // the fountain (they've thrown their last dollar in it)
   [...byCardWall(17, 3), CARD_WALL.x, CARD_WALL.z], // your cards, on the wall
 ];
 
@@ -469,10 +480,10 @@ export const chatSpots = ([x, z, n]) =>
 export const ROUNDS = [
   // round the outside of the atrium, under the gallery
   [[-180, -125.4], [180, -125.4], [180, -12], [180, 111.6], [60, 113], [-60, 113], [-180, 111.6], [-180, -12]],
-  // round the pits, just inside the columns
-  [[-159, -108], [0, -108], [159, -108], [159, -12], [159, 96], [70, 96.6], [0, 96.7], [-70, 96.6], [-159, 96], [-159, -12]],
-  // in off the Strip, a look at the big table, and out again
-  [[-11, -184], [-11, -120], [-13, -72], [-38, -70], [-60, -56], [-60, 14], [-34, 47], [0, 50], [34, 47], [60, 14], [60, -56], [38, -70], [13, -72], [11, -120], [11, -184]],
+  // round the pits, just inside the columns (and behind the fountain)
+  [[-159, -108], [-30, -108], [0, -109.6], [30, -108], [159, -108], [159, -12], [159, 96], [70, 96.6], [0, 96.7], [-70, 96.6], [-159, 96], [-159, -12]],
+  // in off the Strip, round the fountain, a look at the big table, and out again
+  [[-11, -184], [-11, -124], [-18, -107], [-19, -88], [-25, -76], [-38, -70], [-60, -56], [-60, 14], [-34, 47], [0, 50], [34, 47], [60, 14], [60, -56], [38, -70], [25, -76], [19, -88], [18, -107], [11, -124], [11, -184]],
   // west to the bull and back
   [[-190, -18], [-290, -18], [-290, -6], [-190, -6]],
   // east to the dragon and back
@@ -501,6 +512,11 @@ export function furnitureColliders() {
     const ha = KIDNEY.d / 2 + 1.1; // along dir, the dealer's edge to the rail
     const hc = KIDNEY.w / 2 + 0.8; // across
     out.push(rect(cx, cz, dx ? ha : hc, dx ? hc : ha, 3));
+    // …and the knee room between the rail and the chairs. There's no squeezing in there, but put down in
+    // it you were stood fast, table behind you and chair in front (and that one's under your nose: you
+    // look right over it, and it's a wall made of nothing). Now it's out past the chairs with you
+    const knees = (KIDNEY.chairR - 0.5) / 2;
+    out.push(low(rect(t.x + dx * knees, t.z + dz * knees, dx ? knees : KIDNEY.w / 2, dx ? KIDNEY.w / 2 : knees, knees)));
     for (const [x, z] of tableChairs(t)) out.push(circle(x, z, 1.9));
     const [x, z] = tableDealer(t);
     out.push(circle(x, z, 1.8));
@@ -521,6 +537,8 @@ export function furnitureColliders() {
   // what holds the roof up
   for (const [x, z] of atriumColumns()) out.push(rect(x, z, ATRIUM_COLUMN + 0.6, ATRIUM_COLUMN + 0.6, 0.2));
   for (const [x, z] of rotundaColumns()) out.push(circle(x, z, ROTUNDA.column + 1));
+  // the fountain
+  out.push(low(circle(FOUNTAIN.x, FOUNTAIN.z, FOUNTAIN.r)));
   // the island bar and its stools
   out.push(low(rect((BAR.x0 + BAR.x1) / 2, BAR.z, (BAR.x1 - BAR.x0) / 2 + 1, BAR.deep, 1)));
   for (const [x, z] of barStools()) out.push(circle(x, z, 1.5));

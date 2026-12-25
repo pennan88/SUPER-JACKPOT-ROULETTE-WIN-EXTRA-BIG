@@ -373,7 +373,7 @@ export class HangoverScene extends Stage3D {
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.05, 0.98), new THREE.MeshStandardMaterial({ color: 0x111114, roughness: 0.3, metalness: 0.4 }));
     this.phone.add(body);
     // screens glow on their own: not affected by the blinding exposure
-    this.screenMat = new THREE.MeshBasicMaterial({ map: texFrom(lockScreen(texts), this.renderer), toneMapped: false });
+    this.screenMat = new THREE.MeshBasicMaterial({ userData: { shine: 0 }, map: texFrom(lockScreen(texts), this.renderer), toneMapped: false });
     const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.44, 0.9), this.screenMat);
     screen.rotation.x = -Math.PI / 2;
     screen.position.y = 0.03;

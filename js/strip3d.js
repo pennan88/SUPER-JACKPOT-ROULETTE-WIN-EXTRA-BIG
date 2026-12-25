@@ -189,7 +189,7 @@ export function buildStrip(scene, hallKit, mats, { signs, signBoard }) {
     spokes.push(tinted(new THREE.SphereGeometry(3.4, 8, 6).translate(0, R + 3, 0).rotateZ(a), hue));
   }
   for (const g of spokes) for (const k of ['uv', 'normal']) g.deleteAttribute(k);
-  const bright = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+  const bright = new THREE.MeshBasicMaterial({ userData: { shine: 3 }, vertexColors: true, fog: false });
   const wheel = new THREE.Mesh(mergeGeometries(spokes.map((g) => g.toNonIndexed()), false), bright);
   spokes.forEach((g) => g.dispose());
   wheel.position.set(WHEEL.x, G + WHEEL.y, WHEEL.z);

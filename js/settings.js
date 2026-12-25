@@ -8,12 +8,23 @@ import { AvatarStage, BASE, CATALOG, SLOTS, REQUIRED_SLOTS, DEFAULT_LOOK, portra
 import { itemLevel } from './levels.js';
 import { allControls } from './controls.js';
 import { emit } from './events.js';
+import { graphics, setGraphics } from './quality.js';
 
 const PHONE_SLOTS = new Set(['phoneSkin', 'wallpaper']);
 /** What goes on your body: the boutique's, not the phone's. */
 export const WORN = ['top', 'hat', 'glasses', 'neck', 'held', 'back', 'tattoo'];
 const BODY_KEYS = ['sex', 'skin', 'hair', 'hairColor', 'facial', 'face', 'build', 'shirt', 'pants', 'shoes', ...WORN];
 export const OUTFITS = 4; // how many looks you can save
+
+// 🎚️ how much of the fancy light you get (quality.js keeps it, and does the choosing on Auto)
+const GRAPHICS = {
+  id: 'graphics',
+  label: '🎚️ Graphics',
+  desc: 'How much of the fancy light you get. Auto goes by what your computer can take.',
+  options: [['auto', 'Auto'], ['high', 'High'], ['medium', 'Medium'], ['low', 'Low']],
+  get: graphics,
+  set: setGraphics,
+};
 
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 const byId = (id) => CATALOG.find((c) => c.id === id);
@@ -29,6 +40,7 @@ const byId = (id) => CATALOG.find((c) => c.id === id);
  * @returns app(id) to plug into the phone, plus your look
  */
 export function createSettings({ store, sound, toast, wallet, levels, goals, prefs, openApp, boutique = null, preview: demo = {} }) {
+  prefs = [...prefs, GRAPHICS];
   const getBalance = () => wallet.cash();
   let look = { ...DEFAULT_LOOK, ...store.get('fr.look', {}) };
   let owned = new Set(store.get('fr.owned', ['tshirt']));
@@ -240,7 +252,7 @@ export function createSettings({ store, sound, toast, wallet, levels, goals, pre
     return `<div class="st-prefs">${prefs
       .map((p) =>
         p.options
-          ? `<div class="st-pref"><span><b>${p.label}</b><small>${p.desc}</small></span>
+          ? `<div class="st-pref st-wide"><span><b>${p.label}</b><small>${p.desc}</small></span>
           <div class="st-opts">${p.options.map(([v, l]) => `<button type="button" class="st-chip${p.get() === v ? ' on' : ''}" data-pref-opt="${p.id}" data-val="${v}">${l}</button>`).join('')}</div></div>`
           : `<label class="st-pref">
           <span><b>${p.label}</b><small>${p.desc}</small></span>

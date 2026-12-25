@@ -12,6 +12,7 @@ import { buildTrophy, disposeTree } from './trophies3d.js';
 import { buildAvatar, animateAvatar, disposeAvatar } from './avatar.js';
 import { buildDave } from './dave.js';
 import { EYE_H, world, allWings, gameOn, frameHooks, overHooks, canvas as worldCanvas, walkingIn, lotsOf, few } from './world.js';
+import { glowing } from './picture3d.js';
 import { quietTurn, roomToMake, leaveLine, handedOver, isNew, pressing } from './compile.js';
 
 const M = EYE_H / 1.7; // the hall's units in a metre (your eyes are 1.7 m up)
@@ -986,6 +987,7 @@ function warmUp() {
       .catch(() => {})
       .then(() => {
         titleList.forEach((text, level) => want(() => l.r.initTexture(titleFor(text, level).tex), common));
+        titleList.forEach((text, level) => level >= 3 && want(() => l.r.initTexture(haloFor(titleFor(text, level))), common));
         want(() => l.r.initTexture(diedTitle()), common);
       });
   }, common);
@@ -1060,6 +1062,7 @@ function titleArt(text, level) {
   const ws = chars.map((ch) => (ch === ' ' ? px * 0.35 : probe.measureText(ch).width));
   const W = Math.ceil(ws.reduce((a, b) => a + b, 0) + gap * (chars.length - 1) + pad * 2);
   const cells = [];
+  const at = []; // where each letter starts
   const c = paint(W, H, (x) => {
     x.font = font;
     x.textBaseline = 'middle';
@@ -1083,11 +1086,32 @@ function titleArt(text, level) {
         x.fillStyle = grd;
         x.fillText(ch, cx, y);
       }
+      at.push(cx);
       cells.push([i ? cx - gap / 2 : 0, i === chars.length - 1 ? W : cx + ws[i] + gap / 2]);
       cx += ws[i] + gap;
     });
   });
-  return { tex: canvasTex(c), cells, chars, W, H };
+  return { tex: canvasTex(c), cells, at, chars, W, H };
+}
+// ✨ the light a JACKPOT! throws round itself. (It hangs in front of the casino's picture, not in it, so the
+// picture's own glow can't: picture3d.js.) Just the words, out of focus, on a small sheet
+const HALO = { pad: 130, k: 0.25 }; // how far it reaches past the title's canvas, and how small it's painted
+function haloFor(art) {
+  if (art.halo) return art.halo;
+  const { pad, k } = HALO;
+  const c = paint(Math.ceil((art.W + pad * 2) * k), Math.ceil((art.H + pad * 2) * k), (x, w) => {
+    x.scale(k, k);
+    x.font = TITLE_FONT + ', Georgia, serif';
+    x.textBaseline = 'middle';
+    // (only the shadows: the words themselves are off the edge of the sheet)
+    x.shadowOffsetX = w * 2;
+    for (const [color, blur] of [['rgba(255, 120, 30, 0.9)', 30], ['rgba(255, 170, 70, 0.75)', 13]]) {
+      x.shadowColor = color;
+      x.shadowBlur = blur;
+      art.chars.forEach((ch, i) => ch !== ' ' && x.fillText(ch, art.at[i] + pad - (w * 2) / k, art.H / 2 + 6 + pad));
+    }
+  });
+  return (art.halo = canvasTex(c));
 }
 // a title's painted once and kept (WIN, BIG WIN, MEGA WIN, JACKPOT!: painted while you're idle)
 const titles = new Map();
@@ -1162,6 +1186,13 @@ function banner(level, net, title, countMs) {
   const hM = level ? 0.75 : 0.55; // metres: the title's canvas height (its letters, about a third of it)
   const titleY = 0.16;
   const per = hM / art.H;
+  // (a jackpot's lit up: the glow's behind the letters, and follows the same dial as every other glow)
+  let halo = null;
+  if (level >= 3) {
+    halo = plate(haloFor(art), (art.W + HALO.pad * 2) * per, (art.H + HALO.pad * 2) * per, { blending: THREE.AdditiveBlending });
+    halo.position.set(0, titleY, -0.1);
+    if (art.temp) own.push(art.halo);
+  }
   const letters = [];
   art.chars.forEach((ch, i) => {
     if (ch === ' ') return;
@@ -1207,6 +1238,10 @@ function banner(level, net, title, countMs) {
     rays.material.opacity = (level ? 0.85 : 0.45) * clamp01(t / 0.6) * fade;
     rays.rotation.z -= (dt * Math.PI * 2) / (level >= 2 ? 4 : 8);
     flash.material.opacity = (level ? 1 : 0.6) * Math.max(0, 1 - t / 1.1) * fade;
+    if (halo) {
+      halo.visible = glowing();
+      halo.material.opacity = (0.8 + 0.12 * Math.sin(t * 3.4)) * clamp01(t / 0.5) * fade;
+    }
     for (const m of letters) {
       const i = m.userData.i;
       const ph = t - i * (level >= 3 ? 0.05 : 0.07);

@@ -14,6 +14,7 @@ import { TABLE, CUP, BALL_R, STAND_Z, KEGS, KEG, BENCH, HIGH, STOOLS } from './p
 import { Kit } from './decor3d.js';
 import { wear, roomSet, tiled, slab, welded, bumpy } from './roomkit.js';
 import { DOORS } from './floorplan.js';
+import { beams } from './shafts3d.js';
 import { buildAvatar, DEFAULT_LOOK } from './avatar.js';
 import { toWorld, world } from './world.js';
 import { Arms, hands } from './hands3d.js';
@@ -84,7 +85,8 @@ export class PongRoom extends Stage3D {
     shade.position.y = -0.3 - drop;
     const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, drop + 0.2), std(0x111111));
     cord.position.y = -(drop + 0.2) / 2;
-    this.lamp.add(bulb, bulb.target, shade, cord);
+    // (and its light in the air of the place: it swings with it, and it's out before it's down at the cups)
+    this.lamp.add(bulb, bulb.target, shade, cord, beams([{ from: [0, -0.36 - drop, 0], to: [0, -1.4 - drop, 0], r0: 0.24, r1: 0.9, color: 0xffd090, k: 0.24, fade: 0.75, edge: 0.6 }]));
     s.add(this.lamp);
 
     this.buildRoom();
@@ -285,7 +287,7 @@ export class PongRoom extends Stage3D {
     kit.build(s, mats);
 
     // the match, on both screens (somebody's always losing)
-    const tv = new THREE.MeshBasicMaterial({ map: texFrom(paint(256, 144, (g, w, h) => {
+    const tv = new THREE.MeshBasicMaterial({ userData: { shine: 1 }, map: texFrom(paint(256, 144, (g, w, h) => {
       g.fillStyle = '#1f7a35';
       g.fillRect(0, 0, w, h);
       for (let x = 0; x < w; x += 32) {
@@ -526,7 +528,7 @@ export class PongRoom extends Stage3D {
         const a = (i / bars) * Math.PI * 2;
         parts.push(new THREE.BoxGeometry(0.004, 0.004, 0.03).translate(0, 0, 0.088).rotateY(a));
       }
-      this.sight = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ color: 0xffc83a, toneMapped: false }));
+      this.sight = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ userData: { shine: 0 }, color: 0xffc83a, toneMapped: false }));
       this.scene.add(this.sight);
       this.sightRank = rank;
     }

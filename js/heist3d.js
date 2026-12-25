@@ -700,7 +700,7 @@ export class HeistScene extends Stage3D {
       this.strips.push(l);
     }
     // the lasers: a thin hot core in a soft red glow. One shape each, shared by every beam
-    this.beamMat = new THREE.MeshBasicMaterial({ color: 0xff2030 });
+    this.beamMat = new THREE.MeshBasicMaterial({ userData: { shine: 3 }, color: 0xff2030 });
     this.glowMat = new THREE.MeshBasicMaterial({ color: 0xff2030, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false });
     const core = new THREE.CylinderGeometry(0.025, 0.025, 1, 6);
     const halo = new THREE.CylinderGeometry(0.09, 0.09, 1, 8);
@@ -736,7 +736,7 @@ export class HeistScene extends Stage3D {
 
   /** 🥽 Night Goggles: a green ghost of the next laser, right where you'll meet it. */
   buildGhost() {
-    this.ghostMat = new THREE.MeshBasicMaterial({ color: 0x30ff80 });
+    this.ghostMat = new THREE.MeshBasicMaterial({ userData: { shine: 3 }, color: 0x30ff80 });
     this.ghostGlow = new THREE.MeshBasicMaterial({ color: 0x20ff60, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false });
     const g = (this.ghost = new THREE.Group());
     g.visible = false;
