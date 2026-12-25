@@ -9,8 +9,9 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { evenShine, finish, tileUV, materialSet } from './decor3d.js';
+import { WEARS, evenShine, finish, tileUV, materialSet } from './decor3d.js';
 import { hallProps } from './furniture3d.js';
+import { surface } from './surface3d.js';
 
 /**
  * One of the casino's finishes for a room with units of its own. unit: one of the hall's units in the
@@ -37,6 +38,9 @@ export function bumpy(mat, key, repeat, amount = 0.5) {
   const f = finish(key, { repeat });
   mat.normalMap = f.normalMap;
   mat.normalScale.setScalar(amount);
+  // (it wears like the real thing: half as much under a picture, that's got to be read. Bare metal's known for
+  // what it is, and a big flat sheet of it says so itself: SHEET in surface3d.js)
+  if (mat.metalness < 0.8) surface(mat, WEARS[key], { much: mat.map ? 0.5 : 1 });
   f.map.dispose();
   f.roughnessMap.dispose();
   f.dispose();

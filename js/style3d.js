@@ -20,6 +20,7 @@ import { DOORS, DOOR_W, DOOR_H } from './floorplan.js';
 import { W_FACE, E_FACE, N_FACE, S_FACE, EAST, WEST, NORTH, GLASS, CHAIR, COUNTER, STAGE, TILL, ISLES, CASE_TOP, CASE_GLASS, ROBE, ROBE_SHELVES, HAT_SHELVES, HELD_SHELVES, GRAND, FRAMES, PLATE, PLACE, REACH, COLLIDERS, hung, wood } from './styleplan.js';
 import { world, getRenderer, behindCurtain } from './world.js';
 import { AV_K } from './you3d.js';
+import { fitFrame, photograph, pictureFrame } from './reflect3d.js';
 
 const [X0, Z0, X1] = DOORS.style.box;
 const H = 38; // (its wing's height: main.js)
@@ -434,7 +435,7 @@ function tex(c, mips = true) {
   if (!mips) (t.generateMipmaps = false), (t.minFilter = THREE.LinearFilter);
   return t;
 }
-const printed = (t) => new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+const printed = (t) => new THREE.MeshBasicMaterial({ userData: { shine: 0 }, map: t, toneMapped: false });
 /** A w × h card showing cell [x, y, w, h] (pixels) of a cw × ch canvas. */
 function card(w, h, [x, y, cw, ch], [W, HH], m) {
   const g = new THREE.PlaneGeometry(w, h);
@@ -459,16 +460,13 @@ const SIGN = ['💈 BARBER & BEAUTY', '🎩 HATS', '🖋️ INK', '👗 YOUR WAR
 // ---------- 🪞 the mirror ----------
 /**
  * A real one, and cheap: just this room (never the hall), seen by your reflection's eyes through the
- * piece of glass you can actually see, into a small picture of its own. three.js takes a target marked
- * as a headset's for a screen: the same tone and colours, so everything in it is drawn with the very
- * shaders the room's already drawn with. Nothing to compile, nothing to switch.
+ * piece of glass you can actually see, into a small picture of its own. (How it's taken, with the very
+ * shaders the room's already drawn with: reflect3d.js, which does the fountain's water too.)
  */
 class Mirror {
   constructor(scene) {
     this.scene = scene;
-    const rt = (this.rt = new THREE.WebGLRenderTarget(64, 64, { samples: 4, type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace }));
-    rt.isXRRenderTarget = true;
-    rt.texture.internalFormat = 'RGBA8';
+    const rt = (this.rt = pictureFrame());
     this.cam = new THREE.PerspectiveCamera();
     this.cam.matrixAutoUpdate = false;
     this.part = new THREE.Vector4(GLASS.z0, GLASS.y0, GLASS.z1, GLASS.y1); // the bit of glass that's in the picture
@@ -487,7 +485,6 @@ class Mirror {
     this.pv = new THREE.Matrix4();
     this.frustum = new THREE.Frustum();
     this.eye = new THREE.Vector3();
-    this.size = new THREE.Vector2();
   }
   /** How much of the glass the camera sees: [z0, y0, z1, y1], or null. V: the room as it sees it. */
   seen(camera, M) {
@@ -518,10 +515,7 @@ class Mirror {
     const [z0, y0, z1, y1] = part;
     if (deep < 0.3 || z1 - z0 < 0.2 || y1 - y0 < 0.2) return;
     // small: six tenths of the screen, and never more than this
-    r.getDrawingBufferSize(this.size);
-    const w = Math.max(64, Math.min(1152, Math.round(this.size.x * 0.6)));
-    const h = Math.max(64, Math.min(720, Math.round(this.size.y * 0.6)));
-    if (this.rt.width !== w || this.rt.height !== h) this.rt.setSize(w, h);
+    fitFrame(r, this.rt, 0.6, 1152, 720);
     this.part.set(z0, y0, z1, y1);
     const c = this.cam;
     // your reflection stands as far behind the glass as you do in front of it, looking back out
@@ -530,26 +524,11 @@ class Mirror {
     c.matrixWorldInverse.copy(c.matrix).invert();
     c.projectionMatrix.makePerspective(z0 - eye.z, z1 - eye.z, y1 - eye.y, y0 - eye.y, deep, deep + 130, c.coordinateSystem);
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
-    const was = { target: r.getRenderTarget(), planes: r.clippingPlanes, exp: r.toneMappingExposure, auto: r.shadowMap.autoUpdate, need: r.shadowMap.needsUpdate };
-    const cut = r.getScissorTest();
     this.mesh.visible = false;
     try {
-      r.setScissorTest(false);
-      r.setRenderTarget(this.rt);
-      r.clippingPlanes = planes;
-      r.toneMappingExposure = exposure ?? was.exp;
-      r.shadowMap.autoUpdate = r.shadowMap.needsUpdate = false;
-      r.setClearColor(0x0c0508, 1);
-      r.clear();
-      r.render(this.scene, c);
+      photograph(r, this.rt, this.scene, c, { planes, exposure });
     } finally {
       this.mesh.visible = true;
-      r.setRenderTarget(was.target);
-      r.setScissorTest(cut);
-      r.clippingPlanes = was.planes;
-      r.toneMappingExposure = was.exp;
-      r.shadowMap.autoUpdate = was.auto;
-      r.shadowMap.needsUpdate = was.need;
     }
   }
 }

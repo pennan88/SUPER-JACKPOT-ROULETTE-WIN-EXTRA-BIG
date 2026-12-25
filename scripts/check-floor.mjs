@@ -3,13 +3,14 @@
 // room has its own stretch of wall and its own patch of ground behind it, and you can walk (and the
 // waiter can) from your spot at the roulette table to every archway and from every archway to every
 // other one, keeping clear of everything. The 🍾 VIP lounge is a room with walls and one way in.
+// Up the avenue from the rotunda to the Strip, whatever stops you is something you can see.
 // --map draws it.
 import assert from 'node:assert/strict';
 import {
   HALL, DOOR_W, DOORS, footprint, furnitureColliders, wallsideColliders, loungeWalls, makeRouter, machines, slotStools,
   ROULETTE, VIP, VIP_ROOM, VIP_SERVICE, CAGE, BAR, KEEP, HANGOUTS, BAR_SPOT, BY_HIGHTOP, SLOTS_SIDE, CAGE_SPOT,
   ATRIUM, ROTUNDA, ENTRANCE, TABLES, PALMS, ROUNDS, CHATS, chatSpots, barStools, atriumColumns, rotundaColumns,
-  goRound, pushOut, stepAside,
+  PIT, CRAPS, crapsCrew, crapsRail, goRound, pushOut, stepAside, FOUNTAIN, BODY, KIDNEY, PIT_TABLES, tableChairs, DOORMEN, LOUNGE, ATRIUM_COLUMN,
 } from '../js/floorplan.js';
 
 const DIR = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
@@ -125,6 +126,82 @@ assert.ok(CAGE.x - CAGE.w / 2 - ENTRANCE.x - ENTRANCE.w / 2 >= 12, 'the cage sta
 // the bar's an island: you can walk right round it, stools and all
 for (const [x, z] of [[BAR.x0 - 8, BAR.z], [BAR.x1 + 8, BAR.z], [0, BAR.z - 22], [0, BAR.z + 22]]) assert.ok(gap({ x, z }) > 1.7, `a way round the bar at (${x}, ${z})`);
 assert.ok(barStools().length >= 12, 'somewhere to sit at it');
+
+// ⛲ the fountain: on the avenue in from the Strip, and you go round it, never through it
+{
+  const { x, z, r, stone } = FOUNTAIN;
+  assert.ok(gap({ x, z }) < 0, 'nobody wades through the fountain');
+  let from = null;
+  for (let i = 0; i <= 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    const p = { x: x + Math.cos(a) * (r + 5), z: z + Math.sin(a) * (r + 5) };
+    assert.ok(gap(p) > 3, `room to stand by the fountain at (${p.x.toFixed(1)}, ${p.z.toFixed(1)}): ${gap(p).toFixed(1)}`);
+    if (from) assert.ok(router.seen(from, p), 'and to walk all the way round it');
+    from = p;
+  }
+  assert.ok(gap({ x, z }, [...furniture, ...wallList].filter((c) => c.circle?.[0] !== x || c.circle?.[1] !== z)) > stone, 'nothing stands on its polished stone');
+}
+// 👻 nothing on the avenue you can't see: from the poker table under the dome to the Strip's doors,
+// wherever something stops you there's a thing drawn there (hall3d.js, atrium3d.js, decor3d.js: as wide
+// as it is at the foot), and you don't walk through any of those either
+{
+  const [x0, x1, z0, z1] = [-40, 40, HALL.z0 + 1, -34];
+  const seen = [];
+  const round = (what, x, z, r) => seen.push([what, x, z, r, r, r]);
+  const square = (what, x, z, hw, hd = hw) => seen.push([what, x, z, hw, hd, 0]);
+  round('the fountain', FOUNTAIN.x, FOUNTAIN.z, FOUNTAIN.r);
+  for (const [x, z] of rotundaColumns()) round('a column', x, z, ROTUNDA.column + 1.3);
+  for (const [x, z] of atriumColumns()) square('a square column', x, z, ATRIUM_COLUMN + 0.6);
+  for (const [x, z] of PALMS) round('a palm', x, z, 2.4);
+  for (const [x, z] of LOUNGE) round('a high-top and its stools', x, z, 5);
+  for (const [x, z] of [...DOORMEN, ...CHATS.flatMap(chatSpots)]) round('somebody', x, z, 1.5);
+  for (const t of PIT_TABLES) {
+    square('a pit table', t.x + (t.dir[0] * KIDNEY.d) / 2, t.z + (t.dir[1] * KIDNEY.d) / 2, (t.dir[0] ? KIDNEY.d : KIDNEY.w) / 2 + 0.6, (t.dir[0] ? KIDNEY.w : KIDNEY.d) / 2 + 0.6);
+    for (const [x, z] of tableChairs(t)) round('its chair', x, z, 1.7);
+  }
+  for (const [x, z] of PIT.columns) square("the pit's corner", x, z, PIT.column + 0.3);
+  // (a rope's posts and its velvet)
+  for (const [[ax, az], [bx, bz]] of PIT.ropes) for (let i = 0; i <= 20; i++) round('a rope', ax + ((bx - ax) * i) / 20, az + ((bz - az) * i) / 20, 0.5);
+  for (const at of CRAPS.at) {
+    square('a craps table', ...at, CRAPS.w / 2, CRAPS.d / 2);
+    for (const [x, z] of [...crapsCrew(at), ...crapsRail(at)]) round('somebody at the craps', x, z, 1.5);
+  }
+  square('the glass', ENTRANCE.x, HALL.z0, ENTRANCE.w / 2, 1);
+  square('the wall', 0, HALL.z0, HALL.x1, 1);
+  const nearest = (p) => {
+    let best = [Infinity, null];
+    for (const [what, x, z, hw, hd, r] of seen) {
+      const d = Math.hypot(Math.max(Math.abs(p.x - x) - hw + r, 0), Math.max(Math.abs(p.z - z) - hd + r, 0)) - r;
+      if (d < best[0]) best = [d, what];
+    }
+    return best;
+  };
+  // everywhere you can get to on foot, from the middle of it
+  const C = 0.5;
+  const nx = Math.round((x1 - x0) / C) + 1;
+  const nz = Math.round((z1 - z0) / C) + 1;
+  const spot = (k) => ({ x: x0 + (k % nx) * C, z: z0 + Math.floor(k / nx) * C });
+  const free = Uint8Array.from({ length: nx * nz }, (_, k) => gap(spot(k)) >= BODY - 1e-6);
+  const been = new Uint8Array(nx * nz);
+  const start = Math.round((-52 - z0) / C) * nx + Math.round(-x0 / C);
+  assert.ok(free[start], 'room to stand between the poker table and the fountain');
+  const stack = [start];
+  been[start] = 1;
+  while (stack.length) {
+    const k = stack.pop();
+    const i = k % nx;
+    const p = spot(k);
+    const [off, what] = nearest(p);
+    assert.ok(off > BODY - 0.9, `you don't walk through ${what} at (${p.x}, ${p.z})`);
+    for (const [di, q] of [[-1, k - 1], [1, k + 1], [0, k - nx], [0, k + nx]]) {
+      if (i + di < 0 || i + di >= nx || q < 0 || q >= nx * nz || been[q]) continue;
+      // (an arm's length: any further off and you've been stopped by nothing)
+      if (!free[q]) assert.ok(off < BODY + 1.4, `something you can't see is in the way at (${p.x}, ${p.z}): the nearest thing there is ${what}, ${off.toFixed(1)} off`);
+      else (been[q] = 1), stack.push(q);
+    }
+  }
+  assert.ok(been[Math.round((HALL.z0 + 4 - z0) / C) * nx + Math.round(-x0 / C)], 'up the avenue, round the fountain, to the doors');
+}
 // 👗 the boutique's place: ten metres by eight, a few steps from the doors
 {
   const [x0, z0, x1, z1] = footprint(DOORS.style);

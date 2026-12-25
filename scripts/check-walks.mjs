@@ -3,10 +3,12 @@
 // on in the beer pong room out to the hall, round the table, Dave, the bench and the bar stools, at
 // a fast frame rate and a slow one. Then leans on everything in there from every side: nobody ends
 // up in a wall, or on the wrong side of one. And a walk your keys can't stop always gets you there.
+// Out in the hall: from your table to the fountain, up the avenue to the Strip and back, and out from
+// between any table and its chairs, wherever in there you've been put.
 // --map draws the room, and how long it takes to get out from where.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { HALL, DOOR_W, DOORS, BODY, footprint, spotIn, furnitureColliders, wallsideColliders, makeRouter, makeWayOut } from '../js/floorplan.js';
+import { HALL, DOOR_W, DOORS, BODY, footprint, spotIn, furnitureColliders, wallsideColliders, makeRouter, makeWayOut, FOUNTAIN, KIDNEY, TABLES } from '../js/floorplan.js';
 import { IN_THE_WAY } from '../js/pong-math.js';
 
 // three.js comes off a CDN in the browser: here, just the bits your legs use
@@ -191,4 +193,55 @@ for (const dt of [1 / 144, 1 / 60, 1 / 20]) {
   assert.ok(held.route && held.routeLock && held.pos.z === az - 60, 'told to wait, you wait');
 }
 
-console.log(`walks ok: out of beer pong from all ${spots.length} spots (slowest ${slowest.toFixed(1)} s, from ${where.x.toFixed(2)}, ${where.z.toFixed(2)}; its map made in ${prepMs.toFixed(0)} ms), ${leans} leans on the furniture and nobody in a wall, and being walked always gets you there`);
+// ---------- up the avenue, and out from behind a chair ----------
+let lanes = 0;
+let tight = 0;
+{
+  const out = [...wallsideColliders(), ...furnitureColliders()]; // (the hall's; its walls are a long way off)
+  const walk = (x, z, yaw, secs, dt = 1 / 60, until = () => false) => {
+    const fp = Object.assign(you(x, z), { colliders: out, extra: () => [], yaw });
+    fp.keys.add('KeyW');
+    let t = 0;
+    for (; t < secs && !until(fp.pos); t += dt) fp.update(dt);
+    return { p: fp.pos, t };
+  };
+  // from the poker table under the dome, straight at the fountain: nothing till you're at its brim
+  const brim = FOUNTAIN.z + FOUNTAIN.r + BODY;
+  const there = walk(0, -41, 0, 4);
+  assert.ok(Math.abs(there.p.z - brim) < 0.1 && Math.abs(there.p.x) < 0.1, `from the poker table to the fountain (${there.p.x.toFixed(1)}, ${there.p.z.toFixed(1)})`);
+  // …and from your own spot at the wheel, round the pit
+  const spot = { x: FOUNTAIN.x, z: brim + 4 };
+  const fp = Object.assign(you(0, 17.2), { colliders: out, extra: () => [] });
+  fp.route = makeRouter(out, HALL).route(fp.pos, spot).map(({ x, z }) => new Vector3(x, 0, z));
+  let s = 0;
+  for (; s < 12 && fp.route; s += 1 / 60) fp.update(1 / 60);
+  assert.ok(Math.hypot(fp.pos.x - spot.x, fp.pos.z - spot.z) < 4 && s < 6, `from the wheel to the fountain (${s.toFixed(1)} s)`);
+  // every lane of the avenue, there and back: straight on, or round whatever it is, but never stood still
+  // (bar dead on at the fountain: that's a fountain)
+  for (let x = -18; x <= 18; x += 0.5) {
+    if (!x) continue;
+    for (const [z, yaw, end] of [[-50, 0, HALL.z0 + 4], [HALL.z0 + 4, Math.PI, -50]]) {
+      const on = (p) => (yaw ? p.z >= end : p.z <= end);
+      const { p, t } = walk(x, z, yaw, 16, 1 / 60, on);
+      assert.ok(on(p), `up the avenue ${x} from the middle${yaw ? ', back from the doors' : ''}: stuck at (${p.x.toFixed(1)}, ${p.z.toFixed(1)}) after ${t.toFixed(0)} s`);
+      lanes++;
+    }
+  }
+  // put down anywhere between a table and its chairs (nobody walks in there): you're out in a step or
+  // two, straight on or with a turn of your head. (The two tables either side of your wheel have a rope
+  // and a stone post behind their end chairs, and no floor between: only the middle of those)
+  for (const { id, x, z, dir: [dx, dz] } of TABLES)
+    for (let r = KIDNEY.d - 1; r <= KIDNEY.chairR; r += 0.5)
+      for (let deg = -60; deg <= 60; deg += 5) {
+        if ((id === 'w' || id === 'e') && Math.abs(deg) > 40) continue;
+        const a = Math.atan2(dx, dz) + (deg * Math.PI) / 180;
+        const free = [0, 0.8, -0.8, 1.6, -1.6].some((turn) => {
+          const { p } = walk(x + Math.sin(a) * r, z + Math.cos(a) * r, a + Math.PI + turn, 1);
+          return Math.hypot(p.x - x, p.z - z) > KIDNEY.chairR + 3;
+        });
+        assert.ok(free, `stuck between the table at (${x}, ${z}) and its chairs (${r} out, ${deg}°)`);
+        tight++;
+      }
+}
+
+console.log(`walks ok: out of beer pong from all ${spots.length} spots (slowest ${slowest.toFixed(1)} s, from ${where.x.toFixed(2)}, ${where.z.toFixed(2)}; its map made in ${prepMs.toFixed(0)} ms), ${leans} leans on the furniture and nobody in a wall, and being walked always gets you there; ${lanes} walks along the avenue, and out from between table and chairs from ${tight} spots`);

@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drawLayout } from './layout.js';
 import { finish, evenShine, tileUV } from './decor3d.js';
+import { clay, surface } from './surface3d.js';
 import { HALL, BANKS, CAROUSELS, LOUNGE, SIDE_PITS, CRAPS, SOFAS, bankXZ, machines, furnitureColliders } from './floorplan.js';
 import { THEMES, furnish, placed } from './furniture3d.js';
 import { furnitureHerd } from './crowd3d.js';
+import { castMany, castStill } from './shadows3d.js';
 
 // The casino around the wheel: your roulette table (felt print with the betting layout in front
 // of you, a padded rail, a wooden cabinet down to the carpet, chip stacks), the carpet, the slot
@@ -338,7 +340,7 @@ function slotBellyTexture(renderer) {
 // one batch. where: each machine's matrix (×2.6: they're drawn in their own little units)
 function paintedCabinets(renderer, where, animated) {
   const pickOf = where.map(() => [(Math.random() * 6) | 0, (Math.random() * 6) | 0, (Math.random() * 3) | 0, (Math.random() * 4) | 0]);
-  const screenMats = Array.from({ length: 6 }, () => new THREE.MeshBasicMaterial({ map: slotScreenTexture(renderer) }));
+  const screenMats = Array.from({ length: 6 }, () => new THREE.MeshBasicMaterial({ userData: { shine: 1 }, map: slotScreenTexture(renderer) }));
   const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
   const merge = (list) => {
     const g = mergeGeometries(list, false);
@@ -360,7 +362,7 @@ function paintedCabinets(renderer, where, animated) {
     ]),
   };
   const TOPPERS = [['777', 0], ['JACKPOT', 45], ['WILD', 280], ['BONUS', 190], ['MEGA', 320], ['WIN!', 130]];
-  const topperMats = TOPPERS.map(([label, hue]) => new THREE.MeshBasicMaterial({ map: slotTopperTexture(label, hue, renderer) }));
+  const topperMats = TOPPERS.map(([label, hue]) => new THREE.MeshBasicMaterial({ userData: { shine: 1 }, map: slotTopperTexture(label, hue, renderer) }));
   const belly = slotBellyTexture(renderer);
   const mats = {
     // (colours per machine: the instances carry them)
@@ -459,7 +461,7 @@ function realCabinets(props, renderer, spots, animated) {
     out.push(...worn({ geometry: sign.geometry, material }, where, all.filter((i) => i % 3 === k), (i) => [(theme[i] & 1) / 2, (theme[i] >> 1) / 4], 'slot sign'));
     return material;
   });
-  const reels = { geometry: windowScreen(props.slotScreen[0].geometry), material: new THREE.MeshBasicMaterial({ map: slotScreensTexture(renderer) }) };
+  const reels = { geometry: windowScreen(props.slotScreen[0].geometry), material: new THREE.MeshBasicMaterial({ userData: { shine: 1 }, map: slotScreensTexture(renderer) }) };
   const cell = (i) => theme[i] * 2 + (nth[i] & 1);
   out.push(...worn(reels, where, all, (i) => [(cell(i) % REELS.cols) / REELS.cols, -Math.floor(cell(i) / REELS.cols) / REELS.rows], 'slot screen'));
   animated.glass = [props.slotGlassA[0].material, props.slotGlassB[0].material];
@@ -487,7 +489,7 @@ export function buildScenery(scene, renderer) {
   const weave = finish('carpet', { repeat: [TABLE_W / 4, TABLE_D / 4] });
   const felt = new THREE.Mesh(
     feltGeo,
-    evenShine(new THREE.MeshStandardMaterial({ map: feltTexture(renderer), roughness: 0.92, normalMap: weave.normalMap, normalScale: new THREE.Vector2(0.22, 0.22) }))
+    surface(evenShine(new THREE.MeshStandardMaterial({ map: feltTexture(renderer), roughness: 0.92, normalMap: weave.normalMap, normalScale: new THREE.Vector2(0.22, 0.22) })), 'cloth', { much: 0.5 })
   );
   weave.map.dispose();
   weave.roughnessMap.dispose();
@@ -521,6 +523,8 @@ export function buildScenery(scene, renderer) {
     m.position.set(0, y, TABLE_CZ);
     m.castShadow = m.receiveShadow = true;
     scene.add(m);
+    // (and in the picture of what never moves, for when you're too far off for the other one)
+    if (depth > 0.5) m.updateMatrix(), castStill(m.geometry.clone().applyMatrix4(m.matrix));
     return m;
   };
   // (an extrusion's uvs are in its own units: the finishes are told how many repeats a unit is)
@@ -542,9 +546,9 @@ export function buildScenery(scene, renderer) {
   extrude(tableShape(-1.3, 0.6, R_FAR - 1.3), 0.25, 0, gold, FLOOR_Y + 0.9);
   extrude(tableShape(-1.9, 0.3, R_FAR - 1.9), 0.9, 0, kick, FLOOR_Y);
 
-  // --- chip stacks on the felt ---
+  // --- chip stacks on the felt --- (in the very same clay as the ones you'll lay: table3d.js)
   const chipMats = CHIP_COLORS.map((col) => {
-    const top = new THREE.MeshStandardMaterial({ map: chipTopTexture(col, renderer), roughness: 0.4 });
+    const top = clay({ map: chipTopTexture(col, renderer), roughness: 0.4 });
     return { col, top, side: chipSideTexture(col, renderer) };
   });
   const CHIP_H = 0.06;
@@ -556,7 +560,7 @@ export function buildScenery(scene, renderer) {
     side.repeat.set(3, n);
     side.needsUpdate = true;
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H * n, 40), [
-      new THREE.MeshStandardMaterial({ map: side, roughness: 0.4 }),
+      clay({ map: side, roughness: 0.4 }),
       m.top,
       m.top,
     ]);
@@ -575,7 +579,7 @@ export function buildScenery(scene, renderer) {
   for (const [x, z, mi] of [[-4.6, 5.3, 1], [4.8, 5.2, 4], [-6.9, 0.2, 3], [7.0, -0.6, 0]]) {
     const m = chipMats[mi];
     const chip = new THREE.Mesh(new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 40), [
-      new THREE.MeshStandardMaterial({ map: m.side, roughness: 0.4 }), m.top, m.top,
+      clay({ map: m.side, roughness: 0.4 }), m.top, m.top,
     ]);
     chip.position.set(x, TABLE_Y + CHIP_H / 2, z);
     chip.rotation.y = rand(0, 6);
@@ -636,6 +640,7 @@ export function buildScenery(scene, renderer) {
   const spots = machines();
   const S = 2.6; // (the painted ones are drawn in their own little units: ×2.6 is person-sized)
   const where = spots.map(({ x, z, yaw }) => placed(x, FLOOR_Y, z, yaw, S));
+  castMany('machine', spots);
   furnish(
     scene,
     (props) => realCabinets(props, renderer, spots, animated),

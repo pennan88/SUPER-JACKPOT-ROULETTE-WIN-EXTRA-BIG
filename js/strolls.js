@@ -15,6 +15,7 @@ const ASIDE = 4.5; // …and this is how far over they'll go
 const BODY = 1.6; // the room somebody needs to stand in
 const TIGHT = 1.2; // …and the least they'll squeeze by with
 const SIDLE = 14; // how fast they step aside (units a second)
+const HURRY = 36; // …and as fast as anybody ever moves, all told
 const AHEAD = 3; // seconds they look ahead
 const PATIENCE = 3.5; // seconds they'll stand there before they turn round
 
@@ -263,7 +264,13 @@ export function makeStrolls({ rounds, you, clear = () => 99, movers = () => [] }
     else if (!bump(w, ...at(w.u, side))) (w.side = side), (w.pace *= 0.5);
     else if (!bump(w, ...at(u, w.side))) w.u = u;
     else w.pace *= 0.5;
+    const [wx, wz] = [w.x, w.z];
     place(w);
+    // (stepped well over to one side as the lane turns a corner, that side has a long way round to go: it
+    // takes them a moment, not a jump)
+    const far = Math.hypot(w.x - wx, w.z - wz);
+    const most = HURRY * dt;
+    if (far > most) (w.x = wx + ((w.x - wx) * most) / far), (w.z = wz + ((w.z - wz) * most) / far);
 
     // stood about long enough: they've forgotten something
     w.wait = w.pace < 0.12 && !w.halt ? w.wait + dt : 0;

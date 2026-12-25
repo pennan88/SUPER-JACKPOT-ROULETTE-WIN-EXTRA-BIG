@@ -224,7 +224,7 @@ export function createHappenings3d({ wheel, board, spotPos, you, route, roomAt, 
   // the blackout's chips, and the high roller's: instanced, a draw each however many there are
   const FLOOR_N = 10;
   const ROLL_N = 14;
-  const floorChips = new THREE.InstancedMesh(chipGeo(0.5, 0.11), new THREE.MeshBasicMaterial({ color: 0xffe9a0, toneMapped: false }), FLOOR_N);
+  const floorChips = new THREE.InstancedMesh(chipGeo(0.5, 0.11), new THREE.MeshBasicMaterial({ userData: { shine: 0 }, color: 0xffe9a0, toneMapped: false }), FLOOR_N);
   const floorGlow = new THREE.InstancedMesh(new THREE.PlaneGeometry(3.2, 3.2).rotateX(-Math.PI / 2), glow(), FLOOR_N);
   const rollChips = new THREE.InstancedMesh(chipGeo(0.42, 0.1).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ roughness: 0.45 }), ROLL_N);
   for (let i = 0; i < ROLL_N; i++) rollChips.setColorAt(i, new THREE.Color(CHIP_COLORS[i % CHIP_COLORS.length]));

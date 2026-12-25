@@ -18,6 +18,7 @@ import { EYE_H, world, frameHooks, overHooks } from './world.js';
 import { handedOver, leaveLine, myTurn, notYet } from './compile.js';
 import { warm } from './props3d.js';
 import { hands, near } from './hands3d.js';
+import { surface } from './surface3d.js';
 import { emit } from './events.js';
 import { RARITIES, NUMERAL } from './powerups-math.js';
 import { ACTS, DEEP, Kit, PROPS, TALL, WIDE, cardFace, cardFrame, makeProp, medalShard, openAt, plate, sweep, write } from './powerprops.js';
@@ -83,7 +84,7 @@ export const looks = (more = {}) => ({
 const faceLooks = () => looks({ uFoil: { value: 0 }, uGlint: { value: -9 }, uDeep: { value: 1 }, uWin: { value: new THREE.Vector4(0, 0, 1, 1) }, uLift: { value: 0 }, uGlow: { value: 1 } });
 
 export function metal(u) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, transparent: true });
+  const m = surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, transparent: true }), 'none');
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 finish;\nvarying vec4 vFinish;\nvarying vec3 vP, vEye;').replace('#include <begin_vertex>', `#include <begin_vertex>\nvFinish = finish;${EYE}

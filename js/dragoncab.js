@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BELLY, DECK, HEAD, KEYS, KEY_UP, LANTERNS, LANTERN_DROP, LEVER, PEARL, PLAQUE, SIDES, STRIP } from './dragonplan.js';
-import { carved, finish } from './treasure.js';
+import { carved, finish, treasure } from './treasure.js';
 import { CAPS, DISPLAY, KEYCAPS, PANE, SIGN_UV, canvas, glowTexture, paintCap, paintDisplay, paintLeft, paintRight, paintSigns, tex } from './dragonglass.js';
 import { bumpy } from './roomkit.js';
 
@@ -90,6 +90,22 @@ function keyCaps() {
   return all;
 }
 
+/** 🏮 The lantern's points in two lots: its silk (lit from inside), and the gold, jade and tassel round it.
+ *  Only the silk's a lamp, so only the silk glows, and the ribs stay sharp in front of it. */
+function silkFirst(g) {
+  const { index, attributes } = g;
+  if (g.groups.length || !index || !attributes.aSurf) return;
+  const lit = [];
+  const rest = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const t = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+    (attributes.aSurf.getW(t[0]) > 0.1 ? lit : rest).push(...t);
+  }
+  g.setIndex(new THREE.BufferAttribute(new Uint16Array([...lit, ...rest]), 1));
+  g.addGroup(0, lit.length, 0);
+  g.addGroup(lit.length, rest.length, 1);
+}
+
 export class DragonCab {
   /** kinds: the jewels (dragonboard.js), to hang the real ones on the glasses. */
   constructor(scene, kinds) {
@@ -133,8 +149,10 @@ export class DragonCab {
 
     // 🏮 the lanterns: the two lights that warm the lacquer hang in them (slots3d.js puts them there)
     this.silk = finish();
+    this.silk.userData.shine = 5;
+    treasure.then(() => silkFirst(carved('lantern')));
     this.lanterns = LANTERNS.map((at, i) => {
-      const L = add('lantern', this.silk);
+      const L = add('lantern', [this.silk, this.gold]);
       L.position.set(...at);
       halo(0xff6a24, 1.9, [0, -LANTERN_DROP + 0.05, 0.02], L).userData.i = i;
       return L;
@@ -142,7 +160,7 @@ export class DragonCab {
 
     // 💡 the light lines
     this.led = { uTime: { value: 0 }, uMode: { value: 0 }, uSpin: { value: 0 }, uWin: { value: 0 } };
-    add('leds', new THREE.ShaderMaterial({ uniforms: this.led, vertexShader: LED_VERT, fragmentShader: LED_FRAG }));
+    add('leds', new THREE.ShaderMaterial({ userData: { shine: 3 }, uniforms: this.led, vertexShader: LED_VERT, fragmentShader: LED_FRAG }));
 
     // the sign over the eaves and the belly glass: one picture, one draw
     const [sc, sg] = canvas(1024, 512, true);
@@ -154,6 +172,7 @@ export class DragonCab {
       return p.rotateX(-tilt).translate(x, y, z);
     };
     this.signs = new THREE.Mesh(mergeGeometries([quad(PLAQUE.w, PLAQUE.h, SIGN_UV.plaque, PLAQUE.tilt, PLAQUE.at), quad(BELLY.w, BELLY.h, SIGN_UV.belly, 0, BELLY.at)]), this.lit(tex(sc)));
+    this.signs.material.userData.shine = 2; // (letters full of light, not a picture on a screen)
     g.add(this.signs);
 
     // ---- the deck: everything on it lies in one group (x across, y up its slope, z up off it)

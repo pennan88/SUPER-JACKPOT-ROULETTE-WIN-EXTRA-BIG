@@ -80,7 +80,7 @@ function build() {
   scene.add(mesh);
   L = { w, scene, mesh, u, at, glow, when, up: false };
   warm(scene, { target: scene }).then(() => (L.up = true));
-  lensHooks.unshift(draw); // (before your drunk eyes get hold of it: it swims with everything else)
+  lensHooks.push(draw); // (before your drunk eyes get hold of it: it swims with everything else)
 }
 /** Get it built (from an idle moment: props3d.js later()). */
 export const readyFloor = () => L || (world() && build());

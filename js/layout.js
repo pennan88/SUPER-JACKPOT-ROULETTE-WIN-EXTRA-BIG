@@ -43,10 +43,24 @@ export function rectOf(key) {
   return null;
 }
 
+// 🪙 A chip: how wide (from its middle) and how thick it is on your rack. On the felt it's a bit smaller (`s`),
+// thinner on top of that (`thin`), and never put down quite straight (`off`, each way).
+export const CHIP = { r: 0.3, h: 0.07 };
+export const LAID = { s: 0.85, thin: 0.75, off: 0.015 };
+// What a bet's chips stand in. The lines and corners are only half a number apart, so whatever's on the
+// numbers is one pile, bang on its spot: two of them and they'd be in the neighbours' chips. Two go side by
+// side where there's a whole box of felt for them. (scripts/check-chips.mjs tries every bet next to every other)
+const ONE_PILE = [[{ x: 0, z: 0, most: 8 }]];
+const IN_A_BOX = [[{ x: 0, z: 0, most: 5 }], [-0.28, 0.28].map((x) => ({ x, z: 0, most: 5 }))];
+/** The ways a bet's chips may be piled up round its spot (chips.js heap()). */
+export const pilesOn = (key) => (/^(n|s|c|st|sl)\d/.test(key) ? ONE_PILE : IN_A_BOX);
+
+const NEARER = 0.07; // the dozens' chips, a bit your side of the middle: there are six lines along their far edge
+
 /** Where chips on a bet stack: [x, z]. */
 export function spotOf(key) {
   const rc = rectOf(key);
-  if (rc) return [rc.x + rc.w / 2, rc.z + rc.d / 2];
+  if (rc) return [rc.x + rc.w / 2, rc.z + rc.d / 2 + (/^dozen/.test(key) ? NEARER : 0)];
   let m = /^s(\d+)-(\d+)$/.exec(key);
   if (m) {
     const a = +m[1];

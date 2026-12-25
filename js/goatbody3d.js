@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import { strokes } from './letters3d.js';
+import { surface } from './surface3d.js';
 
 const calm = () => document.body.classList.contains('reduce-motion');
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -485,6 +486,7 @@ export function goatMaterial() {
   if (MAT) return MAT;
   const noise = hairs();
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, envMapIntensity: 0.7 });
+  surface(m, null, { rim: 1.6 }); // (the light behind it catches in its coat)
   m.userData.shared = true;
   m.userData.noise = noise;
   m.onBeforeCompile = (s) => {

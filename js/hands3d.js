@@ -19,6 +19,7 @@
 
 import * as THREE from 'three';
 import { armsOf, forgetArms, handsOf, pull, upFront } from './body3d.js';
+import { surface } from './surface3d.js';
 
 const calm = () => document.body.classList.contains('reduce-motion') || !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const clamp = THREE.MathUtils.clamp;
@@ -229,7 +230,7 @@ let solid = null;
 /** Metal, ivory and leather in one go: each vertex knows its own colour and how shiny it is. */
 function solidMat() {
   if (solid) return solid;
-  solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
+  solid = surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 }), 'none');
   solid.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 finish;\nvarying vec2 vFinish;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFinish = finish;');
     s.fragmentShader = s.fragmentShader

@@ -7,6 +7,7 @@ import { avatarBits, buildAvatar, disposeAvatar } from './avatar.js';
 import { EYE_H, FLOOR, allWings, frameHooks, world, wingAt } from './world.js';
 import { Arms, Fighter, compiled, flat, setHands } from './hands3d.js';
 import { reel } from './drunk-math.js';
+import { shadowHead } from './shadows3d.js';
 
 /** 🎥 B: see yourself from behind (third person) while you walk about. Any game puts you back in your own eyes. */
 export const view = { third: false };
@@ -33,6 +34,7 @@ function sized(a, head) {
     a.top = [a.head, ...a.body.children.filter((m) => m !== a.head && m.position.y >= 1.45 && !m.isGroup)];
     for (const m of a.top) m.visible = false;
     a.inside?.(true);
+    a.root.add(shadowHead()); // (your shadow's got a head on it all the same, and arms)
   }
   return a;
 }

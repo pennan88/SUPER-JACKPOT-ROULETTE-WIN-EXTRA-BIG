@@ -3,8 +3,8 @@
 //
 // It's built to be cheap to draw: a table with five people, a hand of cards and a pile of chips used
 // to cost ~650 draws a frame (each person ~50 little meshes, every chip three, every card six, and
-// a shadow pass on top). Now people are merged per moving part, every chip in the room is one of six
-// instanced meshes, and every card is one mesh on one sheet of card faces. Everything that's said or
+// a shadow pass on top). Now people are merged per moving part, every chip in the room is in one
+// instanced mesh, and every card is one mesh on one sheet of card faces. Everything that's said or
 // shown (totals, speech bubbles, name tags, BLACKJACK!) is a sign in the room, not HTML over it.
 
 import * as THREE from 'three';
@@ -12,11 +12,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Stage3D, texFrom } from './kitchen3d.js';
 import { Kit, materialSet, finish, CARPET_TILE, wallRun, floorAndCeiling, credenza, frame } from './decor3d.js';
 import { bumpy, tiled, wear } from './roomkit.js';
+import { clay } from './surface3d.js';
+import { beams } from './shafts3d.js';
 import { buildAvatar, animateAvatar, seeThrough, DEFAULT_LOOK } from './avatar.js';
 import { applaud, bystander, carryOn, clapping, headTo, nearest, notice, watching } from './gaze.js';
 import { bringIn, getRenderer } from './world.js';
 import { handedOver, leaveLine, quietTurn, whenCompiled } from './compile.js';
 import * as layout from './felt.js';
+import { KINDS, heap, kindOf, short } from './chips.js';
 
 const TABLE_Y = layout.TOP_Y;
 const FLOOR_Y = -1.34; // where everyone's shoes are // the felt (same height as the roulette table, so the casino fits around it)
@@ -35,7 +38,7 @@ export const CARD_W = layout.CARD.w;
 export const CARD_H = layout.CARD.h;
 const ROOM = 16; // the room's floor, wall to wall (main.js: its box is -8 … 8)
 const HALL_K = 2.35 / 14.8; // the hall's units in this room's (the casino's eye height is this room's)
-const SHOE = new THREE.Vector3(3.05, TABLE_Y + 0.42, -1.72);
+const SHOE = new THREE.Vector3(layout.SHOE.x, TABLE_Y + layout.SHOE.y + 0.22, BACK_Z + layout.SHOE.z + 0.15); // (where the cards come out)
 const DISCARD = new THREE.Vector3(layout.THINGS.discards[0], TABLE_Y + 0.11, BACK_Z + layout.THINGS.discards[1]);
 const LID = TABLE_Y + 0.22; // the top of it
 const UP = new THREE.Vector3(0, 1, 0);
@@ -51,6 +54,7 @@ const polar = (r, deg, y) => {
 // 🪑 which stool you're on (blackjack.js setSeat): your eyes are the middle one's, turned round the
 // dealer's edge to wherever you actually sat; your cards and bets have a layout for each (felt.js)
 let MY_DEG = 0;
+let SLIM = false; // 📱 …and a tall, narrow window has one of its own (BlackjackTable.resize)
 const mine = (v) => {
   if (!MY_DEG) return v;
   v.z -= BACK_Z;
@@ -65,39 +69,48 @@ export const MAX_HANDS = 3;
 
 // where things go on the felt (which spot's whose: felt.js; `y` up off it)
 const on = ({ x, z }, y = 0) => new THREE.Vector3(x, TABLE_Y + y, BACK_Z + z);
+// (your own things know where they'd go now, should the window change shape: `again()`, for BlackjackTable.relay)
+const still = (where) => Object.assign(where(), { again: () => still(where) });
 const lift = (i) => 0.006 + i * 0.002;
+// 🪙 …and where chips go: the middle of it, and the ways to pile them up round that (`ways`, chips.js heap()),
+// all of them low enough for you to see your cards past them from the stool you're on (hands: how many you've
+// got out, if it's yours: true, any number of them)
+const chipsOn = (where, hands = true) => {
+  const piles = where();
+  const v = on({ x: 0, z: 0 });
+  const c = { x: piles.reduce((a, p) => a + p.x, 0) / piles.length, z: piles.reduce((a, p) => a + p.z, 0) / piles.length };
+  v.ways = layout.waysOn(MY_DEG, piles, SLIM && hands).map((w) => w.map((p) => ({ ...p, x: p.x - c.x, z: p.z - c.z })));
+  v.x += c.x;
+  v.z += c.z;
+  v.again = () => chipsOn(where, hands);
+  return v;
+};
 export const SPOTS = {
   dealer: (i) => new THREE.Vector3(-0.55 + i * 0.36, TABLE_Y + 0.006 + i * 0.002, -1.0),
-  hand: (h, n, i) => on(layout.handAt(MY_DEG, h, n, i), lift(i)),
-  bet: (h, n) => on(layout.betAt(MY_DEG, h, n)),
-  pay: (h, n) => on(layout.payAt(MY_DEG, h, n)), // (what a hand won, next to its bet)
-  tag: (h, n, cards) => on(layout.tagAt(MY_DEG, h, n, cards), 0.1), // (the sign with a hand's total)
-  // the side bets, by your main circle (won: where they're paid)
-  side: (kind, won = false) => on(layout.sideAt(MY_DEG, kind, won)),
+  hand: (h, n, i) => still(() => on(layout.handAt(MY_DEG, h, n, i, SLIM), lift(i))),
+  bet: (h, n) => chipsOn(() => layout.betPiles(MY_DEG, h, n, SLIM), n),
+  pay: (h, n) => chipsOn(() => layout.payPiles(MY_DEG, h, n, SLIM), n), // (what a hand won, next to its bet)
+  // (the sign with a hand's total)
+  tag: (h, n, cards) => still(() => ((t) => Object.assign(on(t, t.y), { small: t.small }))(layout.tagAt(MY_DEG, h, n, cards, SLIM))),
+  // the side bets, by your main circle (won: where they're paid), with n hands out
+  side: (kind, won = false, n = 1) => chipsOn(() => layout.sidePiles(MY_DEG, kind, won, n, SLIM), n),
   myRot: () => (MY_DEG * Math.PI) / 180, // (your cards face you)
   // by your bet, as you see it from your stool: x to your right, y up, z towards you
-  by: (x, y, z) => on(layout.betAt(MY_DEG, 0, 1)).add(new THREE.Vector3(x, y, z).applyAxisAngle(UP, SPOTS.myRot())),
+  by: (x, y, z) => on(layout.betAt(MY_DEG, 0, 1, SLIM)).add(new THREE.Vector3(x, y, z).applyAxisAngle(UP, SPOTS.myRot())),
   // …and a thing a card's put over the table for a moment (felt.js SHOWS)
   shows: (name) => mine(new THREE.Vector3(...layout.SHOWS[name])),
   tip: () => new THREE.Vector3(0.55, TABLE_Y, -1.15),
   // whoever's on the stool at `deg`: their cards, turned to face them, their bet, what it won, their total
   seatCard: (deg, i) => on(layout.seatCardAt(deg, i), lift(i)),
   seatRot: (deg) => (deg * Math.PI) / 180,
-  seatBet: (deg) => on(layout.seatBetAt(deg)),
-  seatPay: (deg) => on(layout.seatPayAt(deg)),
+  seatBet: (deg) => chipsOn(() => layout.seatBetPiles(deg)),
+  seatPay: (deg) => chipsOn(() => layout.seatPayPiles(deg)),
   seatTag: (deg, cards) => on(layout.seatTagAt(deg, cards), 0.1),
 };
 
-const CHIP_COLORS = { 1: '#f2f2f2', 5: '#d62b2b', 25: '#1f9d4c', 100: '#161616', 500: '#7b3fbf', 1000: '#e8a321' };
-const DENOMS = [1000, 500, 100, 25, 5, 1];
-const CHIP_KINDS = [1, 5, 25, 100, 500, 1000]; // their order on the chip sheet
 const YOURS = /^(pending|bet|side-|tip)/; // the piles you put down yourself (👑)
-const CHIP_CAP = 160; // chips of one colour on the table at once (a full table with every bet out is ~60)
-const breakdown = (v) => {
-  const out = [];
-  for (const d of DENOMS) while (v >= d && out.length < 14) (out.push(d), (v -= d));
-  return out;
-};
+const CHIP_CAP = 320; // chips on the table at once (every stool's bets and winnings and the dealer's tray: ~180)
+const ONE_PILE = [[{ x: 0, z: 0, most: layout.MOST }]];
 const money = (n) => '$' + Math.round(n).toLocaleString('en-US');
 
 const DEALER_LOOK = {
@@ -262,47 +275,60 @@ function sheetBox(w, h, d, top, bottom) {
 }
 const BACK = CARD_KEYS.indexOf('back');
 
-// ---------- 🪙 the chips: one sheet of six faces, one instanced mesh per colour ----------
+// ---------- 🪙 the chips: every kind's face on one sheet, and every chip in one instanced mesh ----------
+const FACE = 128; // a face on the sheet
+const SHEET_X = 16; // …and how many of them side by side
+const SHEET_Y = Math.ceil(KINDS.length / SHEET_X);
 function chipSheet(gold = false) {
   const c = document.createElement('canvas');
-  c.width = 128 * CHIP_KINDS.length;
-  c.height = 128;
+  c.width = FACE * SHEET_X;
+  c.height = FACE * SHEET_Y;
   const x = c.getContext('2d');
-  CHIP_KINDS.forEach((value, i) => {
-    const col = gold ? '#f0b83c' : CHIP_COLORS[value]; // (👑 or solid gold, with what it's worth in its own colour)
+  KINDS.forEach(({ v, color, ink, stamp }, i) => {
     x.save();
-    x.translate(i * 128, 0);
-    x.fillStyle = col; // (the corners too: the chip's rim is painted from there)
-    x.fillRect(0, 0, 128, 128);
-    x.strokeStyle = gold ? '#fff0b4' : '#fff';
+    x.translate((i % SHEET_X) * FACE, Math.floor(i / SHEET_X) * FACE);
+    x.fillStyle = gold ? '#f0b83c' : color; // (👑 or solid gold, with what it's worth in its own colour)
+    x.fillRect(0, 0, FACE, FACE); // (the corners too: the chip's rim is painted from there)
+    x.strokeStyle = gold ? '#fff0b4' : v < 5000 ? '#fff' : ink; // (the high ones have spots of their own)
     x.lineWidth = 10;
     x.setLineDash([16, 18]);
     x.beginPath();
     x.arc(64, 64, 56, 0, 7);
     x.stroke();
     x.setLineDash([]);
-    x.fillStyle = gold ? (value === 1 ? '#6b4a08' : value === 1000 ? '#3a2600' : CHIP_COLORS[value]) : value === 1 ? '#222' : '#fff';
-    x.font = 'bold 34px Georgia, serif';
+    x.fillStyle = gold ? stamp : ink;
+    const text = short(v).toUpperCase();
+    x.font = `bold ${text.length > 3 ? 29 : 34}px Georgia, serif`;
     x.textAlign = 'center';
     x.textBaseline = 'middle';
-    x.fillText(value >= 1000 ? '1K' : String(value), 64, 66);
+    x.fillText(text, 64, 66);
     x.restore();
   });
   return c;
 }
 
-function chipGeometry(i) {
+/** A chip, its picture anywhere on the sheet: `face` says which one, chip by chip (chipClay). */
+function chipGeometry(cap) {
   const seg = 28;
-  const g = new THREE.CylinderGeometry(0.16, 0.16, 0.045, seg);
+  const g = new THREE.CylinderGeometry(layout.CHIP_R, layout.CHIP_R, layout.CHIP_T, seg);
   const uv = g.attributes.uv;
-  const n = CHIP_KINDS.length;
   const side = (seg + 1) * 2; // the rim's vertices come first, then the two faces
   for (let k = 0; k < uv.count; k++) {
-    if (k < side) uv.setXY(k, (i * 128 + 4) / (128 * n), 0.97);
-    else uv.setXY(k, (i + 0.02 + uv.getX(k) * 0.96) / n, 0.02 + uv.getY(k) * 0.96);
+    if (k < side) uv.setXY(k, 4 / FACE, 0.97);
+    else uv.setXY(k, 0.02 + uv.getX(k) * 0.96, 0.02 + uv.getY(k) * 0.96);
   }
   g.clearGroups();
+  g.setAttribute('face', new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2).setUsage(THREE.DynamicDrawUsage));
   return g;
+}
+/** What they're made of, gold ones too: one shader, made with the room's (the roulette rack does the same). */
+function chipClay(map, more) {
+  const m = clay({ map, ...more });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'attribute vec2 face;\n' + sh.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>\n\tvMapUv = ( vMapUv + face ) / vec2( ${SHEET_X}.0, ${SHEET_Y}.0 );`);
+  };
+  m.customProgramCacheKey = () => 'table-chips';
+  return m;
 }
 
 const FELTS = { classic: ['#16864d', '#063b21'], highlimit: ['#8a1830', '#34050f'] };
@@ -365,32 +391,34 @@ function feltCanvas(style = 'classic') {
   }
   x.fillStyle = gold;
   arcText('✦ INSURANCE PAYS 2 TO 1 ✦', 2.425, 38, Math.PI * 0.78, Math.PI * 0.22);
-  // betting circles (one, or two when you split)
-  const circle = (bx, bz, label, r = 0.36) => {
-    const px = cx + bx * k;
-    const py = (bz - BACK_Z) * k;
+  // the betting rings (one, or two when you split): each round all the piles that could stand in it
+  const ring = (piles, label, size, room = 0.045) => {
+    const [p, q] = [piles[0], piles[piles.length - 1]];
+    const c = { x: piles.reduce((n, o) => n + o.x, 0) / piles.length, z: piles.reduce((n, o) => n + o.z, 0) / piles.length };
+    // (side by side in a row: a long one. In a triangle: round)
+    const row = piles.length > 1 && piles.every((o) => Math.abs((q.x - p.x) * (o.z - p.z) - (q.z - p.z) * (o.x - p.x)) < 0.05);
+    const long = row ? Math.hypot(q.x - p.x, q.z - p.z) / 2 : 0;
+    const r = layout.CHIP_R + room + (row ? 0 : Math.max(...piles.map((o) => Math.hypot(o.x - c.x, o.z - c.z))));
+    x.save();
+    x.translate(cx + c.x * k, c.z * k);
+    x.rotate(row ? Math.atan2(q.z - p.z, q.x - p.x) : 0);
     x.strokeStyle = gold;
-    x.lineWidth = 6;
-    x.beginPath();
-    x.arc(px, py, r * k, 0, Math.PI * 2);
-    x.stroke();
-    x.lineWidth = 2;
-    x.beginPath();
-    x.arc(px, py, (r - 0.06) * k, 0, Math.PI * 2);
-    x.stroke();
+    for (const [w, d] of [[6, 0], [2, 0.03]]) {
+      x.lineWidth = w;
+      x.beginPath();
+      x.roundRect(-(long + r - d) * k, -(r - d) * k, (long + r - d) * 2 * k, (r - d) * 2 * k, (r - d) * k);
+      x.stroke();
+    }
     x.fillStyle = 'rgba(232, 195, 90, 0.55)';
-    x.font = `bold ${r < 0.3 ? 20 : 26}px Georgia, serif`;
-    x.fillText(label, px, r < 0.3 ? py : py + (r + 0.08) * k);
+    x.font = `bold ${size}px Georgia, serif`;
+    x.fillText(label, 0, 0);
+    x.restore();
   };
-  const spot = (p, label, r) => circle(p.x, BACK_Z + p.z, label, r);
-  spot(layout.betAt(0, 0, 1), 'BET');
-  for (const h of [0, 1]) spot(layout.betAt(0, h, 2), '✦', 0.26);
-  spot(layout.sideAt(0, 'pairs'), 'PAIRS', 0.2);
-  spot(layout.sideAt(0, 'trips'), '21+3', 0.2);
-  for (const deg of SEAT_ANGLES) {
-    if (!deg) continue; // (the middle one's the full layout, above)
-    spot(layout.seatBetAt(deg), '', 0.24);
-  }
+  ring(layout.betPiles(0, 0, 1), 'BET', 30);
+  for (const h of [0, 1]) ring(layout.betPiles(0, h, 2), '✦', 26, 0.012);
+  ring(layout.sidePiles(0, 'pairs'), 'PAIRS', 17, 0.03);
+  ring(layout.sidePiles(0, 'trips'), '21+3', 20, 0.03);
+  for (const deg of SEAT_ANGLES) if (deg) ring(layout.seatBetPiles(deg), '', 20); // (the middle one's the full layout, above)
   // the dealer's card box
   x.strokeStyle = 'rgba(232, 195, 90, 0.4)';
   x.setLineDash([14, 10]);
@@ -1175,13 +1203,19 @@ export class BlackjackTable extends Stage3D {
       }
       const style = TOTAL_STYLE[it.cls || ''] || {};
       t.paint(`${it.text}|${it.cls}|${it.on}`, (x, W, H) => paintPill(x, W, H, it.text, { ...style, glow: it.on ? '#2de0ff' : null }));
-      const k = it.small ? 0.82 : 1;
-      t.size(0.5 * k, 0.148 * k);
-      t.sprite.position.copy(it.at);
+      t.small = it.small;
+      this.placeTotal(t, it.at);
       t.sprite.visible = true;
       seen.add(it.key);
     }
     for (const [k, t] of this.totals) if (!seen.has(k)) t.sprite.visible = false;
+  }
+
+  placeTotal(t, at) {
+    t.at = at;
+    const k = t.small || at.small ? 0.82 : 1;
+    t.size(0.5 * k, 0.148 * k);
+    t.sprite.position.copy(at);
   }
 
   /** BLACKJACK! BUST! The big news, over the middle of the table for a couple of seconds. */
@@ -1190,6 +1224,24 @@ export class BlackjackTable extends Stage3D {
     b.paint(`${cls}|${text}`, (x, W, H) => paintBanner(x, W, H, text, cls));
     b.sprite.visible = true;
     this.bannerT = 0;
+  }
+
+  resize() {
+    super.resize();
+    const slim = layout.slimIn(this.camera.aspect);
+    if (slim === SLIM) return;
+    SLIM = slim;
+    if (this.stacks) this.relay(); // (not on the way in: there's nothing out yet)
+  }
+  /** 📱 You've turned your phone round: your cards, your chips and your totals go where they are in this window. */
+  relay() {
+    for (const { mesh, home } of this.cards) {
+      if (!home?.again) continue; // (the dealer's, and everybody else's)
+      home.copy(home.again()); // (one that's on its way there now comes down in the new place)
+      mesh.position.copy(home);
+    }
+    for (const [key, st] of [...this.stacks]) if (st.home?.again && !st.going) this.setStack(key, st.amount, st.home.again());
+    for (const t of this.totals.values()) if (t.at?.again) this.placeTotal(t, t.at.again());
   }
 
   /** 🪑 You sat on the stool at `deg`: your eyes (the game's view), cards and bets go there. */
@@ -1319,8 +1371,14 @@ export class BlackjackTable extends Stage3D {
     this.parts.leather.push(clad('leather', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, 0.17, 14), null, 0xa89088));
     add(new THREE.BoxGeometry(2.2, 0.08, 0.5), 0x8c8c8c, put(0, TABLE_Y + 0.04, BACK_Z + 0.3));
     // the shoe: a leaning box of cards (the cards in it are real ones, on the card sheet)
-    const shoe = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.2, -0.5, 0)).setPosition(SHOE.x, TABLE_Y + 0.2, SHOE.z - 0.15);
-    add(new THREE.BoxGeometry(0.62, 0.38, 0.9), 0xb0a49c, shoe);
+    const { x: sx, y: sy, z: sz, w: sw, h: sh, d: sd, tilt, turn } = layout.SHOE;
+    const shoe = put(sx, TABLE_Y + sy, BACK_Z + sz, tilt, turn);
+    add(new THREE.BoxGeometry(sw, sh, sd), 0xb0a49c, shoe);
+    // …on its shelf: a leaf of the table's own wood behind the dealer's edge, a bracket under it, and a
+    // foot that holds the back of the shoe up
+    add(new THREE.BoxGeometry(1.06, 0.1, 0.88), 0xffffff, put(sx, TABLE_Y - 0.054, BACK_Z - 0.44));
+    add(new THREE.BoxGeometry(0.72, 0.3, 0.5), 0xffffff, put(sx, TABLE_Y - 0.25, BACK_Z - 0.25));
+    add(new THREE.BoxGeometry(0.5, 0.1, 0.14), 0xb0a49c, put(sx - Math.sin(turn) * 0.36, TABLE_Y + 0.046, BACK_Z + sz - Math.cos(turn) * 0.36, 0, turn));
     add(new THREE.BoxGeometry(0.55, 0.22, 0.75), 0xb0a49c, put(DISCARD.x, DISCARD.y, DISCARD.z, 0, layout.SWEPT.turn));
     const deck = new THREE.Mesh(sheetBox(0.52, 0.3, 0.8, BACK, BACK).applyMatrix4(new THREE.Matrix4().makeTranslation(0, 0.05, 0.02).premultiply(shoe)), this.cardMat);
     s.add(deck);
@@ -1336,9 +1394,9 @@ export class BlackjackTable extends Stage3D {
     s.add(floor);
 
     // the dealer's chip tray, stacked by colour
-    [1000, 500, 100, 25, 5, 1, 1, 5, 25, 100].forEach((v, i) => {
-      const n = 2 + ((i * 7) % 3);
-      this.newStack(Array(n).fill(v), new THREE.Vector3(-0.99 + i * 0.22, TABLE_Y + 0.1, BACK_Z + 0.3), { s: 0.62, step: 0.045, base: 0, spin: false });
+    [100000, 25000, 5000, 1000, 500, 100, 25, 5, 1, 25].forEach((v, i) => {
+      const n = 3 + ((i * 7) % 3);
+      this.newStack([{ x: 0, z: 0, chips: Array(n).fill(v) }], new THREE.Vector3(-0.99 + i * 0.22, TABLE_Y + 0.08, BACK_Z + 0.3), { s: 0.78, spin: false });
     });
   }
 
@@ -1359,6 +1417,9 @@ export class BlackjackTable extends Stage3D {
     this.parts.chrome.push(bare(box(3.42, 0.07, 1.12, hy), null, 0xd9ab52));
     this.parts.lamp.push(bare(box(3.1, 0.02, 0.82, hy - 0.04), null));
     for (const x of [-1.2, 1.2]) this.parts.chrome.push(bare(new THREE.CylinderGeometry(0.012, 0.012, top - hy - 0.34, 6).translate(x, (top + hy + 0.34) / 2, -0.35), null, 0xd9ab52));
+
+    // …and the light under it, in the air: out a good way over the felt, so it's never on your cards
+    s.add(beams([-1, 0, 1].map((x) => ({ from: [x, hy - 0.06, -0.35], to: [x * 1.12, 1.0, -0.3], r0: 0.45, r1: 0.9, color: 0xffd9a0, k: 0.18, fade: 0.75, edge: 0.6 }))));
 
     // the limit sign, a little lit placard on the discard box: the table's real limits (a minimum,
     // and no maximum: bet the house if you've got it), the minimum big enough to read across the table
@@ -1391,7 +1452,7 @@ export class BlackjackTable extends Stage3D {
       bare(new THREE.BoxGeometry(sw, 0.34, 0.02).translate(0, 0.17, 0), board, 0xe8c35a)
     );
     const face = new THREE.PlaneGeometry(sw - 0.02, 0.32).translate(0, 0.17, 0.016).applyMatrix4(board);
-    const placard = new THREE.Mesh(face, new THREE.MeshBasicMaterial({ map: texFrom(c, this.renderer), toneMapped: false }));
+    const placard = new THREE.Mesh(face, new THREE.MeshBasicMaterial({ userData: { shine: 0 }, map: texFrom(c, this.renderer), toneMapped: false }));
     s.add(placard);
     this.placard = placard;
 
@@ -1417,76 +1478,78 @@ export class BlackjackTable extends Stage3D {
 
   // ---------- chips ----------
   buildChips() {
-    const mat = new THREE.MeshStandardMaterial({ map: texFrom(chipSheet(), this.renderer), roughness: 0.45 });
-    this.chipIM = {};
-    CHIP_KINDS.forEach((v, i) => {
-      const im = new THREE.InstancedMesh(chipGeometry(i), mat, CHIP_CAP);
-      im.count = 0;
-      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      im.frustumCulled = false; // (the chips slide all over the table: bounds worked out once would go stale)
-      im.castShadow = im.receiveShadow = true;
-      im.userData.owners = [];
-      this.scene.add(im);
-      this.chipIM[v] = im;
-    });
+    this.chipIM = {}; // plain, and (once you've the touch) gold
+    this.chipMesh('plain', chipClay(texFrom(chipSheet(), this.renderer), { roughness: 0.45 }), CHIP_CAP);
+  }
+  /** Every chip on the table (of plain clay, or of gold) in one draw, whatever it's worth. */
+  chipMesh(name, mat, cap) {
+    const im = new THREE.InstancedMesh(chipGeometry(cap), mat, cap);
+    im.count = 0;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.frustumCulled = false; // (the chips slide all over the table: bounds worked out once would go stale)
+    im.castShadow = im.receiveShadow = true;
+    im.userData.owners = [];
+    this.scene.add(im);
+    this.chipIM[name] = im;
   }
   /** 👑 Midas Touch: the chips you put down are solid gold (off the same kind of sheet: the same shader). */
   gild(on) {
     this.gold = on;
-    if (on && !this.chipIM.g1) {
+    if (on && !this.chipIM.gold) {
       const map = texFrom(chipSheet(true), this.renderer);
       this.upload(map);
-      const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.26, metalness: 0.85 });
-      CHIP_KINDS.forEach((v, i) => {
-        const im = new THREE.InstancedMesh(chipGeometry(i), mat, 48);
-        im.count = 0;
-        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        im.frustumCulled = false;
-        im.castShadow = im.receiveShadow = true;
-        im.userData.owners = [];
-        this.scene.add(im);
-        this.chipIM['g' + v] = im;
-      });
+      this.chipMesh('gold', chipClay(map, { roughness: 0.26, metalness: 0.85 }), 128);
     }
-    for (const [key, st] of [...this.stacks]) if (YOURS.test(key) && st.amount) this.setStack(key, st.amount, st.at);
+    for (const [key, st] of [...this.stacks]) if (YOURS.test(key) && st.amount) this.setStack(key, st.amount, st.home);
   }
   chipIn(c) {
-    const im = this.chipIM[c.v];
+    const im = this.chipIM[c.im];
     if (!im || im.count >= im.instanceMatrix.count) return false;
     c.slot = im.count++;
     im.userData.owners[c.slot] = c;
+    this.chipFace(c);
     return true;
   }
+  /** What's printed on it. */
+  chipFace(c) {
+    const { face } = this.chipIM[c.im].geometry.attributes;
+    const i = kindOf(c.v);
+    face.setXY(c.slot, i % SHEET_X, SHEET_Y - 1 - Math.floor(i / SHEET_X)); // (the sheet's top row is the texture's top)
+    face.needsUpdate = true;
+  }
   chipOut(c) {
-    const im = this.chipIM[c.v];
+    const im = this.chipIM[c.im];
     const last = --im.count;
     const owners = im.userData.owners;
     if (c.slot !== last) {
-      // the last chip of this colour takes the empty slot
+      // the last chip takes the empty slot
       im.getMatrixAt(last, _m);
       im.setMatrixAt(c.slot, _m);
       owners[c.slot] = owners[last];
       owners[c.slot].slot = c.slot;
+      this.chipFace(owners[c.slot]);
     }
     owners[last] = null;
     c.slot = -1;
     im.instanceMatrix.needsUpdate = true;
   }
-  /** A pile of chips (values, bottom first) at `at`. */
-  newStack(values, at, { s = 1, step = 0.047, base = 0.025, spin = true, gold = false } = {}) {
+  /** Chips in piles (chips.js heap(): [{ x, z, chips }], bottom first) round `at`, `s` how big they are. */
+  newStack(piles, at, { s = 1, spin = true, gold = false } = {}) {
     const st = { at: at.clone(), chips: [] };
-    values.forEach((v, i) => {
-      const c = { v: gold ? 'g' + v : v, slot: -1, y: base + i * step, rot: spin ? Math.random() * 6 : 0, s };
-      if (this.chipIn(c)) st.chips.push(c);
-    });
+    for (const p of piles) {
+      p.chips.forEach((v, i) => {
+        const c = { v, im: gold ? 'gold' : 'plain', slot: -1, x: p.x, y: 0.003 + (layout.CHIP_T / 2 + i * layout.CHIP_UP) * s, z: p.z, rot: spin ? Math.random() * 6 : 0, s };
+        if (this.chipIn(c)) st.chips.push(c);
+      });
+    }
     this.placeStack(st);
     return st;
   }
   placeStack(st) {
     for (const c of st.chips) {
       _q.setFromAxisAngle(UP, c.rot);
-      _m.compose(_p.set(st.at.x, st.at.y + c.y, st.at.z), _q, _s.setScalar(c.s));
-      const im = this.chipIM[c.v];
+      _m.compose(_p.set(st.at.x + c.x, st.at.y + c.y, st.at.z + c.z), _q, _s.setScalar(c.s));
+      const im = this.chipIM[c.im];
       im.setMatrixAt(c.slot, _m);
       im.instanceMatrix.needsUpdate = true;
     }
@@ -1517,7 +1580,7 @@ export class BlackjackTable extends Stage3D {
     m.position.copy(SHOE);
     m.rotation.set(0, -0.5, Math.PI);
     this.scene.add(m);
-    const entry = { mesh: m, faceUp };
+    const entry = { mesh: m, faceUp, home: to };
     this.cards.push(entry);
     const from = SHOE.clone();
     this.reach = 1;
@@ -1586,6 +1649,7 @@ export class BlackjackTable extends Stage3D {
 
   /** Slide a card to a new spot (splitting a pair). */
   move(entry, to) {
+    entry.home = to;
     return new Promise((res) => {
       const from = entry.mesh.position.clone();
       this.tween(
@@ -1628,12 +1692,13 @@ export class BlackjackTable extends Stage3D {
     });
   }
 
-  /** A stack of chips worth `amount` at `at` (replaces whatever was under `key`). */
+  /** Chips worth `amount` at `at` (one of SPOTS: it knows how they may be piled up there; replaces whatever was under `key`). */
   setStack(key, amount, at) {
     this.removeStack(key);
     if (!amount) return;
-    const st = this.newStack(breakdown(amount), at, { gold: this.gold && YOURS.test(key) });
+    const st = this.newStack(heap(amount, at.ways ?? ONE_PILE), at, { gold: this.gold && YOURS.test(key) });
     st.amount = amount;
+    st.home = at; // (where it was put: st.at slides)
     this.stacks.set(key, st);
   }
 
@@ -1648,6 +1713,7 @@ export class BlackjackTable extends Stage3D {
   sweepStack(key, toPlayer) {
     const st = this.stacks.get(key);
     if (!st) return Promise.resolve();
+    st.going = true;
     const from = st.at.clone();
     const to = toPlayer ? new THREE.Vector3(from.x * 0.6, TABLE_Y + 0.5, 3.6) : new THREE.Vector3(0, TABLE_Y + 0.1, BACK_Z + 0.3);
     return new Promise((res) =>

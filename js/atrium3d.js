@@ -270,6 +270,7 @@ export function buildAtrium(scene, kit, mats, { signs, wings }) {
   // ---------- the pit's corners ----------
   for (const [x, z] of PIT.columns) torchere(kit, x, z);
   for (const [[ax, az], [bx, bz]] of PIT.ropes) ropeLine(kit, ax, az, bx, bz, FLOOR);
+  return [vault]; // (what's not in the kit)
 }
 
 /** The chandelier in the middle of it all: the hall's own (furniture3d.js), a good deal bigger. */

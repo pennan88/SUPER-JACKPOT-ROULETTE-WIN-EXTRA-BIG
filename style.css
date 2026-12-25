@@ -2478,6 +2478,11 @@ body.reduce-motion .hype { animation: none; }
 .gf-opt.worn em::after { content: ' ✓'; color: var(--pos); }
 .st-opts { display: flex; gap: 5px; flex: none; }
 .st-opts .st-chip { padding: 5px 9px; font-size: 12px; }
+/* (more than on or off: what it is on a line of its own, and what you can pick under it) */
+.st-pref.st-wide { flex-wrap: wrap; gap: 8px 14px; cursor: default; }
+.st-wide > span { flex: 1 0 100%; min-width: 0; }
+.st-wide .st-opts { flex: 1 0 100%; min-width: 0; }
+.st-wide .st-chip { flex: 1 1 auto; min-width: 0; padding-inline: 4px; text-align: center; white-space: nowrap; }
 /* the wedding sign flies over everything, wherever you are */
 .hype.fixed { position: fixed; z-index: 59; }
 

@@ -18,6 +18,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { surface } from './surface3d.js';
 
 const FILE = 'assets/props/hall-props.glb';
 const PATIENCE = 8000; // ms the download gets, from when the hall's built
@@ -50,8 +51,8 @@ export function hallProps() {
       for (const { material: m, geometry } of parts) {
         if (SHINES.has(m.name)) m.toneMapped = false;
         if (m.name === 'crystal') m.envMapIntensity = 2.2; // (it's all sparkle)
-        if (m.name === 'slot') polish(m, geometry);
-        if (m.name === 'leather') m.envMapIntensity = 0.5; // (worn soft: the room's sheen turns oxblood pink)
+        if (m.name === 'slot') polish(surface(m, 'metal', { much: 0.7, map: true }), geometry); // (a thousand hands a day)
+        if (m.name === 'leather') (m.envMapIntensity = 0.5), surface(m, 'leather'); // (worn soft: the room's sheen turns oxblood pink)
       }
     }
     return out;

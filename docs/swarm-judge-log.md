@@ -1325,3 +1325,211 @@ The tester: "I would happily keep playing this. It looks and feels like one real
   - QA tested before the three [last-small] commits reached swarm/next. They merge without conflicts (git merge-tree), but the two have not been run together: a trophy with the phone open belongs in the final regression.
   - What was let through in rounds 1 and 2 still stands.
 - Sent back to fix: none
+
+## [fx-picture] round 1: fix-some
+- Why: The engineering is right: exact at zero strength, 0.40-0.59 ms of a 1.8 ms budget, nothing leaked, no console errors, the dial settles. But the user asked for these effects by name and they have to be seen, and two of the three can't be where they matter. At QA's bar stools I can't tell before from after, the Dragon Rush lanterns and roof sign don't glow, and the JACKPOT! lettering named in the task has no glow. The Graphics row on the phone is a new row that looks broken. All four are small, contained fixes, and two thirds of the GPU share is still free.
+- Let through (known issues):
+  - The chain adds about 20 full-screen draws: roulette 453 draw calls (swarm/fx 433, original 430). They are the effect the user asked for, they cost 0.4-0.6 ms, and p95 is 8.7 ms (original 13.9).
+  - Roulette: one later segment with p95 12.8 ms and one 53 ms task. One 52 ms task in 8 level changes. CPU shared with another tester.
+  - Stray freezes on Low, cause not caught: 971/369/258 ms once, 732/251 once, 241/164/292/217 once (swarm/fx 242 once). Not repeated in a profiled run of 8 level changes (52 ms at most). Over the 250 ms line if real, so the retest and the final regression should look for them.
+  - Cold, first 15 s: 239 and 792 ms (swarm/fx 668 and 578). First blackjack 358 and 90 ms (488 and 681), first slots 227 and 317 (143 and 565). Level with or better than swarm/fx on the whole.
+  - Load to Take my money: warm 8.1-8.2 s (swarm/fx 8.2-8.6, original 4.2), cold 8.5 and 9.5 s (swarm/fx 8.5 and 9.0, original 8.7), 10.3 s on the very first. Not from this task: final regression.
+  - Halo sprites, beams, sparks, coins and the win amount don't feed the bloom. The dream has no bloom or shade. Shade also shows through glass and smoke.
+  - The film curve stays on each material instead of once at the end. The brief allowed it, the reason holds, and no place was found that differs. .aces(false) was not pressed.
+  - The phone's Settings page has a 2 px sideways overflow (already on swarm/fx). check-rooms failed one assertion on a first run and passed the next two.
+  - Not tested: the VIP lounge's YouTube screen with a video, the heist, the goat race itself, a real slot win, standalone, real integrated graphics or a real phone, and level 0 against swarm/fx pixel by pixel. The branch was tested without swarm/fx's newer commits (04954a5).
+- Sent back to fix:
+  - Shade under thin things on the floor (stool bases, table feet, chair feet, shoes) can't be seen: 83->75 at the rim, 112->108 at 8 px, 128->125 at 11 px; none under shoes on pale marble.
+  - Dragon Rush's two hanging lanterns aren't in the glow at all, its roof sign and WIN BIG hardly are, its wall lanterns and the derby's string bulbs and floodlights have no halo you can see.
+  - The JACKPOT! lettering has no glow.
+  - The Graphics row in the phone's Settings is squeezed into a 90 px column, 241 px tall (portrait 68 px, 138 px).
+
+## [fx-light] round 1: fix-all
+- Why: The shadows are good and close to done, and the running cost is well inside the share. But half of this task is light you can see in the air, and at normal strength it can't be seen from under the dome, by the bar or in the rooms: I looked at QA's pictures and can't tell before from after either. The game show lost beams it already had, and the cold load is slower than both swarm/fx and the original. Those five are all that goes back. Four are strength and shape of beams that already exist; only the load needs real work.
+- Let through (known issues):
+  - Shadows are discreet on the dark carpet and hard to see on the pale marble round the pit. In blackjack, pong and the rodeo they hardly change (mean 0.2-0.9 of 255).
+  - Bar: the dearest spot, +0.49 ms (lowest sample) and +0.95 ms (lower quartile) against a 0.7 ms share, on a shared GPU. Everywhere else +0.03 to +0.34 ms (lowest samples). Measure it again once the smoke is stronger.
+  - Hall draw calls by the roulette table 441 (swarm/fx 437, original 430). Elsewhere about 150 fewer than swarm/fx, and p95 4.3-8.1 ms (original 13.9).
+  - Spin: one long task of 125 ms and one of 59 ms in 10 spins, not repeated (original 61-143).
+  - Cold first use: slots 57 and 54 ms, phone 72 ms (swarm/fx 67, original 827).
+  - Shader programs went from 185 to 192 during the quality changes, not separated from background preparation. Longest frame 17 ms.
+  - Canvases 5 (same on swarm/fx, original 2). No new WebGL contexts.
+  - People and slot machines don't catch the hall's shadows. Walkers over about 50 units away and the bottle girls cast none. Nothing over 42 units above the floor casts. The game show, Dragon Rush, STYLE and the arcade have no soft shadows. The still picture takes about 75 MB of graphics memory (coder's figure).
+  - Not tested: blackjack with cards out, a live game show, the derby, standalone, walkers' shadows at 50 units, fr.shaderlog, a second player, the shadow's head and arms in third person. The first two belong in the next round, since the beams there change.
+- Sent back to fix:
+  - Dome shafts, the beam through the eye and the chandelier cones can't be seen: brightest 1% only 20-30 (stage and VIP 41-42).
+  - Smoke by the bar can't be seen.
+  - Lamp cones in blackjack (+6), pong (+3) and the rodeo (+15) can't be seen.
+  - Game show: the new beams are weaker than the old ones (mean -2.9, strongest 1% -55).
+  - Cold load: median 10.7 s against 9.3 s on swarm/fx (original 8.7), slower in 11 of 11 pairs.
+
+## [fx-water] round 1: fix-some
+- Why: The fountain is lovely and nearly everything round it works: tossing, collisions, sound, quality levels, draw calls, no console errors. But Planar Reflection is one of the twelve effects the user asked for by name, and in QA's pictures the black stone only gets a brown haze, although the mirror's own picture is sharp and right. The square blocks in the stone and the puzzle-piece foam look broken up close. The mirror also costs more than its share, and the coder has that code open anyway. Four contained fixes, nothing to rebuild. I moved the foam up from QA's "smaller things", because close to the water is one of the pictures the task asks for.
+- Let through (known issues):
+  - The light on the columns is separate leaf-shaped spots, not a net. It's plain to see and looks good.
+  - The avenue's pale marble may stay a faint reflection (now 223 -> 215 in luminance), as long as it isn't a grey veil.
+  - Cold load to Take my money: median about 9.6 s against 9.2 on swarm/fx (original 8.7), one run at 12.05 s that didn't repeat (swarm/fx 10.39 once). Warm 8.2-8.3 s, same as swarm/fx (original 4.2). Final regression.
+  - Cold, first seconds after the curtain: largest task 225-319 ms and one of 1049 ms (swarm/fx 212-541 and one of 1216). Same class as swarm/fx, but over 250 ms: final regression.
+  - One 254 ms task at stand('s',24) in the first run, cause not caught, not seen again. The retest should look for it.
+  - One 61 ms idle task walking up to the fountain. Rodeo 66 ms on the first visit (original 1242). Roulette 106 and 105 ms about 5 s after the ball landed (original up to 542).
+  - p95 10.4 ms at stand('n',60) (swarm/fx 7.5) and 11 ms in the run with the 254 ms task (6.5 on the repeat). Elsewhere 6.6-8.3. GPU shared with another tester (original 13.9 by the roulette table).
+  - Up to 41 more draw calls in the measured views (277 against 240 with it off, n60 526 against 491), most seen 546. Inside the 60 and 650 allowed. Blackjack 366 (original 742).
+  - While you strafe the reflection drifts at most 4.4 px (median 0.2), one frame behind.
+  - Reflected guests don't sway. Slot machines, carpet and small things aren't in the reflection. The show's stage, the dance floor and the rotunda ring don't reflect. People don't block the light on the columns.
+  - Not tested: standalone, a real phone or integrated graphics, friends in the reflection, walking from the phone map to every room (check-floor and check-walks pass), and this branch together with the other three effects branches.
+- Sent back to fix:
+  - The reflection can't be read as one: legs on the black stone 75,63,50 against 85,68,50 with the mirror off, basin and goat not recognisable, nothing recognisable in the water.
+  - Hard square blocks 10-15 px wide and a dashed black joint in the polished stone, from the limestone's normal map on 'nero'.
+  - GPU share: 1.4-2.1 ms at the three nearest spots against 1.2 allowed, 1.1-1.9 of it the mirror's picture.
+  - The foam where the jets land looks like jagged grey-white puzzle pieces close up.
+
+## [fx-skin] round 1: fix-all
+- Why: The foundation is good: faces and ears look alive on every skin tone, marble and the leather rail look right, no extra draw calls, about 0.13-0.24 ms GPU at the quietest spots, and the switch and quality levels work live. But a new player's first bet now freezes for 0.7-0.8 s, the gold looks rusty (I looked at the pictures: the statue and the pillar caps are worse than before the task), and the cold load is clearly slower. Your own hands and the rim on chips and bottles can't be seen in before/after, and the user asked for those effects by name. All six of QA's failures go back. Most are a few numbers or one missing finish; only the load needs real work.
+- Correction to QA's report: from its own seven pairs, the median cold load on swarm/fx is 8.4 s, not 9.2. fx-skin's 10.2 is right. So the gap is 1.8 s, not 1.0 (0.8-4.1 s in the single pairs).
+- Let through (known issues):
+  - Carpet and velvet wear is close to invisible (carpet 0.8% of pixels change by 10 or more). The brief says feel it more than see it.
+  - A chip seen from straight above won't show a rim: its edge is only a few pixels. Chip stacks and the rack must.
+  - A hand by a lit sign gets the room's blurred reflection, not that sign's own colour. No soft warm light inside a cast shadow.
+  - Candle wax and drinks have no light-through; jade and the slot grapes keep the shader they had (the brief said if easy).
+  - Level 0 differs from before in four small places (weave on craps and side tables, walnut chip tray, shine of tattoo ink, sleeve depth), by the coder's account. Not compared pixel by pixel.
+  - "The person you can talk to" is judged by distance and the middle of the view, not by the game's real target.
+  - The surfaces the coder listed as left without maps stay that way (wheel number disc, slot belly and deck, cards, neon frames, podium, heist dial and so on).
+  - p95 9.5 ms in the hall from the east and 9.1 at the bar (swarm/fx 6.9 and 6.1), measured once on a shared machine (original 13.9 by the roulette table). Bar close up +0.76 ms GPU in the lower quartile, +0.24 at the quietest. Final regression.
+  - One warm run had tasks of 223, 410 and 249 ms 5-8 s after the second spin landed, cause not traced, seen once (original up to 542 after a spin). Over 250 ms: the retest should look for it.
+  - Warm rooms: 58 ms slots, 88 derby, 190 walking back to roulette, 105 second rodeo (swarm/fx up to 454 and 636).
+  - Cold, first second after the curtain: one frame of 231-375 ms (swarm/fx 172-289). Expected to shrink with the load fix. Final regression.
+  - First phone opening: one 171 ms frame (original 827). Warm load 8.1-8.2 s, same as swarm/fx (original 4.2).
+  - Not tested: gloves, long sleeves and tattoos on your own hands, friends joining, standalone, craps, side-table and chip-tray maps close up. The hands and the first and last of these belong in the next round, since that code changes or is new.
+- Sent back to fix:
+  - First chip on the roulette table freezes 718-818 ms with an empty shader cache, 3 of 3 (swarm/fx none in 3).
+  - Polished gold and brass get hard-edged blotches and a crumpled surface at level 2.
+  - The dark glass behind the bar bottles gets the same hard-edged spots.
+  - Your own hands look the same before and after: red +2.2 of 255, 8% of the skin changes by 10 or more.
+  - Rim light can't be seen on chips and bottles (bottles at most 4 of 255, the table's own stacks 0), and is weak on goats (2.3%).
+  - Cold load: median 10.2 s against 8.4 on swarm/fx (original 8.7), slower in 7 of 7 pairs.
+
+## [fx-light] round 2: fix-some
+- Why: Four of last round's five points did what they should or came most of the way: the dome shafts, the chandelier cones, the room lamps and the game show can be seen now, and text stays readable. The shadows have one direction and soft edges. The smoke by the bar is the one thing that looks broken. I looked at the pictures: there is a plain mesh of dots on the plinth, foot rail and stool feet, and the carpet by the bar goes salmon and the blue medallions grey-brown. Both sit in one function and one colour/strength line. The cold load is much better (the gap to swarm/fx went from 1.4 s to 0.34 s) but still slower in 7 of 7 pairs, and slower load is on the list I may not waive. So this task's own 0.34 s goes back, as a limited job; the rest of the way to the original was there before this task.
+- Let through (known issues):
+  - Shadows are discreet on dark carpet and pale marble, and hardly change blackjack, pong and the rodeo (mean 0.2-0.9 of 255).
+  - Bar GPU: +0.39 ms at the lowest sample, +1.02 in the lower quartile; bar floor +0.32 and +0.74 (share 0.7), on a shared GPU. Everywhere else +0.34 or less at the lowest sample. The smoke changes may not make it dearer: measure again.
+  - Not from this task: cold load on swarm/fx itself, median 9.68 s (original 8.74), and warm 8.15-8.25 s here against 8.19 on swarm/fx (original 4.2). Slower than the original, so not accepted as finished: final regression.
+  - Cold, first 2 s after the curtain: largest task 162-308 ms (swarm/fx 134-349). Same class as swarm/fx, but over 250 ms: final regression.
+  - Cold first use: blackjack 51 ms (original 520), rodeo 97 and 102 (original 1242), slots 57 (no baseline). None in the warm run.
+  - One 81 ms task on one of three warm phone closings, not traced (swarm/fx had one of 75 ms).
+  - 438 draw calls at the roulette seat (swarm/fx 436, original 430), at most 6 added by the effects in any view, about 150 fewer in five views. p95 there is better than the original's 13.9 ms.
+  - Shader programs went from 257 to 269 during seven quality changes, not separated from background preparation. Longest frame 23 ms, no long tasks.
+  - Canvases 5 (same on swarm/fx, original 2). No new WebGL contexts.
+  - casino.go('studio') brings you to the show, but casino.here() stays 'roulette'. Not compared with swarm/fx.
+  - Still so from round 1: people and slot machines don't catch the hall's shadows, far walkers cast none, nothing over 42 units up casts.
+  - Not tested: a live game show, the derby, standalone, friends, level 0 against swarm/fx pixel by pixel, walkers' shadows at 50 units, shadows close up on the car and the slot machines.
+- Sent back to fix:
+  - Dot mesh in the bar smoke where it meets anything upright, levels 1 and 2: neighbouring-pixel step on dark wood 4.3 off, 17.4 on level 2, 20.7 on level 1.
+  - The bar smoke washes out the carpet: medallion 76,83,77 -> 154,134,107, burgundy 103,38,43 -> 160,93,72.
+  - Cold load: this task's own part, median +0.34 s against swarm/fx, slower in 7 of 7 pairs (10.02 s against 9.68, original 8.74).
+- For the coordinator: the user's server on port 5300 (PID 23048) stopped during QA's run, cause unknown. QA didn't restart it.
+
+## [fx-water] round 2: fix-some
+- Why: All four of last round's points are fixed, and I looked at the pictures: the black stone is a real mirror now, with columns, basin and guests upside down in it. One thing goes back. When you stand still, a walking guest's reflection comes away from their shoes (lag60-2.jpg), and "matches the world exactly at the contact line" is in the task. Standing still and looking at the stone is just when you see it. It's one function (tick() in js/reflect3d.js), and there's GPU room: 0.75-0.91 ms with a picture every frame, of 1.2 allowed.
+- Let through (known issues):
+  - Drift for the building one frame behind at most: strafing median 0.7, max 4.0 px; running max 4.2; walking forward 0.07; turning 0.
+  - GPU share: 0.42-0.48 ms standing, 0.75-0.91 walking, single pairs up to 1.37. QA's third method said 0.72-1.33 standing and 1.43-1.59 with a picture every frame, which is over the 1.2; QA trusts the two methods that agree. Measure again in the final regression, with all four branches together.
+  - p95 9.0 ms at n30 and 9.1 at n60 (fountain off 7.2 and 7.6). The budget for all twelve effects is 9. Elsewhere 4.6-6.9 (original 13.9 by the roulette table).
+  - Up to 54 more draw calls with the fountain in view (s17 282 against 244 off), most seen 546. Inside the 60 and 650 allowed.
+  - Cold load 9.61, 9.88 and 9.99 s (original 8.74; swarm/fx 9.2-9.7 in earlier rounds, not measured side by side here). Warm 8.16-8.39 (original 4.2, swarm/fx about 8.2). Slower than the original, most of it from before this task, so not accepted as finished: final regression.
+  - Cold, first second after the curtain: one task of 230-320 ms (swarm/fx 134-541). Same class as swarm/fx, but can be over 250 ms: final regression.
+  - Cold first use: 109, 61 and 57 ms about 20 s in, one run of three. One warm run had 51 and 52 ms in the first 6 s.
+  - check-rooms failed once in the back-to-back run, then passed 3 of 3; output not kept. The coder saw check-compile crash once the same way. The branch doesn't touch server/ or online.js.
+  - Still so from round 1: the light on the columns is leaf-shaped spots; the pale avenue doesn't reflect; reflected guests don't sway; slot machines, carpet and small things aren't in the reflection; the show's stage, dance floor and rotunda ring don't reflect; people don't block the light on the columns.
+  - Not tested: guests' reflections while you walk yourself, a real 60 Hz screen (frames were paced), fountain sound this round (code not changed), standalone, a real phone or integrated graphics, friends in the reflection, and this branch together with the other three effects branches.
+- Sent back to fix:
+  - Walking guests' reflections trail their feet while you stand still by the black stone. 60 Hz: median 9-11 px, p90 29-32, max 44-47. 144 Hz: median 5, p90 14-15, max 26-29. The stone's picture is 0-3 frames old and comes unevenly, every 2nd and every 4th frame.
+- For the coordinator: an invisible obstacle at (0, -44), radius 1.9, stops you when you walk straight from the roulette table to the fountain. It's on swarm/fx too, so it isn't this task's, but the new fountain makes that a route people will take. Nobody owns it yet, and it hasn't been checked against origin/master.
+
+## [fx-water] round 3: accept
+- Why: Last round's point is fixed: with you standing still, walking guests' reflections now sit on their feet (60 Hz median 9-11 px down to 0, max 44-47 down to 10-13). I looked at the four-side and distance pictures, and nothing is broken after the merge. The one thing left is 0.0-0.26 ms too much GPU time while you walk by the fountain. p95 is still 5.2-8.9 ms, under the 9 allowed, so I don't expect a player to notice. The cause only shows up when the mirror meets fx-light's shadows, and the likely fix is in the shadow shader every room shares. That's better done once, after all four branches are together and the 3 ms total can be measured, than in another round here.
+- Let through (known issues):
+  - GPU share over the task's 1.2 ms while walking by the fountain: s17 1.35 and 1.24, close 1.36 and 1.46, s24 1.38 and 1.29, s30 1.20 (a second s30 figure, 2.71, thrown out by QA as noisy). Before the merge 0.75-1.07. Standing still 0.56-1.07 in the quietest runs, but 1.49-1.54 close up when a guest walks on the stone and it takes a picture every frame. The mirror's pictures now pay for the hall's soft shadows too. Final regression, all four branches together.
+  - Bursts at stand('s',24): up to 670 ms in one of three visits, 289 and 719 in two profiled runs. The swarm/fx copy had 315 at the same spot. QA puts them down to the busy machine (CPU 91-100 %), and the quiet runs had none, but the cause isn't proven. Over 250 ms, so the final regression has to look at this spot on a quiet machine; if it's still there, it must be fixed.
+  - p95 8.9 ms at n30 (7.1 with the fountain off), elsewhere 5.2-7.8 (original 13.9 by the roulette table).
+  - Up to 84 more draw calls at n60, the highest frame over three visits with people moving about, so not a clean count of the 60 allowed. Elsewhere 32-39 more. Most seen 529 (limit 650).
+  - Cold load, five pairs: median 9.23 s against 10.47 on swarm/fx (original 8.74), runs up to 10.87. Warm 8.19-8.24 (original 4.2). No sign it's slower than swarm/fx, but slower than the original, so not accepted as finished: final regression.
+  - Cold, just after the curtain: largest task 122-565 ms (swarm/fx 152-447), 306 in the first run. None in 25 s in the quiet warm run. Over 250 ms: final regression.
+  - Warm: one task of 54 ms (s17) and one of 59 ms (n60) at the fountain, not traced; one of 50 ms on the way to the boutique. Phone: longest frame 63 ms (original 727 ms on first open).
+  - Drift for the building one frame behind at most: running median 0.04, max 4.7 px. At 60 Hz a passing guest's reflection skips one frame in four, about 10 px; QA couldn't see it in still pictures.
+  - The basin's black marble casts no still shadow and the black stone catches none. It still looks grounded. Follow-up: 'nero' and 'slab' in js/shadows3d.js.
+  - Still so from earlier rounds: the light on the columns is leaf-shaped spots; the pale avenue doesn't reflect; reflected guests don't sway; slot machines, carpet and small things aren't in the reflection; the show's stage, dance floor and rotunda ring don't reflect; people don't block the light on the columns.
+  - The console log couldn't be read in the sound and empty-wallet runs. No errors in any run where it could.
+  - Not tested: the view from up on the gallery (the task asked for that picture), standalone, a real phone or integrated graphics, friends in the reflection, a real 60 Hz screen, and this branch with the effects branches not yet in swarm/fx.
+- Sent back to fix: none
+- For the coordinator:
+  - Final regression: measure the walking GPU share with qa/tools/fxw2-live.mjs. If all twelve effects together go over 3 ms, or p95 over 9, start with the mirror's shadows: have photograph() in js/reflect3d.js skip the soft shadow lookup through a value the shader already gets (the shadow's radius looks usable, not tried), so no new shader is made.
+  - Take the missing picture from the gallery then too.
+  - The invisible obstacle at (0, -44) still has no owner. From (0, -41) you can't walk forward at all, right on the way from the roulette table to the fountain. It's on swarm/fx too, so it isn't this task's, but it blocks the player and should be fixed before the PR.
+
+## [fx-skin] round 2: fix-some
+- Why: The look is ready. Everything else from last round is fixed, and I looked at the pictures: the gold is soft and clean, the hands are warm, the chips have an edge. What's left is the cold load. The gap to swarm/fx went from 1.8 s to about 0.3 s, but it's real: slower in 11 of 15 calmer pairs and in 11 of 11 busy ones, with more CPU time in the browser's GPU process. A slower load is on the list I may not waive, and I sent fx-light back for the same +0.34 s in its round 2. It's one limited job in shader code that should not change how anything looks. I added one small thing QA put down as not this task's: the tattoo on your own bare forearm looks like a strip of paper stuck on. It's older than this task, but this task owns your hands and arms and has that file open.
+- Let through (known issues):
+  - Cold load on swarm/fx itself: median 9.69 s in the last 8 pairs (original 8.74), and warm 8.3-8.4 s on both branches (original 4.2). Slower than the original and not from this task, so not accepted as finished: final regression.
+  - Cold, first seconds after the curtain: largest task 214-556 ms (swarm/fx 89-402, one of 748 at 17 s). Over 250 ms, and here the range is a bit worse than swarm/fx. Expected to shrink with shorter shaders. Measure again next round, then final regression.
+  - p95 in the hall 9.9-11.5 ms at the seat, bar, pit and east side, level with swarm/fx (9.8-12.5) on a busy machine (original 13.9 at the seat). Over the 9 ms budget for all twelve effects: final regression on a quiet machine.
+  - GPU: -0.40 to +0.11 ms at nine of eleven spots, +0.41 in the VIP room, +0.44 at the slots, all by lowest sample. Inside the 0.5 share; the medians were too noisy to use.
+  - 460-461 draw calls at the roulette seat (swarm/fx 462-464, original 430). Highest seen 504. None from this task.
+  - Tasks up to 132 ms at the statue and 96 in the crowd while other programs were running, not seen in two later runs.
+  - Warm: first derby visit 62, 60 and 59 ms, not repeated. Roulette spins 56 and 75 ms in the first two of four (swarm/fx 66). Phone 52-81 ms (swarm/fx 52-75, original 827). One 55 ms task 1.5 s after the last quality change. First chip with an empty cache 53 ms at most (was 718-818).
+  - Bar: frame-to-frame change while walking 21.4 against 18.0 with the effects off. It's the brighter bottle edges moving; no crawling pattern in the pictures.
+  - Carpet wear is subtle. The brief says feel it more than see it.
+  - Canvases 5 (same on swarm/fx, original 2). No new WebGL contexts.
+  - Still so from round 1: no rim on a chip seen from straight above; a hand by a lit sign gets the room's blurred reflection, not the sign's own colour; no light through candle wax and drinks; four small differences at level 0 by the coder's account; "the person you can talk to" is judged by distance and the middle of the view; the coder's list of surfaces left without maps.
+  - Not tested: cold first visits to rooms other than blackjack, gloves, standalone, a full tour of rooms and events, level 0 against swarm/fx pixel by pixel, integrated graphics or a phone, and this branch together with fx-water.
+- Sent back to fix:
+  - Cold load: this task's own part, median +0.32 s against swarm/fx, slower in 11 of 15 pairs (last 8: 9.93 s against 9.69, original 8.74); +1.6 s and 11 of 11 on a busy machine.
+  - The tattoo on your own bare forearm sits on a hard-edged patch of a clearly different skin tone, on pale and dark skin.
+- For the coordinator: swarm/fx has got fx-water since QA ran (b1d3349), and this branch hasn't. The merge has no conflicts (checked with merge-tree). Compare the next cold loads against the new swarm/fx, not cbcfe74.
+
+## [fx-skin] round 3: accept
+- Why: Both things I sent back are dealt with. The tattoo is now ink on skin, on pale, medium and dark arms (I looked at the pictures). The cold load gap to swarm/fx went from 1.8 s to 0.32 to 0.16 s: 1.6 %, p about 0.05, slower in 22 of 32 pairs. I sent back 0.32 s last round because it was clear and there was one obvious thing to shorten. This is half of that, at the edge of what this machine can measure, the GPU process now does the same work on both branches, and nobody has shown where the rest comes from. A fourth round would be guesswork on a shader that now draws correctly everywhere. This does not make the load as a whole acceptable: it's still slower than the original, and that has to be solved for all twelve effects together, not in this task.
+- Let through (known issues):
+  - Cold load, this task's part: median gap within pairs +157 ms (95 % interval +14 to +311), mean +172 ms, slower in 22 of 32 pairs. Medians 9.84 s against 9.77. 8 of 32 loads over 10 s (max 10.18), against 3 of 32 on swarm/fx (max 10.53).
+  - Cold load as a whole: 9.84 s against the original's 8.74. Warm 8.13-8.17 s (swarm/fx 8.17-8.27, original 4.2). Slower than the original, nearly all of it already on swarm/fx. Not accepted as finished: final regression, and it must be fixed there.
+  - Cold, just after the curtain: largest task 224-287 ms in three runs (swarm/fx 239-339, round 2 214-556). Two of three over 250 ms: final regression.
+  - Roulette: 68 and 101 ms in one of 8 spins, 57 and 76 in another (swarm/fx 80 and 69 in one of 6, original 61-542). The 101 didn't come back in 6 traced spins.
+  - Phone: longest frame 75 ms on first open, no long tasks (original 827).
+  - Seen very close, a few thin slivers of the tattoo's letters stick out past the edge of the forearm.
+  - With a tank top there's a hard tone change at the elbow. Same on swarm/fx.
+  - 5 canvases, same as swarm/fx (original 2). No new WebGL contexts.
+  - Draw calls the same with the effects on and off: 467 at the seat, 484 at the pit, highest seen 529 (original 430 at the seat). None from this task.
+  - Bar: shimmer while walking not measured again (round 2: 21.4 against 18.0 with the effects off, brighter bottle edges, no crawling pattern).
+  - Still so from earlier rounds: no rim on a chip seen from straight above; no sign colour on a hand beside a lit sign; no light through candle wax and drinks; four small differences at level 0; the person you can talk to is judged by distance; some surfaces left without maps; carpet wear is subtle.
+  - Not tested: the boutique mirror with a tattoo, a drink in the hand, close-ups of the golden gun and the power-up cards, real gloves, tattoos at medium and low quality, standalone, friends joining, cold first visits to other rooms, integrated graphics or a phone.
+- Sent back to fix: none
+- For the coordinator:
+  - Passed: hall p95 4.1-7.6 ms at 11 places (budget 9), this task's GPU share +0.02 to +0.14 ms (0.5 allowed), no long task in 12 warm room walks, no console errors.
+  - The final regression has to bring the cold and warm load down for all the effects together. A first thing to try, not proven: about 15 % more shader text is sent before the play button than on swarm/fx (4.18 MB against 3.63) and usually 2 more programs (102 against 100). The GLSL in js/surface3d.js and js/noise3d.js carries roughly 1.8 KB of comments into the shaders that use all of it, and three.js doesn't take comments or blocks behind an #if out. Stripping comments in one shared place, for every shader, shouldn't change a pixel. Then find the 2 extra programs.
+  - Judge that against origin/master as well as swarm/fx, on a quiet machine: it had 23-39 % other load in nearly every run here.
+  - The lamp loop in js/surface3d.js (oneLamp) is in every lit shader in the casino. QA drew the same frame in 9 places with and without it: no difference. If a room's light looks wrong later, look there first.
+  - Take the untested things above into the final regression, first of all the golden gun and the power-up cards, since they got a new shader version this round.
+
+## [note-chips] round 1: fix-some
+- Why: The user's own case is solved: at $13,525 on the middle stool of a desktop screen both cards are fully clear, the piles look rich, and draw calls are equal or lower everywhere. But the new two-pile bets at roulette stand inside each other with everyday money ($95), which is a new bug. On a portrait phone you can't see the hand you are playing after a split. That and the shoe in front of stool 82 are older, but both hide your own cards, which is what this task is about, and both have a small fix.
+- Let through (known issues):
+  - Middle stool, right-hand split hand: the sixth card is 2-3 of 169 points past the window edge at 1920x1080 and 1366x768.
+  - Stool -82: the discard box hides 0-9 % of your cards.
+  - Blackjack side bet of $13,525 shows $15,000 in chips (one pile of 3); the pay-out of $132,925 shows $133,000.
+  - Midas Touch picked at roulette: one 51 ms task in one of two runs, 25 ms at most in the other (swarm/fx 22 ms).
+  - First high chip: longest frame 22-23 ms at roulette, 6-7 ms at blackjack. No long task.
+  - One early blackjack run had 54, 68 and 79 ms tasks. Not traced, not seen again (swarm/fx had 77 and 100 in its cold run).
+  - Cold, just after the curtain: 358 ms (swarm/fx 351). Not from this task: final regression.
+  - Load: cold 8.5 s, warm 8.2 s, same as swarm/fx (original 8.7 cold, 4.2 warm). The warm load is for the final regression.
+  - Warm run at roulette: 281 shader programs against 259 for a while, equal again at blackjack and at the end (335 / 335).
+  - Hands of 7 or more cards, and the tip pile by the dealer, are outside the "never hidden" check.
+  - With three hands on a portrait phone, the two hands you are not playing may be partly out of view.
+  - A friend's chips on the same roulette spot as yours stand close against your pile (0.36 between centres, from the code; the offset is older than this task).
+- Sent back to fix:
+  - Roulette: piles of neighbouring bets stand inside each other (centres 0.09 to 0.46 apart, a pile is 0.51 wide), from $95 up. One pile on inside bets, and a node check over every pair of spots.
+  - Blackjack, portrait 390x844, middle stool, split: the hand in play is off screen (127 and 169 of 169 points).
+  - Blackjack, portrait 390x844, middle stool, one hand: cards 4, 5 and 6 run off the right edge (16, 101 and 167 of 169 points).
+  - Blackjack, stool 82: the shoe hides 28-49 % of your cards.
+- For the coordinator:
+  - swarm/fx has moved on (3286e83). The branch merges without conflicts (merge-tree); merge before the retest.
+  - Not tested yet: standalone, the high-limit table, a shared blackjack table, Midas Touch in the middle of a blackjack hand, the bar's north-west corner close up.

@@ -15,7 +15,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FLOOR, roomColliders, here, world } from './world.js';
+import { FLOOR, bringLater, roomColliders, here, world } from './world.js';
 import {
   Kit, materialSet, tileUV, WAIN, wallRun, floorAndCeiling, chandelier, palm, stool, backBar, barCounter, credenza, frame,
   chair, kidneyTable, dFelt, podium, ropeLine, cage, highTop,
@@ -23,10 +23,12 @@ import {
 import {
   HALL, DOOR_W, DOOR_H, ENTRANCE, BAR, barStools, PALMS, LOUNGE, CHANDELIERS, KEEP, CARD_WALL, ROULETTE, PIT, PIT_TABLES, SIDE_PITS, TABLES, KIDNEY, tableChairs, tableDealer,
   BANKS, CAROUSELS, MACHINE, bankXZ, machines, slotStools, CAGE, CAGE_FACE, wallsideColliders, VIP, VIP_ROOM, VIP_SERVICE, VIP_ROPES,
-  ATRIUM, CRAPS, STAGE, SOFAS, SOFA, PRIZE, STATUE, BELL_DESK,
+  ATRIUM, ROTUNDA, CRAPS, STAGE, SOFAS, SOFA, PRIZE, STATUE, BELL_DESK,
 } from './floorplan.js';
 import { buildAtrium, lowCeiling, BIG } from './atrium3d.js';
 import { buildStrip } from './strip3d.js';
+import { buildFountain } from './water3d.js';
+import { reflects } from './reflect3d.js';
 import { buildCrowd, buildWalkers, furnitureHerd, headcount, dressed, DEALERS, GUESTS } from './crowd3d.js';
 import { galley, GALLEY_COLLIDERS } from './galley3d.js';
 import { garage, car, GARAGE_COLLIDERS } from './parking3d.js';
@@ -36,6 +38,39 @@ import { groove, standsAt } from './groove.js';
 import { on } from './events.js';
 import { applaud, bystander, carryOn, nearest, notice, watching } from './gaze.js';
 import { furnish, instanced, placed } from './furniture3d.js';
+import { bumpy } from './roomkit.js';
+import { castKit, castMany, catchKit } from './shadows3d.js';
+import { airIn, beams, smoke } from './shafts3d.js';
+
+/** 🐐 The house's own golden goat, up on his hind legs, boxing, top hat and all: some twenty units of him. M: where his hooves are. */
+function goat(kit, M) {
+  const blob = (rx, ry, rz, px, py, pz, tilt = 0) => kit.add('gold', new THREE.SphereGeometry(1, 20, 14).scale(rx, ry, rz).rotateX(tilt).translate(px, py, pz), undefined, M);
+  const limb = (ax, ay, az, bx, by, bz, ra, rb) => {
+    const [p, q] = [new THREE.Vector3(ax, ay, az), new THREE.Vector3(bx, by, bz)];
+    const len = p.distanceTo(q);
+    const g = new THREE.CylinderGeometry(rb, ra, len, 12).translate(0, len / 2, 0);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.clone().sub(p).normalize())).translate(ax, ay, az);
+    kit.add('gold', g, undefined, M);
+    blob(rb * 1.08, rb * 1.08, rb * 1.08, bx, by, bz);
+  };
+  blob(2.2, 4.6, 2.3, 0, 8.4, 0, 0.42); // body, reared up
+  blob(1.7, 2.2, 1.7, 0, 5.4, -1.5);
+  limb(0, 11.2, 1.4, 0, 15.2, 3.0, 1.35, 0.95); // neck
+  blob(1.05, 1.15, 1.9, 0, 16, 4.1, 0.35); // head
+  blob(0.72, 0.72, 0.95, 0, 15.3, 5.7);
+  kit.add('gold', new THREE.ConeGeometry(0.5, 2.3, 10).rotateX(Math.PI).translate(0, 13.5, 5.2), undefined, M); // the beard
+  for (const e of [-1, 1]) {
+    limb(e * 1.1, 5.2, -1.4, e * 1.3, 2.6, 0.2, 1.15, 0.6); // hind legs
+    limb(e * 1.3, 2.6, 0.2, e * 1.3, 0.3, -1.1, 0.6, 0.45);
+    limb(e * 1.1, 10.6, 1.8, e * 1.35, 10.4, 5, 0.75, 0.5); // …and the front ones, boxing
+    limb(e * 1.35, 10.4, 5, e * 1.3, 8.1, 5.6, 0.5, 0.42);
+    kit.add('gold', new THREE.TorusGeometry(2, 0.34, 8, 18, 2.3).rotateY(Math.PI / 2).rotateX(-1.15).translate(e * 0.75, 16.6, 1.9), undefined, M); // horns
+    blob(1.1, 0.35, 0.55, e * 1.6, 16.1, 3.3);
+  }
+  kit.add('lacquer', new THREE.CylinderGeometry(1.15, 1.05, 2.4, 20).translate(0, 18.5, 4.1), undefined, M);
+  kit.add('lacquer', new THREE.CylinderGeometry(1.9, 1.9, 0.22, 24).translate(0, 17.3, 4.1), undefined, M);
+  kit.add('velvet', new THREE.CylinderGeometry(1.14, 1.12, 0.5, 20).translate(0, 17.7, 4.1), undefined, M);
+}
 
 // the hall: the roulette table sits in the middle of it (its centre is at z = 4)
 export { HALL };
@@ -151,6 +186,7 @@ function signBoard() {
       geos.forEach((g) => g.dispose());
       mesh.matrixAutoUpdate = false;
       scene.add(mesh);
+      return mesh;
     },
   };
 }
@@ -328,7 +364,8 @@ function buildFelts(scene, list) {
     for (let j = 0; j < uv.count; j++) uv.setY(j, 1 - (i + 1 - uv.getY(j)) / games.length);
     return f.applyMatrix4(m.clone().multiply(at3(0, FELT_TOP + 0.02, 0)));
   });
-  const mesh = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+  // (the big table's own weave)
+  const mesh = new THREE.Mesh(mergeGeometries(geos), bumpy(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }), 'carpet', [KIDNEY.w / 4, (KIDNEY.d / 4) * games.length], 0.22));
   geos.forEach((x) => x.dispose());
   mesh.receiveShadow = true;
   mesh.matrixAutoUpdate = false;
@@ -747,7 +784,7 @@ export function buildHall(scene, wings) {
   // the ceilings: low and coffered all round, and the atrium in the middle of it (atrium3d.js: its
   // gallery, the dome, the avenues in stone on the floor)
   lowCeiling(scene, kit);
-  buildAtrium(scene, kit, mats, { signs, wings });
+  const vaults = buildAtrium(scene, kit, mats, { signs, wings });
   // …and the Strip, through the glass
   const strip = buildStrip(scene, kit, mats, { signs, signBoard });
   // (and the warm halo every chandelier throws on the coffers round it)
@@ -756,6 +793,7 @@ export function buildHall(scene, wings) {
   // bar, the high-tops and every slot machine: the real ones, all of them, once they've come in
   // (furniture3d.js: see the end), behind the loading curtain
   const stools = []; // [x, z, size, yaw]
+  let baize = null; // the craps tables' (fitFloor)
 
   // palms in brass planters, out of every aisle
   PALMS.forEach(([x, z], i) => palm(kit, x, FLOOR, z, 1, i + 3));
@@ -769,10 +807,15 @@ export function buildHall(scene, wings) {
     const w = BAR.x1 - BAR.x0;
     const cx = (BAR.x0 + BAR.x1) / 2;
     const reach = BAR.deep - 2.9;
+    // (one counter, not four: the long sides' marble, bumper and brass run right to the corners, and the
+    // short ends fit in between them, edge to edge)
+    const ends = w / 2 - 1.8;
+    const LONG = { top: (ends + 2.2) * 2, lip: (ends + 2.85) * 2, rim: (ends + 2.3) * 2, foot: (ends + 2.42) * 2 };
+    const SHORT = { top: (reach - 1.6) * 2, lip: (reach + 1.95) * 2, rim: (reach - 1.7) * 2, foot: (reach + 2.2) * 2 };
     for (const s of [-1, 1]) {
       backBar(kit, frame(cx, FLOOR, BAR.z + s * 0.1, 0, s), w - 22);
-      barCounter(kit, frame(cx, FLOOR, BAR.z + s * reach, 0, s), w - 1);
-      barCounter(kit, frame(cx + s * (w / 2 - 1.8), FLOOR, BAR.z, s, 0), reach * 2 + 1);
+      barCounter(kit, frame(cx, FLOOR, BAR.z + s * reach, 0, s), w - 1, LONG);
+      barCounter(kit, frame(cx + s * ends, FLOOR, BAR.z, s, 0), reach * 2 + 1, SHORT);
       signs.add('🍸 COCKTAILS', '#ff5ab4', 24, at3(cx, FLOOR + 30.4, BAR.z + s * (BAR.deep - 0.4), s > 0 ? 0 : Math.PI));
       for (const e of [-1, 1]) {
         kit.add('gold', new THREE.CylinderGeometry(0.4, 0.4, 16.4, 10).translate(cx + e * (w / 2 - 2), FLOOR + 18.6, BAR.z + s * (BAR.deep - 3)));
@@ -815,6 +858,8 @@ export function buildHall(scene, wings) {
     hangers(kit, p.x, FLOOR + 35.75, p.z, 1, 0, 8, ATRIUM.top);
   }
   fitFloor();
+  // ⛲ the fountain on the avenue, with a goat of its own on top (water3d.js)
+  const fountain = buildFountain(scene, kit, mats, { goat });
 
   // ---------- 🎰 the slot banks ----------
   // (the machines themselves are scenery.js's, all drawn as instances: here's what they stand in)
@@ -899,7 +944,10 @@ export function buildHall(scene, wings) {
     { x: PIT.boss[0], z: PIT.boss[1], yaw: 0, look: BOSS, arms: -0.2, nod: 0.05 },
     { x: CAGE.x, z: CAGE_FACE + 3.0, yaw: 0, look: CASHIER, arms: -0.9 },
   ];
-  const playing = bakeStaff(scene, [...staff, ...punters(kit)]);
+  const pit = [...staff, ...punters(kit)];
+  castMany('sat', pit.filter((p) => p.seated).map((p) => ({ ...p, y: FLOOR + 6.7 })));
+  castMany('stood', pit.filter((p) => !p.seated));
+  const playing = bakeStaff(scene, pit);
   // …and everybody else in tonight (crowd3d.js): at the machines, the tables, the bar, on the gallery
   const crowd = buildCrowd(scene, chunky);
   for (const t of SIDE_PITS.flatMap((p) => p.tables)) for (const [x, z] of tableChairs(t)) if (crowd.sit.some((p) => p.x === x && p.z === z)) stake(kit, t, x, z);
@@ -1165,8 +1213,16 @@ export function buildHall(scene, wings) {
     }
   }
 
-  kit.build(scene, mats);
-  signs.build(scene);
+  castKit(kit.parts); // (what of it stands on the floor, for the light over it: shadows3d.js)
+  castMany('stool', stools.map(([x, z, k, yaw]) => ({ x, z, yaw, k })));
+  const built = kit.build(scene, mats);
+  const board = signs.build(scene);
+  catchKit(built, mats, [baize]);
+  // 🪞 what you see of it upside down in the fountain (reflect3d.js): the building and everything that
+  // shines. Not what lies flat on the floor, nor the small stuff and the halos nobody'd miss
+  const dull = new Set(['carpet', 'velvet', 'leather', 'planks', 'iron', 'trunk', 'barrel', 'concrete', 'steel', 'tile', 'quarry', 'hungceil', 'paint', 'bottle', 'slab', 'glow', 'drop'].flatMap((k) => (k in mats ? [mats[k]] : [])));
+  reflects([...built.filter((m) => !dull.has(m.material)), board, ...vaults]);
+  bringLater(inTheAir(), airIn); // (a moment after you've walked in: nobody waits behind the curtain for it)
   // 💡🪑 the chandeliers and the stools: the real ones (furniture3d.js), every one of a kind in one
   // draw or two (crowd3d.js: the far ones a good deal simpler); or, if they never come, our own
   // painted ones, built of the hall's own materials
@@ -1184,6 +1240,43 @@ export function buildHall(scene, wings) {
       return own.build(new THREE.Group(), mats);
     }
   );
+  // 🔦🌫️ the light you can see in the air (shafts3d.js): two draws, the whole hall's
+  function inTheAir() {
+    const { x: cx, z: cz, r: R } = ROTUNDA;
+    const list = [];
+    // down through the dome's windows, the way the shadows fall: in over the pit, gone well over its tables
+    // (paler than the dome and clear at the sides: all that gold behind them swallows anything less)
+    for (const [deg, r1, k] of [[12, 5, 0.155], [36, 6.5, 0.19], [57, 8, 0.22], [80, 6.5, 0.19], [103, 5, 0.155]]) {
+      const a = (deg * Math.PI) / 180;
+      const [x, z] = [cx + Math.cos(a) * (R - 2), cz + Math.sin(a) * (R - 2)];
+      const down = 80;
+      list.push({ from: [x, 88, z], to: [x - 0.3 * down, 88 - down, z - 0.46 * down], r0: 3.4, r1, color: 0xffdcaa, k, fade: 0.5, edge: 0.75 });
+    }
+    // …and through its eye, round the big chandelier
+    list.push({ from: [cx, 126, cz], to: [cx, 24, cz], r0: 8.5, r1: 15, color: 0xffcf90, k: 0.08, fade: 0.6 });
+    // a cone under every chandelier, out before it reaches anybody's cards
+    // (the island bar's stops at its canopy)
+    for (const [x, z, k, top] of CHANDELIERS) list.push({ from: [x, top - 9.5 * k, z], to: [x, FLOOR + (z === BAR.z ? 31 : 9), z], r0: 4.2 * k, r1: top > HALL.top ? 15 : 9, color: 0xffc27a, k: top > HALL.top ? 0.1 : 0.09, fade: 0.6, edge: 0.3 });
+    // 🎹 the stage: her, him at the piano, and the bass
+    const front = HALL.z1 - 1 - STAGE.d;
+    for (const [from, to, r1, c, k] of [[-14, -2, 4.6, 0xc88aff, 0.075], [16, 9, 5.4, 0xffb060, 0.055], [-24, -16, 4.6, 0xff5ab0, 0.055]])
+      list.push({ from: [STAGE.x + from, HALL.top - 1.5, front - 12], to: [STAGE.x + to, FLOOR + STAGE.h, front + (r1 > 5 ? 8 : 4)], r0: 0.6, r1, color: c, k, fade: 0.35 });
+    // 🍾 the lounge: three over the dance floor
+    const [dx, dz] = [VIP.x, VIP.z + VIP.ahead]; // (it faces +z)
+    for (const [o, c] of [[-9, 0xff3da0], [0, 0xffb070], [9, 0x9a5aff]]) list.push({ from: [dx + o * 1.5, HALL.top - 1.5, dz + 5], to: [dx + o * 0.35, FLOOR, dz], r0: 0.5, r1: 4.2, color: c, k: 0.05, fade: 0.45 });
+    // 🚗🐐 …and what's there to be looked at
+    for (const s of [-1, 1]) list.push({ from: [PRIZE.x + s * 20, HALL.top - 1.5, PRIZE.z + 14], to: [PRIZE.x + s * 3, FLOOR + 2, PRIZE.z], r0: 0.7, r1: 8, color: 0xffe2c0, k: 0.05, fade: 0.4 });
+    list.push({ from: [STATUE.x + 12, HALL.top - 1.5, STATUE.z + 15], to: [STATUE.x, FLOOR + 8, STATUE.z], r0: 0.6, r1: 6, color: 0xffd080, k: 0.055, fade: 0.35 });
+    // low over the carpet where they drink: by the bar as it comes, violet by the stage, rose in the lounge
+    // (by the bar in clear banks, with clean carpet in between: any more of it, or any warmer, and a red
+    // carpet's a pink one. The other two have a coloured light on them and may spread out)
+    const banks = [
+      { x: (BAR.x0 + BAR.x1) / 2, z: BAR.z + 8, w: 96, d: 50, color: 0xffebf2, k: 0.13, torn: [0.5, 0.78] },
+      { x: STAGE.x, z: 134, w: 62, d: 28, color: 0x7b31ff, k: 0.32 },
+      { x: (VIP_ROOM.x0 + VIP_ROOM.x1) / 2, z: (VIP_ROOM.z0 + VIP_ROOM.z1) / 2, w: 29, d: 27, color: 0xff0f6d, k: 0.29 },
+    ];
+    return [beams(list, { haze: [170, 560], late: true }), smoke(banks, FLOOR, { late: true })];
+  }
   const walkers = buildWalkers(scene, { you: () => world().fp.pos, clear: (x, z) => clearAt(x, z) });
 
   // ---------- 🎲 🛋️ 🎹 🚗 the rest of the floor: craps, the lounge, the car, the goat ----------
@@ -1210,7 +1303,7 @@ export function buildHall(scene, wings) {
       for (const [px, pz] of [[-6.2, 1.4], [-5.1, 1.0]]) B('lamp', 0.75, 0.75, 0.75, px, 8.05, pz, 0xe02030); // (six and a one)
       for (const [px, pz, n, c] of [[3, -2, 4, 0], [4.4, 1.8, 7, 1], [-3, -2.4, 3, 3], [8, 0.4, 5, 2]]) kit.add('paint', new THREE.CylinderGeometry(0.45, 0.45, n * 0.14, 12).translate(x + px, FLOOR + 7.68 + n * 0.07, z + pz), CHIP[c]);
     }
-    const baize = new THREE.Mesh(mergeGeometries(tops), new THREE.MeshStandardMaterial({ map: crapsFelt(), roughness: 0.95 }));
+    baize = new THREE.Mesh(mergeGeometries(tops), bumpy(new THREE.MeshStandardMaterial({ map: crapsFelt(), roughness: 0.95 }), 'carpet', [6, 3], 0.22));
     tops.forEach((g) => g.dispose());
     baize.matrixAutoUpdate = false;
     scene.add(baize);
@@ -1306,32 +1399,7 @@ export function buildHall(scene, wings) {
       D('gold', r - 1, r - 0.9, 6.4, 7);
       kit.add('lamp', new THREE.TorusGeometry(r - 0.8, 0.18, 6, 40).rotateX(Math.PI / 2).translate(x, FLOOR + 1.7, z), 0xffc070);
       const M = at3(x, FLOOR + 7, z, 0.35); // (facing the doors' avenue, more or less)
-      const blob = (rx, ry, rz, px, py, pz, tilt = 0) => kit.add('gold', new THREE.SphereGeometry(1, 20, 14).scale(rx, ry, rz).rotateX(tilt).translate(px, py, pz), undefined, M);
-      const limb = (ax, ay, az, bx, by, bz, ra, rb) => {
-        const [p, q] = [new THREE.Vector3(ax, ay, az), new THREE.Vector3(bx, by, bz)];
-        const len = p.distanceTo(q);
-        const g = new THREE.CylinderGeometry(rb, ra, len, 12).translate(0, len / 2, 0);
-        g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.clone().sub(p).normalize())).translate(ax, ay, az);
-        kit.add('gold', g, undefined, M);
-        blob(rb * 1.08, rb * 1.08, rb * 1.08, bx, by, bz);
-      };
-      blob(2.2, 4.6, 2.3, 0, 8.4, 0, 0.42); // body, reared up
-      blob(1.7, 2.2, 1.7, 0, 5.4, -1.5);
-      limb(0, 11.2, 1.4, 0, 15.2, 3.0, 1.35, 0.95); // neck
-      blob(1.05, 1.15, 1.9, 0, 16, 4.1, 0.35); // head
-      blob(0.72, 0.72, 0.95, 0, 15.3, 5.7);
-      kit.add('gold', new THREE.ConeGeometry(0.5, 2.3, 10).rotateX(Math.PI).translate(0, 13.5, 5.2), undefined, M); // the beard
-      for (const e of [-1, 1]) {
-        limb(e * 1.1, 5.2, -1.4, e * 1.3, 2.6, 0.2, 1.15, 0.6); // hind legs
-        limb(e * 1.3, 2.6, 0.2, e * 1.3, 0.3, -1.1, 0.6, 0.45);
-        limb(e * 1.1, 10.6, 1.8, e * 1.35, 10.4, 5, 0.75, 0.5); // …and the front ones, boxing
-        limb(e * 1.35, 10.4, 5, e * 1.3, 8.1, 5.6, 0.5, 0.42);
-        kit.add('gold', new THREE.TorusGeometry(2, 0.34, 8, 18, 2.3).rotateY(Math.PI / 2).rotateX(-1.15).translate(e * 0.75, 16.6, 1.9), undefined, M); // horns
-        blob(1.1, 0.35, 0.55, e * 1.6, 16.1, 3.3);
-      }
-      kit.add('lacquer', new THREE.CylinderGeometry(1.15, 1.05, 2.4, 20).translate(0, 18.5, 4.1), undefined, M);
-      kit.add('lacquer', new THREE.CylinderGeometry(1.9, 1.9, 0.22, 24).translate(0, 17.3, 4.1), undefined, M);
-      kit.add('velvet', new THREE.CylinderGeometry(1.14, 1.12, 0.5, 20).translate(0, 17.7, 4.1), undefined, M);
+      goat(kit, M);
       kit.add('glow', new THREE.PlaneGeometry(30, 30).rotateX(-Math.PI / 2).translate(x, FLOOR + 0.3, z), 0x8a5420);
     }
 
@@ -1353,6 +1421,7 @@ export function buildHall(scene, wings) {
     for (const [geo, hex] of car(0, 0, 0xd8101e)) own.add('paint', geo, hex, M);
     for (const s of [-1, 1]) own.box('lamp', 0.3, 1, 2.4, -2.12 * 8, 0.66 * 8, s * 0.62 * 8, 0xfff4d8);
     own.build(prize, { paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.35, envMapIntensity: 1.5 }), lamp: mats.lamp });
+    prize.children[0].castShadow = true; // (it turns: it's in the shadows that are drawn as you go)
     prize.position.set(PRIZE.x, FLOOR + 1.6, PRIZE.z);
     scene.add(prize);
   }
@@ -1401,6 +1470,7 @@ export function buildHall(scene, wings) {
     colliders,
     secrets,
     walkers,
+    fountain, // ⛲ (startFountain(): main.js)
     /** who's drawn right now, and at what cost (for poking at from the console) */
     headcount,
     update(t) {

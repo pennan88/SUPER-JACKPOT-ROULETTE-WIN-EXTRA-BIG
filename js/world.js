@@ -18,7 +18,10 @@
 import * as THREE from 'three';
 import { unhurried } from './furniture3d.js';
 import { DOOR_W, DOOR_H } from './floorplan.js';
+import { onShadows, soften } from './shadows3d.js';
 import { minding, gpuThrough, myTurn, inTurn, toMake, leaveLine, handedOver, stillAtIt, halfMade, isNew } from './compile.js';
+import { startPicture, beginPicture, endPicture, asDrawn } from './picture3d.js';
+import { pace } from './quality.js';
 
 export const FLOOR = -8; // the hall's carpet
 export const EYE_H = 14.8; // your eyes above it (fpcontrols.js stands you at y = 6.8)
@@ -45,6 +48,7 @@ export function initWorld({ renderer, camera, scene, fp }) {
   scene.background = null; // the hall is drawn last, over the rooms: it mustn't clear them
   renderer.autoClear = false;
   renderer.localClippingEnabled = true;
+  startPicture(renderer, FLOOR); // (what the frame goes through on its way to your eyes)
   W = { renderer, camera, scene, fp, bg, baseFov: camera.fov, seatFov: null };
   fp.extra = () => extraColliders();
   // a game that wants the mouse for itself (pong: your throwing hand) has it, not your head
@@ -478,7 +482,8 @@ export const frameHooks = [];
 /** Called every frame once the casino's drawn, before the rooms' cameras catch up: (renderer, camera) => …
  * (the win banner, the coins, YOU DIED: flair3d.js draws them over it all, in this same canvas) */
 export const overHooks = [];
-/** …and just before those: what's between the casino and your eyes (🥴 a few drinks: drunk3d.js). */
+/** …and just before those, while it's still on its way to the canvas (picture3d.js): what's laid over the casino
+ *  itself, by its depth (the lights on the floor: floorlights3d.js). They glow and go drunk with the rest of it. */
 export const lensHooks = [];
 
 // one reflection map per renderer, made once and kept: making it (PMREM) compiles shaders on the
@@ -686,11 +691,15 @@ function drawCovered(r, scene, cam) {
 }
 // a room that gets its own shaders ready (the events: heist3d.js Primer) isn't drawn till it says so
 const shy = (w) => w.room.primed === false;
+onShadows(() => wings.forEach((w) => (w.lightsAge = 1e9))); // (another quality: every room's lamp's seen to again)
 function lightsOf(w, room = w.room) {
   const mine = room === w.room;
   if (mine && (w.lightsAge += 1) < 90) return w.lights;
   const list = [];
-  room.scene.traverse((o) => (o.isPointLight || o.isSpotLight) && list.push(o));
+  room.scene.traverse((o) => {
+    if (o.isPointLight || o.isSpotLight) list.push(o);
+    if (o.isLight && o.castShadow) soften(o); // (its shadow's edge, at the quality you're on: shadows3d.js)
+  });
   if (!mine) return list; // (a spare's, looked round once behind the curtain: see dryRun)
   w.lightsAge = 0;
   return (w.lights = list);
@@ -769,10 +778,22 @@ export function takeScreen(fn) {
   takeover = fn;
 }
 
+// you've just gone from one room to another: what's new in there costs a bit the first time
+let roomWas = null;
+let roomAt = 0;
+function movedRoom(now) {
+  const id = here()?.id ?? null;
+  if (id !== roomWas) (roomWas = id), (roomAt = now);
+  return now - roomAt < 2000;
+}
+
 /** One frame of the whole casino. Called by the hall (wheel.js) after you've moved. */
 export function renderWorld(dt) {
+  const now = performance.now();
+  // (the dial goes by frames of just the casino: nobody walking in, nothing loading, no phone in the way)
+  pace(now, !takeover && !still && !prebuilding && beenIn() && !walkingIn(4000) && !document.hidden && !stillAtIt(W.renderer) && !movedRoom(now));
   if (takeover) return void takeover(dt);
-  W.drawnAt = performance.now(); // (the casino's being drawn: see drawing())
+  W.drawnAt = now; // (the casino's being drawn: see drawing())
   goOn(dt);
   drawFrame();
   lineUp();
@@ -854,6 +875,16 @@ function goOn(dt) {
 // the casino, drawn, and whatever's drawn over it
 function drawFrame() {
   const { renderer: r, camera } = W;
+  beginPicture(); // (from here "the canvas" is its glass, if it's on)
+  try {
+    drawCasino(r);
+    for (const f of lensHooks) f(r, camera);
+  } finally {
+    endPicture(camera); // …and here it's developed, drunk eyes and all, and on the real one
+  }
+  for (const f of overHooks) f(r, camera);
+}
+function drawCasino(r) {
   // all the way into an event's scene: draw just that, with its own sky (see drawWing)
   // (once its shaders are ready: till then the casino's drawn as usual, a moment at most)
   const solo = wings.find((w) => shows(w) && !shy(w) && w.seat >= 0.999 && w.focus?.() && warm(w) && !onItsWay.has(w.room));
@@ -866,8 +897,6 @@ function drawFrame() {
     r.clippingPlanes = NO_PLANES;
     r.shadowMap.autoUpdate = true;
   } else drawAll();
-  for (const f of lensHooks) f(r, camera);
-  for (const f of overHooks) f(r, camera);
 }
 
 // every room's camera now says what was drawn: their raycasts, labels and consoles line up
@@ -1355,6 +1384,7 @@ function compileShadows(scene, cam, extra = [], only = null, size = LOT * 4) {
   const cast = (o) => (o.isMesh || o.isLine || o.isPoints) && o.castShadow && o.material && casters.push(o);
   for (const o of only ?? [scene]) o.traverse(cast);
   for (const u of extra) u.traverse(cast);
+  if (!only) scene.userData.still?.traverse(cast); // (the hall's still shadows are drawn from shapes that aren't in it: shadows3d.js)
   if (!casters.length || !kinds.length) return [];
   shadowTarget ??= new THREE.WebGLRenderTarget(1, 1);
   const jobs = [];
@@ -1411,7 +1441,8 @@ export function askHall() {
         for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]?.image instanceof ImageBitmap) photos.add(m[k]);
     for (const t of photos) r.initTexture(t);
     const things = [few(fresh)]; // (just these: not what hangs off them as well)
-    for (const job of [...compileShadows(scene, camera, [], things), ...compileFor(scene, camera, NO_PLANES, [], things)]) job('compile');
+    const still = scene.userData.still ? [scene.userData.still] : []; // (what casts and isn't in the hall: shadows3d.js)
+    for (const job of [...compileShadows(scene, camera, still, things), ...compileFor(scene, camera, NO_PLANES, [], things)]) job('compile');
   } catch (e) {
     console.warn('the hall, asked for early', e); // (it's compiled as it's drawn, then)
   }
@@ -1630,7 +1661,7 @@ function look(scene, draw, lot = null, extra = [], who = 'hall') {
     });
     r.setScissorTest(true);
     r.setScissor(0, 0, 1, 1);
-    draw();
+    asDrawn(draw);
   } catch (e) {
     console.warn('dry run', who, e);
   } finally {
@@ -1713,6 +1744,25 @@ const lookHall = (still) => lookRound(W.scene, drawHall, { still });
 // on from where it was, nearest first, in quiet moments, till every last thing in the hall's been looked
 // at, whichever archway you come out of. (And again as you walk into a room, for what's turned up since)
 let goingRound = null;
+// What nobody has to wait for behind the curtain (the light in the air: hall3d.js). It's not in the hall at
+// all till the curtain's up; then it's first in the line, and only shown once drawing it costs nothing
+const lateOnes = [];
+/** Things for the hall that can turn up a moment after you do. shown(): there they are (let them fade in). */
+export const bringLater = (things, shown = () => {}) => void lateOnes.push([things, shown]);
+async function broughtLater(turn) {
+  const { scene, camera } = W;
+  for (const [things, shown] of lateOnes.splice(0)) {
+    for (const o of things) (o.visible = false), scene.add(o);
+    try {
+      await metered(compileFor(scene, camera, NO_PLANES, [], things, SIP), undefined, AHEAD, turn);
+      await lookRound(scene, drawHall, { idle: true, only: things, who: turn.who, rank: turn.rank, ways: () => [[camera, NO_PLANES]], shadows: false });
+    } catch (e) {
+      console.warn('late for the hall', e);
+    }
+    for (const o of things) o.visible = true;
+    shown();
+  }
+}
 function restOfHall() {
   if (!W || prebuilding || !prebuildRan) return null;
   return (goingRound ??= hallRound()
@@ -1725,6 +1775,8 @@ function restOfHall() {
 async function hallRound() {
   if (walkingIn()) await settled();
   const { scene, camera, fp } = W;
+  const turn = { who: 'hall', rank: () => 1.5 }; // (after a room you're on your way to, before anything for later)
+  await broughtLater(turn);
   const left = [];
   scene.traverse((o) => {
     if (!drawable(o) || !o.material || lookedAt.has(o)) return;
@@ -1733,7 +1785,6 @@ async function hallRound() {
   });
   if (!left.length) return;
   const things = [few(left.sort((a, b) => a[0] - b[0]).map((x) => x[1]))]; // (just these: not what hangs off them as well)
-  const turn = { who: 'hall', rank: () => 1.5 }; // (after a room you're on your way to, before anything for later)
   await metered([...compileFor(scene, camera, NO_PLANES, [], things, SIP), ...compileShadows(scene, camera, [], things, SIP)], undefined, AHEAD, turn);
   await upload(things, 4, breathe, undefined, turn);
   await lookRound(scene, drawHall, { idle: true, only: things, who: 'hall', rank: turn.rank, ways: () => [[camera, NO_PLANES]] });

@@ -50,6 +50,7 @@ import { createDrunkDial } from './drunkdial.js';
 import { createDream } from './dream.js';
 import { createGameShow } from './gameshow.js';
 import { createTable3d } from './table3d.js';
+import { change, chipsFor, short } from './chips.js';
 import { createOnline } from './online.js';
 import { createGoat } from './goat.js';
 import { createReels } from './reels.js';
@@ -62,6 +63,8 @@ import { HangoverScene } from './hangover3d.js';
 import { DishScene } from './kitchen3d.js';
 import { dressed, lightName } from './decor3d.js';
 import { buildHall, HALL } from './hall3d.js';
+import { shadowLevel, switchShadows } from './shadows3d.js';
+import { airLevel, airThere, switchAir } from './shafts3d.js';
 import { furnished } from './furniture3d.js';
 import { propsPending } from './roomkit.js';
 import { treasurePending } from './treasure.js';
@@ -78,6 +81,7 @@ import * as cardsOut from './worldcards.js';
 import { createShow } from './powerups3d.js';
 import { startEntourage } from './entourage3d.js';
 import { startCardWall } from './cardwall3d.js';
+import { startFountain } from './water3d.js';
 import { startDrunk } from './drunk3d.js';
 import { notice, forget, readyPaper } from './paper3d.js';
 import { startWatch } from './watch3d.js';
@@ -164,7 +168,6 @@ function resume3dRooms() {
 const $ = (id) => document.getElementById(id);
 const money = (n) =>
   (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 0 });
-const short = (n) => (n >= 1000 ? (n / 1000).toFixed(n % 1000 ? 1 : 0).replace('.0', '') + 'k' : String(n));
 
 // ---------- sound ----------
 const sound = {
@@ -619,12 +622,6 @@ const shown = { bank: balance, spots: new Map() };
 let inflight = 0;
 
 const DESC = [...CHIPS].reverse();
-function breakdown(amount) {
-  const out = [];
-  let a = Math.floor(amount);
-  for (const c of DESC) while (a >= c) { out.push(c); a -= c; }
-  return out;
-}
 // What your rack holds: not the fewest chips (that's one lonely stack of 100s), but a real
 // player's rack, a few of every smaller colour kept back as change and the rest in big ones.
 // A big chip you can just afford gets one (if that still leaves some change), and it always adds
@@ -645,10 +642,10 @@ function countsOf(amount) {
 }
 // Split an amount into at most `max` flying chips (the last one carries any remainder)
 function pieces(amount, max = 6) {
-  const b = breakdown(amount);
+  const b = change(amount, max + 1);
   if (b.length <= max) return b.map((v) => ({ value: v, denom: v }));
   const head = b.slice(0, max - 1).map((v) => ({ value: v, denom: v }));
-  head.push({ value: b.slice(max - 1).reduce((s, v) => s + v, 0), denom: b[max - 1] });
+  head.push({ value: Math.floor(amount) - head.reduce((s, p) => s + p.value, 0), denom: b[max - 1] });
   return head;
 }
 
@@ -700,7 +697,7 @@ function renderSpot(key) {
     stack.innerHTML = '';
     return;
   }
-  const chips = breakdown(amt).slice(0, 7).reverse(); // biggest chip on top
+  const chips = chipsFor(amt, 7).reverse(); // biggest chip on top
   stack.innerHTML =
     chips.map((c, i) => `<i class="schip c${c}" style="--i:${i}"></i>`).join('') +
     `<span class="stack-label" style="--n:${chips.length - 1}">${short(amt)}</span>`;
@@ -1348,6 +1345,10 @@ let nextBall = null;
 window.casino.ball = { get last() { return wheel.lastSpin; }, squeeze: () => (wheel.squeeze = true), next: (n) => (nextBall = Number.isInteger(n) && n >= 0 && n <= 36 ? n : null) };
 window.casino.prebuilt = () => prebuildReport(); // what was built behind the loading curtain, and how long it took
 window.casino.light = () => lightName(); // 'casino' (the HDRI) or 'studio' (it didn't come in time)
+// 🌗🔦 casino.fxLight.shadows(false) / .fog(false): the soft shadows, the light in the air, off (true: on; nothing: the other
+// way). They hand back the level it comes to; casino.fxLight.state() is both, and how far the hall's
+// light in the air has come up (0..1: it's not there yet when you walk in)
+window.casino.fxLight = { shadows: switchShadows, fog: switchAir, state: () => ({ shadows: shadowLevel(), fog: airLevel(), there: airThere() }) };
 // 🪙 your rack: casino.rack() is what you hold and what's stacked on the rail, casino.rack.add(2500)
 // has the cashier drop some more chips in
 window.casino.rack = () => ({ balance, shown: shown.bank, counts: countsOf(shown.bank), ...table.rackDrawn() });
@@ -1480,7 +1481,7 @@ wheel.fp.onPick = (ray, button, finger) => {
   if (hit.waiter) return waiter.flag();
   if (hit.sit) return takeSeat(hit.sit, hit.spot);
 };
-// 🪑 F: sit down on the stool in front of you, or get up off it
+// 🪑 F: sit down on the stool in front of you, or get up off it (⛲ or, at the fountain, a chip in the water)
 addEventListener('keydown', (e) => {
   if (e.code !== 'KeyF' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
@@ -1488,6 +1489,7 @@ addEventListener('keydown', (e) => {
   if (getUp()) return;
   const w = here();
   if (w?.seatSpot && w.seat === 0) takeSeat(w);
+  else if (!w && !wheel.fp.blocked()) fountain?.wish();
 });
 // 🎥 B (or the 🎥 button on a touch screen): see yourself from behind. Any game puts you back in your eyes
 function thirdPerson() {
@@ -2937,6 +2939,26 @@ online = createOnline({
 // for a stroll now and then: down the aisles, like you)
 // (and keeps you off a stool, a cabinet or a bull a friend's already on: wing.takenBy)
 const others3d = inWorld() ? startOthers({ others: online.others, colorOf: online.colorOf, myId: online.myId, route: floorRoute }) : null;
+// ⛲ the fountain, and the mirror under it: casino.water.stand('n'), .toss(), .on(false), .caustics(false), .reflection(false), .state()
+// (after your friends: they've taken their step by the time the mirror looks at them)
+const fountain = inWorld()
+  ? startFountain({
+      fountain: hall.fountain,
+      sound,
+      toast,
+      you: me3d,
+      // (a dollar, and never a cent back: it's a wish, not a bet)
+      pay: () => {
+        if (balance < 1) return false;
+        balance -= 1;
+        render();
+        if (balance < 1 && !bets.size) emit('broke');
+        return true;
+      },
+      onFrame: (fn) => wheel.onFrame(fn),
+    })
+  : null;
+window.casino.water = fountain;
 
 // ---------- 💥 BAR FIGHT: a click (or V) punches whoever's in front of you; a golden gun waits behind a painting ----------
 /** You're on the carpet: off whatever you were playing, with what you'd bet on it given back. */
@@ -3141,6 +3163,7 @@ requestAnimationFrame(() => {
       'a few drinks': () => drunk3d?.warm(), // (seeing double: its shader, so the first drink never freezes)
       'cards and signs': () => readyPaper(), // (whatever the casino has to tell you: paper3d.js)
       'floor map': () => router.prepare(), // (the walks round the floor: was left for an idle moment)
+      'fountain': () => fountain?.warm(), // (its reflections, drawn once: water3d.js)
       'level-up show': () => powerups.warmUp(), // (its cards, its lights and every bit of confetti)
     },
     until: Math.max(CURTAIN, performance.now() + 300), // (a slow start still gets a moment)

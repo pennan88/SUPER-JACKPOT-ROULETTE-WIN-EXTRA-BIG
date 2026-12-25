@@ -15,12 +15,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR, frameHooks, world, behindCurtain, walkingIn } from './world.js';
+import { MIRROR, inReflection } from './reflect3d.js';
 import { buildAvatar, DEFAULT_LOOK } from './avatar.js';
 import { freeze, stillMaterial } from './body3d.js';
 import { groove } from './groove.js';
 import { makeStrolls, WALKERS, STRIDE } from './strolls.js';
 import { on } from './events.js';
 import { applaud, bystander, carryOn, clapping, headTo, nearest, notice, watching } from './gaze.js';
+import { castMany, shadowLevel } from './shadows3d.js';
 import {
   HALL, ATRIUM, DOORMEN, BELLMAN, BAR, STAGE, SOFAS, LOUNGE, CRAPS, CHATS, ROUNDS, SIDE_PITS, CAGE, CAGE_FACE,
   FRIENDS_BANK, tableChairs, tableDealer, crapsCrew, crapsRail, chatSpots, barStools, machines, slotStools,
@@ -205,6 +207,65 @@ function round(dt) {
   for (const h of herds) h.look(clock);
 }
 frameHooks.push(round);
+
+// ---------- 🪞 …and upside down, in the fountain and the stone round it ----------
+// (What's over your head or behind you isn't handed to the GPU, but it's in the water all right. So whoever's
+// near enough to be in it has a second lot of places, which only the mirror's camera sees: reflect3d.js)
+const twins = new Map(); // a herd → { near: [which of them], at, meshes }, or null: none of them's near
+function twinOf(h, x, z, reach) {
+  const near = h.items.flatMap((o, i) => (Math.hypot(o.x - x, o.z - z) < reach ? [i] : []));
+  if (!near.length) return null;
+  const at = new THREE.InstancedBufferAttribute(new Float32Array(near.length * 16), 16);
+  at.setUsage(THREE.DynamicDrawUsage);
+  // (people as they are from that far off; furniture, hung way up over it all, at its simplest)
+  const l = (h.sway && h.levels.find((v) => v.to > reach * reach)) || h.levels[h.levels.length - 1];
+  const meshes = l.meshes.map((m) => {
+    const im = new THREE.InstancedMesh(m.geometry, m.material, near.length);
+    im.instanceMatrix = at;
+    im.boundingSphere = l.ball;
+    im.frustumCulled = false; // (each of them's looked at below)
+    im.matrixAutoUpdate = false;
+    im.visible = false;
+    im.name = `${m.name} (reflected)`;
+    im.layers.set(MIRROR);
+    return im;
+  });
+  return { near, at, meshes };
+}
+/** Everybody within `reach` of (x, z) is in the reflection from now on. */
+export function reflectHerds(scene, x, z, reach) {
+  inReflection((sides, left, ready) => {
+    if (!sides) {
+      for (const t of twins.values()) if (t) for (const m of t.meshes) m.visible = false;
+      return 0;
+    }
+    let n = 0;
+    for (const h of herds) {
+      if (!twins.has(h)) {
+        const t = twinOf(h, x, z, reach);
+        twins.set(h, t);
+        if (t) scene.add(...t.meshes);
+      }
+      const t = twins.get(h);
+      if (!t || n + t.meshes.length > left || !t.meshes.every((m) => ready(m.material))) continue;
+      let k = 0;
+      for (const i of t.near) {
+        const o = h.items[i];
+        const y = o.y + h.up * (o.k ?? 1);
+        const R = h.r * (o.k ?? 1);
+        if (sides.some((p) => p.x * o.x + p.y * y + p.z * o.z + p.w < -R)) continue;
+        for (let q = 0; q < 16; q++) t.at.array[k * 16 + q] = h.home[i * 16 + q];
+        k++;
+      }
+      if (!k) continue;
+      t.at.needsUpdate = true;
+      for (const m of t.meshes) (m.count = k), (m.visible = true);
+      n += t.meshes.length;
+    }
+    return n;
+  });
+}
+
 /** For poking at from the console: how many of each are drawn right now, and in how many triangles. */
 export const headcount = () =>
   herds.map((h) => ({
@@ -382,6 +443,9 @@ const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { tim
  */
 export function buildCrowd(scene, bake) {
   const at = whereabouts();
+  // (their shadows: drawn once, from a few simple shapes. The herds only ever hold who's in front of you)
+  castMany('sat', at.sit);
+  castMany('stood', [...at.chat, ...at.listen, ...at.rail, ...at.deal]);
   const finer = []; // the close-up of each, made once there's a moment to spare
   for (const [kind, who] of Object.entries(CAST)) {
     const lots = who.map(() => []);
@@ -455,7 +519,7 @@ export function buildWalkers(scene, { you, clear = () => 99 }) {
       a.root.traverse((o) => (o.castShadow = false));
       a.root.position.set(x, FLOOR + STAND, z);
       scene.add(a.root);
-      out.push({ a, s, yaw: null, ph: Math.random() * 6, eyes: bystander() });
+      out.push({ a, s, yaw: null, ph: Math.random() * 6, eyes: bystander(), body: a.person?.mesh });
     }
     if (waiting.length) setTimeout(() => idle(next), 350);
   };
@@ -486,6 +550,8 @@ export function buildWalkers(scene, { you, clear = () => 99 }) {
         w.ph += dt * s.pace * (3 + s.v * 0.16);
         const swing = Math.sin(w.ph) * s.pace;
         a.root.position.set(s.x, FLOOR + STAND + Math.abs(Math.cos(w.ph)) * 0.12 * s.pace, s.z);
+        // (a shadow of their own as far as the near picture goes: one more draw each, so not from across the hall)
+        if (w.body) w.body.castShadow = shadowLevel() > 0 && Math.hypot(ox, oz) < 50;
         a.root.rotation.y = w.yaw;
         a.legs[0].rotation.x = swing * 0.5;
         a.legs[1].rotation.x = -swing * 0.5;

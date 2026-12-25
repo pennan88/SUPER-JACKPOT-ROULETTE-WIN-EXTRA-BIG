@@ -5,6 +5,8 @@ import { FirstPerson } from './fpcontrols.js';
 import { inWorld, renderWorld, setBaseFov, roomEnv } from './world.js';
 import { finish, takeSky } from './decor3d.js';
 import { patient } from './compile.js';
+import { hallLight } from './shadows3d.js';
+import { startDial } from './quality.js';
 import {
   N, STEP, TAU, R_IN, R_POCKET, R_OUT, R_REST, DISC_Y, BALL_R, APRON, surfaceY,
   FRET_H, FRET_T, DIAMONDS, DIAMOND_R, DIAMOND_LONG, DIAMOND_SHORT, DIAMOND_H, DIAMOND_LIFT,
@@ -72,6 +74,7 @@ export class RouletteWheel {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     container.appendChild(renderer.domElement);
+    startDial(renderer.getContext()); // (how much of the fancy light this computer gets, before anybody asks)
 
     this.scene = new THREE.Scene();
     // the casino's one reflection map (the rooms share it), lit by its HDRI (if that's late, a studio's
@@ -126,6 +129,7 @@ export class RouletteWheel {
     s.far = 40;
     key.shadow.bias = -0.0005;
     this.scene.add(key);
+    hallLight(this.scene, this.renderer, key, () => this.fp); // (its soft edges, and the rest of the floor's shadows: shadows3d.js)
     const warm = new THREE.PointLight(0xffb86b, 18, 20);
     warm.position.set(-5, 4, -3);
     this.scene.add(warm);

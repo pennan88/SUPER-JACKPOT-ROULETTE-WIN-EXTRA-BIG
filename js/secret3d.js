@@ -103,7 +103,7 @@ export function secretRoom({ stand, mats = materialSet(), sign, deep = 15, back 
   for (const s of [-1, 1]) kit.add('gold', new THREE.CylinderGeometry(0.07, 0.07, 1.6, 8).rotateX(Math.PI / 2 - 0.35).translate(x + s * 2, at + h / 2 + 0.95, wall - 0.9));
   kit.add('gold', new THREE.CylinderGeometry(0.32, 0.32, 5.4, 14, 1, true, Math.PI, Math.PI).rotateZ(Math.PI / 2).translate(x, at + h / 2 + 1.15, wall - 1.65));
   kit.add('lamp', new THREE.CylinderGeometry(0.14, 0.14, 5, 10).rotateZ(Math.PI / 2).translate(x, at + h / 2 + 1.05, wall - 1.65), 0xffe2a8);
-  const board = new THREE.Mesh(new THREE.PlaneGeometry(w, h).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: sign, toneMapped: false }));
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(w, h).rotateY(Math.PI), new THREE.MeshBasicMaterial({ userData: { shine: 0 }, map: sign, toneMapped: false }));
   board.position.set(x, at, wall - 0.37);
   group.add(board);
   // the lamp the beam comes out of, up in the ceiling

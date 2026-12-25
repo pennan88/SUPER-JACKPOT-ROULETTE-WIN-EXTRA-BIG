@@ -4,6 +4,7 @@
 // lit it is, and how much light gets into the corner it's in. So a whole cabinet's one draw.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { surface } from './surface3d.js';
 import { DECK, FLOOR_Y, LEVER, RIG, deckAt } from './dragonplan.js';
 
 // ---------------------------------------------------------------- 📦 the box it comes in
@@ -281,6 +282,7 @@ export function finish({ scales = false, clip = null, gem = 1, env = 1, uniforms
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 1, envMapIntensity: env });
   const u = (mat.userData.u = { uNoise: { value: noiseTex() }, uTime: { value: 0 }, uGlow: { value: 1 }, uWin: { value: 0 }, uDim: { value: 1 }, uWake: { value: 0 }, ...uniforms });
   mat.defines = { ...mat.defines, GEM: gem.toFixed(2) };
+  surface(mat, 'own', { rim: 0.6 }); // (its wear's its own, below: just the edge of light)
   if (scales) {
     mat.normalMap = scaleTex();
     mat.normalMap.repeat.set(6, 6.2);

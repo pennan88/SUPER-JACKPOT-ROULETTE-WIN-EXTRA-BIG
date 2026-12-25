@@ -3,12 +3,17 @@
 // chip flies through the air in 3D. main.js keeps the rules; this file is what you see and aim at.
 
 import * as THREE from 'three';
+import { finish } from './decor3d.js';
+import { clay } from './surface3d.js';
 import { later, warm } from './props3d.js';
-import { TABLE_Y, LX, LZ, LW, LD, CW, rectOf, spotOf, betAt, cellOf } from './layout.js';
+import { KINDS, VALUES, heap, kindOf, short } from './chips.js';
+import { TABLE_Y, LX, LZ, LW, LD, CW, CHIP, LAID, rectOf, spotOf, pilesOn, betAt, cellOf } from './layout.js';
 
-const CHIP_R = 0.3;
-const CHIP_H = 0.07;
+const CHIP_R = CHIP.r;
+const CHIP_H = CHIP.h;
+// what's on your rack (and what the bigger ones on the felt look like: chips.js)
 const COLORS = {
+  ...Object.fromEntries(KINDS.map((k) => [k.v, [k.color, k.ink]])),
   1: ['#e9e9e9', '#222'],
   5: ['#c9182b', '#fff'],
   25: ['#13894a', '#fff'],
@@ -20,8 +25,7 @@ const RACK_Z = 13.35;
 const RACK_X0 = -8.65;
 const RACK_DX = 1.05;
 const RACK_MAX = 20;
-
-const short = (n) => (n >= 1000 ? (n / 1000).toFixed(n % 1000 ? 1 : 0).replace('.0', '') + 'k' : String(n));
+const GHOST = 0.8; // how big a friend's chips are (yours on the felt: LAID, in layout.js)
 
 function canvas(w, h) {
   const c = document.createElement('canvas');
@@ -31,14 +35,15 @@ function canvas(w, h) {
 }
 // 👑 Midas Touch: the same chips, solid gold. What it's worth is stamped in, in its own colour
 const GILT = ['#f0b83c', '#fff0b4'];
+const spotsOf = (v) => (v === 1 ? '#1d5fd1' : v < 5000 ? '#fff' : COLORS[v][1]); // (the high ones: spots in their own ink)
 function chipTop(v, gold = false) {
   const [c, g] = canvas(128, 128);
-  const [col, ink] = gold ? [GILT[0], v === 1 ? '#6b4a08' : v === 1000 ? '#3a2600' : COLORS[v][0]] : COLORS[v];
+  const [col, ink] = gold ? [GILT[0], v < 5000 && v !== 1 && v !== 1000 ? COLORS[v][0] : KINDS[kindOf(v)].stamp] : COLORS[v];
   g.fillStyle = col;
   g.beginPath();
   g.arc(64, 64, 64, 0, Math.PI * 2);
   g.fill();
-  g.fillStyle = gold ? GILT[1] : v === 1 ? '#1d5fd1' : '#fff';
+  g.fillStyle = gold ? GILT[1] : spotsOf(v);
   for (let i = 0; i < 8; i++) {
     g.save();
     g.translate(64, 64);
@@ -57,23 +62,18 @@ function chipTop(v, gold = false) {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(short(v), 64, 66);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  return c;
 }
 function chipSide(v, gold = false) {
   const [c, g] = canvas(256, 32);
   g.fillStyle = gold ? GILT[0] : COLORS[v][0];
   g.fillRect(0, 0, 256, 32);
-  g.fillStyle = gold ? GILT[1] : v === 1 ? '#1d5fd1' : '#fff';
+  g.fillStyle = gold ? GILT[1] : spotsOf(v);
   for (let i = 0; i < 8; i++) g.fillRect(i * 32 + 8, 4, 14, 24);
   g.fillStyle = 'rgba(0,0,0,0.4)';
   g.fillRect(0, 0, 256, 2);
   g.fillRect(0, 30, 256, 2);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
+  return c;
 }
 // a pill with words on it (painted over whatever was there, so a label can be reused)
 function paintLabel(g, text, color = '#fff4d6', bg = 'rgba(10, 6, 4, 0.78)') {
@@ -112,14 +112,8 @@ const dispose = (o) =>
     }
   });
 
-// What chips an amount is shown as (biggest first)
+// The chips on your rack (biggest first). What a bet's shown as goes a lot higher: chips.js
 const DENOMS = [1000, 500, 100, 25, 5, 1];
-function breakdown(amount, max) {
-  const out = [];
-  let a = Math.floor(amount);
-  for (const c of DENOMS) while (a >= c && out.length < max) { out.push(c); a -= c; }
-  return out;
-}
 
 /**
  * @param wheel   the RouletteWheel (its scene, camera and per-frame hook)
@@ -133,28 +127,115 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
   scene.add(root);
 
   // ---------- chip looks ----------
-  const chipGeo = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 36);
-  const mats = {};
-  for (const v of DENOMS) {
-    const top = new THREE.MeshStandardMaterial({ map: chipTop(v), roughness: 0.42 });
-    const sideTex = chipSide(v);
-    sideTex.repeat.set(3, 1);
-    mats[v] = { top, sideTex, list: [new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.42 }), top, top] };
+  // Every kind there is on one picture, a row each: its edge (three times round), then its face. And every
+  // chip on the table is an instance that knows its row, so the whole felt's one draw however much is on it
+  // (your rack another, the gold ones a third), all of it the rack's shader: a chip nobody's seen yet costs nothing.
+  const ROWS = VALUES.length;
+  const SW = 384;
+  const TW = 128;
+  const RH = 128;
+  function sheet(gold = false) {
+    const [c, g] = canvas(SW + TW, RH * ROWS);
+    VALUES.forEach((v, k) => {
+      const y = (ROWS - 1 - k) * RH; // row k counts up from the bottom, like uv's v
+      const side = chipSide(v, gold);
+      for (let i = 0; i < 3; i++) g.drawImage(side, (i * SW) / 3, y, SW / 3, RH);
+      g.fillStyle = gold ? GILT[0] : COLORS[v][0]; // (round the face too, so blurry mipmaps bleed chip, not black)
+      g.fillRect(SW, y, TW, RH);
+      g.drawImage(chipTop(v, gold), SW, y, TW, RH);
+    });
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
   }
-  // (the gold ones: made the first time you've the touch. The same shader, so nothing to compile)
-  const gilt = {};
-  function goldOf(v) {
-    if (gilt[v]) return gilt[v];
-    const top = new THREE.MeshStandardMaterial({ map: chipTop(v, true), roughness: 0.24, metalness: 0.88 });
-    const side = chipSide(v, true);
-    side.repeat.set(3, 1);
-    return (gilt[v] = [new THREE.MeshStandardMaterial({ map: side, roughness: 0.24, metalness: 0.88 }), top, top]);
-  }
-  const chip = (v, gold = false) => {
-    const m = new THREE.Mesh(chipGeo, gold ? goldOf(v) : mats[v].list);
-    m.castShadow = true;
+  function chipMat(map, more) {
+    const m = clay({ map, ...more });
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = 'attribute float aRow;\n' + sh.vertexShader.replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>\n\tvMapUv.y = ( vMapUv.y + aRow ) / ${ROWS}.0;`
+      );
+    };
+    m.customProgramCacheKey = () => 'rack-chips';
     return m;
-  };
+  }
+  const white = new THREE.Color(1, 1, 1);
+  /** `n` chips in one draw. bottom: they've an underside too (they tumble; on your rack nobody ever sees it). */
+  function chipMesh(mat, n, bottom) {
+    const g = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 36);
+    const [side, top] = g.groups;
+    if (!bottom) g.setIndex(Array.from(g.index.array.subarray(0, side.count + top.count)));
+    g.clearGroups();
+    const uv = g.attributes.uv;
+    const su = SW / (SW + TW);
+    const pad = 2 / RH;
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i);
+      uv.setXY(i, i < 37 * 2 ? u * su : su + u * (1 - su), pad + uv.getY(i) * (1 - 2 * pad)); // (uvs into row 0)
+    }
+    g.setAttribute('aRow', new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage));
+    const im = new THREE.InstancedMesh(g, mat, n);
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.castShadow = true;
+    im.frustumCulled = false; // stacks come and go: a stale bounding sphere mustn't hide them
+    for (let i = 0; i < n; i++) im.setColorAt(i, white); // made now, so the shader never recompiles later
+    im.count = 0;
+    root.add(im);
+    return im;
+  }
+  const atlas = sheet();
+  const clayMat = chipMat(atlas, { roughness: 0.42 });
+
+  // ---------- 🪙 the chips on the felt, and the ones in the air ----------
+  // (a list of them, written out again whenever one's come, gone or moved: a few hundred at the very most)
+  const laid = chipMesh(clayMat, 1024, true);
+  let golden = null; // (made the first time you've the touch)
+  let relay = false;
+  const _m = new THREE.Matrix4();
+  const _q = new THREE.Quaternion();
+  const _e = new THREE.Euler();
+  const _s = new THREE.Vector3();
+  function lay(im, list) {
+    const n = Math.min(list.length, im.instanceMatrix.count);
+    const rows = im.geometry.attributes.aRow;
+    for (let i = 0; i < n; i++) {
+      const c = list[i];
+      im.setMatrixAt(i, _m.compose(c.p, _q.setFromEuler(_e.set(c.rx || 0, c.ry || 0, c.rz || 0)), _s.set(c.s, c.s * c.thin, c.s)));
+      rows.array[i] = c.row;
+    }
+    im.count = n;
+    if (!n) return;
+    for (const [a, size] of [[im.instanceMatrix, 16], [rows, 1]]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, n * size); // (only what's in use goes up, not the thousand there's room for)
+      a.needsUpdate = true;
+    }
+  }
+  function layAll() {
+    relay = false;
+    const plain = [], gold = [];
+    for (const s of spots.values()) (s.gold ? gold : plain).push(...s.chips);
+    for (const g of ghosts.values()) plain.push(...g.chips);
+    for (const f of flights) plain.push(f.c);
+    lay(laid, plain);
+    if (golden) lay(golden, gold);
+  }
+  /** An amount's chips, in piles round [x, z] on the felt. → { chips, top: how high the highest is } */
+  function pileUp(amount, at, ways, s, wobble = 0) {
+    const chips = [];
+    const { thin } = LAID;
+    const up = CHIP_H * s * thin;
+    let top = 0;
+    for (const p of heap(amount, ways)) {
+      p.chips.forEach((v, i) => {
+        const off = () => (Math.random() * 2 - 1) * wobble;
+        chips.push({ row: kindOf(v), s, thin, ry: Math.random() * 6, p: new THREE.Vector3(at[0] + p.x + off(), TABLE_Y + up * (i + 0.5), at[1] + p.z + off()) });
+      });
+      top = Math.max(top, up * p.chips.length);
+    }
+    return { chips, top };
+  }
+  const GHOST_WAYS = [[{ x: 0, z: 0, most: 6 }]];
 
   // ---------- the marks overlay: what you aim at, winners, losers ----------
   const PXU = 64; // overlay pixels per world unit
@@ -223,7 +304,7 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
   root.add(ring);
 
   // ---------- chips on the spots ----------
-  const spots = new Map(); // key -> { group, amount }
+  const spots = new Map(); // key -> { group, amount, chips, top, gold }
   function setSpot(key, amount) {
     const cur = spots.get(key);
     if ((cur?.amount || 0) === amount) return;
@@ -232,29 +313,31 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
       dispose(cur.group);
       spots.delete(key);
     }
+    relay = true;
     if (amount <= 0) return;
     const at = spotOf(key);
     if (!at) return;
-    const g = new THREE.Group();
-    const list = breakdown(amount, 8).reverse(); // biggest on top
     const gold = gilded();
-    list.forEach((v, i) => {
-      const m = chip(v, gold);
-      m.position.set((Math.random() - 0.5) * 0.04, CHIP_H * (i + 0.5), (Math.random() - 0.5) * 0.04);
-      m.rotation.y = Math.random() * 6;
-      g.add(m);
-    });
+    if (gold) goldSet();
+    const { chips, top } = pileUp(amount, at, pilesOn(key), LAID.s, LAID.off);
+    const g = new THREE.Group();
     const label = labelSprite('$' + short(amount), { h: 0.34 });
-    label.position.y = CHIP_H * list.length + 0.32;
+    label.position.y = top + 0.32;
     g.add(label);
     g.position.set(at[0], TABLE_Y, at[1]);
     root.add(g);
-    spots.set(key, { group: g, amount });
-    if (gold) glint(at[0], TABLE_Y + CHIP_H * list.length, at[1]);
+    spots.set(key, { group: g, amount, chips, top, gold });
+    if (gold) glint(at[0], TABLE_Y + top, at[1]);
+  }
+  function goldSet() {
+    if (golden) return;
+    const map = sheet(true);
+    wheel.renderer.initTexture(map);
+    golden = chipMesh(chipMat(map, { roughness: 0.24, metalness: 0.88 }), 1024, true);
   }
   /** You've just got the touch (or lost it): what's on the felt already turns too. */
   function regild() {
-    if (gilded()) for (const v of DENOMS) goldOf(v), wheel.renderer.initTexture(gilt[v][0].map), wheel.renderer.initTexture(gilt[v][1].map);
+    if (gilded()) goldSet();
     for (const [key, { amount }] of [...spots]) setSpot(key, 0), setSpot(key, amount);
   }
   // ✨ …a glint off each as it turns: a handful of stars that swell, turn and go. One draw, none when it's quiet
@@ -318,7 +401,7 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
   }
   // 👯 your friends' chips: their own little stacks round the spot's corners (yours stays in the
   // middle), ringed and tagged in their colour
-  const ghosts = new Map(); // key -> { group, sig }
+  const ghosts = new Map(); // key -> { group, sig, chips }
   const ringGeo = new THREE.TorusGeometry(CHIP_R + 0.03, 0.03, 6, 28);
   const ringMats = new Map(); // a colour -> its material, made once
   function setGhosts(list) {
@@ -329,23 +412,19 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
       root.remove(g.group);
       g.group.traverse((o) => o.isSprite && (o.material.map?.dispose(), o.material.dispose()));
       ghosts.delete(key);
+      relay = true;
     }
     for (const [key, who] of want) {
       const at = spotOf(key);
       if (!at || ghosts.has(key)) continue;
       const group = new THREE.Group();
+      const theirs = [];
       who.slice(0, 4).forEach((p, j) => {
         const a = Math.PI / 4 + (j * Math.PI) / 2;
         const g = new THREE.Group();
         g.position.set(Math.cos(a) * 0.36, 0, Math.sin(a) * 0.36);
-        const coins = breakdown(p.amount, 5).reverse();
-        coins.forEach((v, i) => {
-          const m = chip(v);
-          m.scale.setScalar(0.8);
-          m.position.y = CHIP_H * 0.8 * (i + 0.5);
-          m.rotation.y = i * 1.3;
-          g.add(m);
-        });
+        const { chips, top } = pileUp(p.amount, [at[0] + g.position.x, at[1] + g.position.z], GHOST_WAYS, GHOST);
+        theirs.push(...chips);
         if (!ringMats.has(p.color)) ringMats.set(p.color, new THREE.MeshBasicMaterial({ color: p.color }));
         const ring = new THREE.Mesh(ringGeo, ringMats.get(p.color));
         ring.rotation.x = -Math.PI / 2;
@@ -353,30 +432,30 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
         ring.position.y = 0.02;
         g.add(ring);
         const tag = labelSprite((Array.from(p.name)[0] || '?') + ' $' + short(p.amount), { h: 0.26, color: p.color });
-        tag.position.y = CHIP_H * 0.8 * coins.length + 0.24;
+        tag.position.y = top + 0.24;
         g.add(tag);
         group.add(g);
       });
       group.position.set(at[0], TABLE_Y, at[1]);
       root.add(group);
-      ghosts.set(key, { group, sig: JSON.stringify(who) });
+      ghosts.set(key, { group, sig: JSON.stringify(who), chips: theirs });
+      relay = true;
     }
   }
 
   const spotPos = (key) => {
     const at = spotOf(key);
     if (!at) return null;
-    const n = spots.get(key)?.group.children.length || 1;
-    return new THREE.Vector3(at[0], TABLE_Y + CHIP_H * n, at[1]);
+    return new THREE.Vector3(at[0], TABLE_Y + (spots.get(key)?.top || 0) + CHIP_H * LAID.s, at[1]);
   };
 
   // ---------- your rack: a stack per chip value, click one to bet with it ----------
   // Every chip on the rail is one InstancedMesh, so all six stacks stand side by side for one
-  // draw call however rich you are. Each chip finds its colour by its row in a little atlas.
+  // draw call however rich you are. Each chip finds its colour by its row in the atlas (sheet()).
   const rack = {};
   const tray = new THREE.Mesh(
     new THREE.BoxGeometry(DENOMS.length * RACK_DX + 0.4, 0.12, 1.0),
-    new THREE.MeshStandardMaterial({ color: 0x2b1409, roughness: 0.35, metalness: 0.1 })
+    finish('wood', { repeat: [(DENOMS.length * RACK_DX + 0.4) / 14, 1 / 14], rough: 0.3 }) // (the wheel's own walnut)
   );
   tray.position.set(RACK_X0 + ((DENOMS.length - 1) * RACK_DX) / 2, TABLE_Y + 0.06, RACK_Z);
   tray.receiveShadow = tray.castShadow = true;
@@ -389,55 +468,10 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
   root.add(selRing);
 
   const ORDER = [...DENOMS].reverse(); // $1 on the left … $1k on the right
-  const ROWS = ORDER.length;
-  const SW = 384; // a row of the atlas: the chip's edge (three times round), then its face
-  const TW = 128;
-  const RH = 128;
-  const atlas = (() => {
-    const [c, g] = canvas(SW + TW, RH * ROWS);
-    ORDER.forEach((v, k) => {
-      const y = (ROWS - 1 - k) * RH; // row k counts up from the bottom, like uv's v
-      for (let i = 0; i < 3; i++) g.drawImage(mats[v].sideTex.image, (i * SW) / 3, y, SW / 3, RH);
-      g.fillStyle = COLORS[v][0]; // (round the face too, so blurry mipmaps bleed chip, not black)
-      g.fillRect(SW, y, TW, RH);
-      g.drawImage(mats[v].top.map.image, SW, y, TW, RH);
-    });
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  })();
-  // one chip: its edge and its face (no bottom, it sits on the chip below), uvs into row 0
-  const rackGeo = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 36);
-  {
-    const [side, top] = rackGeo.groups;
-    rackGeo.setIndex(Array.from(rackGeo.index.array.subarray(0, side.count + top.count)));
-    rackGeo.clearGroups();
-    const uv = rackGeo.attributes.uv;
-    const su = SW / (SW + TW);
-    const pad = 2 / RH;
-    for (let i = 0; i < uv.count; i++) {
-      const u = uv.getX(i);
-      uv.setXY(i, i < 37 * 2 ? u * su : su + u * (1 - su), pad + uv.getY(i) * (1 - 2 * pad));
-    }
-  }
-  const MAX_CHIPS = ROWS * RACK_MAX;
-  const rowOf = new THREE.InstancedBufferAttribute(new Float32Array(MAX_CHIPS), 1);
-  rackGeo.setAttribute('aRow', rowOf);
-  const rackMat = new THREE.MeshStandardMaterial({ map: atlas, roughness: 0.42 });
-  rackMat.onBeforeCompile = (sh) => {
-    sh.vertexShader = 'attribute float aRow;\n' + sh.vertexShader.replace(
-      '#include <uv_vertex>',
-      `#include <uv_vertex>\n\tvMapUv.y = ( vMapUv.y + aRow ) / ${ROWS}.0;`
-    );
-  };
-  rackMat.customProgramCacheKey = () => 'rack-chips';
-  const rackChips = new THREE.InstancedMesh(rackGeo, rackMat, MAX_CHIPS);
-  rackChips.castShadow = true;
-  rackChips.frustumCulled = false; // stacks come and go: a stale bounding sphere mustn't hide them
+  const MAX_CHIPS = ORDER.length * RACK_MAX;
+  const rackChips = chipMesh(clayMat, MAX_CHIPS, false);
+  const rowOf = rackChips.geometry.attributes.aRow;
   const tint = new THREE.Color(1, 1, 1);
-  for (let i = 0; i < MAX_CHIPS; i++) rackChips.setColorAt(i, tint); // made now, so the shader never recompiles later
-  rackChips.count = 0;
-  root.add(rackChips);
   // a hand-stacked look: every chip a hair off centre and turned a little (the same every time)
   const wobX = new Float32Array(RACK_MAX);
   const wobZ = new Float32Array(RACK_MAX);
@@ -492,7 +526,7 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
         r.empty = empty;
         tint.setScalar(empty ? 0.45 : 1);
         for (let i = 0; i < n; i++) {
-          rowOf.array[slot + i] = r.k;
+          rowOf.array[slot + i] = kindOf(v);
           rackChips.setColorAt(slot + i, tint);
         }
         placeStack(r);
@@ -517,7 +551,7 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
     }
   }
   const rackTop = (v) => {
-    const r = rack[v] || rack[1];
+    const r = rack[v] || rack[v > 1000 ? 1000 : 1]; // (the high ones come out of your thousands)
     return new THREE.Vector3(r.x, TABLE_Y + 0.12 + CHIP_H * Math.max(1, r.n), RACK_Z);
   };
 
@@ -603,14 +637,16 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
 
   // ---------- flying chips ----------
   const flights = [];
+  // (what's off your rack is as big, and as thick, as what's on it)
+  const sizeAt = (p) => (p.z > RACK_Z - 0.6 ? 1 : LAID.s);
+  const thinAt = (p) => (p.z > RACK_Z - 0.6 ? 1 : LAID.thin);
   function fly(a, b, denom, { fade = false } = {}) {
     return new Promise((resolve) => {
-      const m = chip(DENOMS.includes(denom) ? denom : 1);
-      m.position.copy(a);
-      root.add(m);
+      const c = { row: kindOf(denom), p: a.clone(), s: sizeAt(a), thin: thinAt(a) };
+      relay = true;
       const dist = a.distanceTo(b);
       flights.push({
-        m, a: a.clone(), b: b.clone(), fade, resolve,
+        c, a: a.clone(), b: b.clone(), fade, resolve,
         start: performance.now(),
         dur: 380 + Math.min(320, dist * 22),
         h: 0.8 + Math.min(3, dist * 0.18),
@@ -658,17 +694,21 @@ export function createTable3d({ wheel, has, buttons, gilded = () => false }) {
       const f = flights[i];
       const k = Math.min(1, (now - f.start) / f.dur);
       const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-      f.m.position.lerpVectors(f.a, f.b, e);
-      f.m.position.y += Math.sin(Math.PI * e) * f.h;
-      f.m.rotation.x = f.spin * e;
-      f.m.rotation.z = f.spin * 0.4 * e;
-      if (f.fade) f.m.scale.setScalar(k < 0.6 ? 1 : Math.max(0.01, 1 - (k - 0.6) / 0.4));
+      const { c } = f;
+      c.p.lerpVectors(f.a, f.b, e);
+      c.p.y += Math.sin(Math.PI * e) * f.h;
+      c.rx = f.spin * e;
+      c.rz = f.spin * 0.4 * e;
+      c.s = sizeAt(f.a) + (sizeAt(f.b) - sizeAt(f.a)) * e;
+      c.thin = thinAt(f.a) + (thinAt(f.b) - thinAt(f.a)) * e;
+      if (f.fade) c.s *= k < 0.6 ? 1 : Math.max(0.01, 1 - (k - 0.6) / 0.4);
+      relay = true;
       if (k >= 1) {
-        root.remove(f.m);
         flights.splice(i, 1);
         f.resolve();
       }
     }
+    if (relay) layAll();
     // rack: lift the chip you're betting with, wobble the one you aim at (only the stacks that
     // actually moved get their chips rewritten)
     let lifted = false;

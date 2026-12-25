@@ -23,6 +23,7 @@ import { myTurn, roomToMake, leaveLine, handedOver } from './compile.js';
 import { VIP, vipPoint, HALL, BAR_CARD, VIP_ROOM, VIP_SERVICE } from './floorplan.js';
 import { TABLE_Y } from './layout.js';
 import { finish, tileUV } from './decor3d.js';
+import { castStill } from './shadows3d.js';
 import { SETLIST, nameOf, tempoOf } from './songbook.js';
 import { Taps, fold } from './beat.js';
 import { OwnSong, clock } from './ownsong.js';
@@ -320,7 +321,7 @@ export function createVip({ wheel, route, waiter, sound, music, musicOn, toast, 
   const rightTex = texOf(rc);
   const leftTex = texOf(lc);
   const pageGeo = new THREE.PlaneGeometry(PAGE_W, PAGE_H);
-  const right = new THREE.Mesh(pageGeo, new THREE.MeshBasicMaterial({ map: rightTex, toneMapped: false }));
+  const right = new THREE.Mesh(pageGeo, new THREE.MeshBasicMaterial({ userData: { shine: 0 }, map: rightTex, toneMapped: false }));
   right.position.set(PAGE_W / 2 + 0.02, 0, 0);
   book.add(right);
   const hinge = new THREE.Group();
@@ -333,7 +334,7 @@ export function createVip({ wheel, route, waiter, sound, music, musicOn, toast, 
   const front = new THREE.Mesh(new THREE.PlaneGeometry(PAGE_W + 0.1, PAGE_H + 0.12), new THREE.MeshStandardMaterial({ map: crestTex, roughness: 0.5 }));
   front.position.set(PAGE_W / 2 + 0.06, 0, 0.044);
   hinge.add(front);
-  const left = new THREE.Mesh(pageGeo, new THREE.MeshBasicMaterial({ map: leftTex, toneMapped: false }));
+  const left = new THREE.Mesh(pageGeo, new THREE.MeshBasicMaterial({ userData: { shine: 0 }, map: leftTex, toneMapped: false }));
   left.rotation.y = Math.PI; // (it faces the right page while the menu's shut, and you once it's open)
   left.position.set(PAGE_W / 2 + 0.02, 0, -0.003);
   hinge.add(left);
@@ -994,7 +995,9 @@ export function createVip({ wheel, route, waiter, sound, music, musicOn, toast, 
     // the dance floor: black glass, a ring of LEDs round it
     lounge.add(new THREE.Mesh(new THREE.CircleGeometry(VIP.r, 56).rotateX(-Math.PI / 2).translate(mid.x, 0.06, mid.z), lacquer));
     // the sofa, curled round behind you: a deep velvet seat and a tall curved back, piped in gold
-    lounge.add(new THREE.Mesh(tileUV(mergeGeometries([slab(sector(2.6, 6.3, from - 3, to + 3), 3.2), slab(sector(5.9, 6.8, from - 3, to + 3), 9.4)]), 'velvet'), velvet));
+    const sofa = tileUV(mergeGeometries([slab(sector(2.6, 6.3, from - 3, to + 3), 3.2), slab(sector(5.9, 6.8, from - 3, to + 3), 9.4)]), 'velvet');
+    lounge.add(new THREE.Mesh(sofa, velvet));
+    castStill(sofa.clone().translate(VIP.x, FLOOR, VIP.z)); // (its shadow: shadows3d.js)
     lounge.add(new THREE.Mesh(slab(sector(5.8, 6.9, from - 3.5, to + 3.5), 0.3, 9.7, 0.08), gold));
     // the side table at your right hand: a brass pedestal, a marble top, the ice bucket (and what's in it)
     const tableGeo = mergeGeometries([

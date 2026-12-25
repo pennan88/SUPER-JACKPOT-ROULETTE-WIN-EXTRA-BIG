@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bitmaps, hdri } from './scans.js';
+import { SHEET, surface } from './surface3d.js';
 
 const TAU = Math.PI * 2;
 export const WAIN = 10; // the wood panelling, floor to dado rail (about a metre)
@@ -514,6 +515,8 @@ const SCAN = {
   brick: { scan: 'brick', rough: 0.9, bumps: 1.1, paint: 'brick' },
   concrete: { scan: 'concrete', rough: 0.88, bumps: 1, paint: 'concrete' },
 };
+/** …and how each of them wears (surface3d.js). */
+export const WEARS = { carpet: 'cloth', paper: 'cloth', panel: 'wood', wood: 'wood', marble: 'stone', stone: 'stone', leather: 'leather', velvet: 'cloth', tile: 'wall', quarry: 'stone', planks: 'wood', brick: 'wall', concrete: 'wall' };
 const stand = (s) => () => (s.paint ? painted(s.paint) : flat(s.color));
 /**
  * A photographed finish (SCAN) as a material of its own. repeat: how many repeats a unit of uv is
@@ -542,7 +545,7 @@ export function finish(key, { repeat = 1, offset = null, rough, env, color } = {
   // (one map for both: three reads the shade from R and the shine from G)
   m.roughnessMap = m.aoMap = scanTex(bumpOf + '_orm' + ext, { srgb: false, repeat: r.map((v) => v * fine), offset, stand: () => STAND_IN.orm, aniso });
   m.aoMapIntensity = 0.8;
-  return m;
+  return surface(m, WEARS[key], { much: key === 'paper' || key === 'tile' ? 0.6 : 1 });
 }
 /**
  * The photographed finishes all share one shader (a scan, its bumps, its shine and its shade). This
@@ -565,7 +568,7 @@ const MAKE = {
   panel: () => finish('panel'),
   wood: () => finish('wood'),
   gold: () => std({ color: 0xd9ab52, metalness: 1, roughness: 0.28 }),
-  iron: () => std({ color: 0x1c1714, metalness: 0.6, roughness: 0.5 }),
+  iron: () => surface(std({ color: 0x1c1714, metalness: 0.6, roughness: 0.5 }), 'metal'),
   marble: () => finish('marble'),
   leather: () => finish('leather'),
   velvet: () => finish('velvet'),
@@ -580,24 +583,28 @@ const MAKE = {
   coffer: () => std({ map: texture('coffer'), emissiveMap: texture('cofferGlow'), emissive: 0xffd9a8, emissiveIntensity: 1.1, roughness: 0.7 }),
   // the kitchen's: a hung ceiling with its light panels on, and stainless (the gold's own shader, both the coffers' and it)
   hungceil: () => std({ map: texture('hungceil'), emissiveMap: texture('hungceilGlow'), emissive: 0xf2f7ff, emissiveIntensity: 1.1, roughness: 0.7 }),
-  steel: () => std({ color: 0xc3c8cc, metalness: 1, roughness: 0.24 }),
-  mirror: () => std({ color: 0x2c2428, metalness: 1, roughness: 0.1 }),
-  trunk: () => std({ color: 0x4a3420, roughness: 0.9 }),
-  barrel: () => std({ color: 0x6a3e1c, roughness: 0.7 }),
+  steel: () => surface(std({ color: 0xc3c8cc, metalness: 1, roughness: 0.24 }), 'metal', { much: SHEET }), // (a bench, a fridge, a hood: big flat sheets)
+  mirror: () => surface(std({ color: 0x2c2428, metalness: 1, roughness: 0.1 }), 'glass', { much: 0.7 }),
+  trunk: () => surface(std({ color: 0x4a3420, roughness: 0.9 }), 'wood'),
+  barrel: () => surface(std({ color: 0x6a3e1c, roughness: 0.7 }), 'wood'),
   leaf: () => std({ color: 0x2c6a2a, roughness: 0.6 }),
   // the slot banks' black lacquer: end caps, spines, the carousel's tower
-  lacquer: () => std({ color: 0x15111c, metalness: 0.55, roughness: 0.28 }),
+  lacquer: () => surface(std({ color: 0x15111c, metalness: 0.55, roughness: 0.28 }), 'metal', { much: 0.7 }),
   // painted things in many colours, lit like anything else (chips in a tray): colour per vertex
   paint: () => std({ vertexColors: true, roughness: 0.45 }),
   // things that shine by themselves: bulbs, neon, lamp shades (their colour is per vertex)
   lamp: () => new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+  // …and the ones that glow the most (picture3d.js): a flame in a lantern, a bare bulb you see from far off
+  lantern: () => new THREE.MeshBasicMaterial({ userData: { shine: 5 }, vertexColors: true, toneMapped: false }),
+  bulb: () => new THREE.MeshBasicMaterial({ userData: { shine: 6 }, vertexColors: true, toneMapped: false }),
   // the light they throw: soft additive glows painted on walls, under shelves
   glow: () => new THREE.MeshBasicMaterial({ map: texture('glow'), vertexColors: true, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
   // instanced
-  bottle: () => std({ roughness: 0.1, metalness: 0.25 }),
+  // (what's in it lights up when there's a lamp behind it)
+  bottle: () => surface(std({ roughness: 0.1, metalness: 0.25 }), null, { rim: 2, soft: 0.5 }),
   drop: () => std({ color: 0xfff6e0, emissive: 0xffd890, emissiveIntensity: 0.8, metalness: 0.2, roughness: 0.05 }),
 };
-const COLORED = new Set(['lamp', 'glow', 'paint']);
+const COLORED = new Set(['lamp', 'lantern', 'bulb', 'glow', 'paint']);
 // how many units one repeat of each painting covers: [u, v, u offset, v offset]
 const UV = {
   paper: [16, 16],
@@ -839,7 +846,7 @@ export function wallRun(kit, { ax, az, bx, bz, floor, h, n, theme, gaps = [], do
       } else {
         slab('iron', m - 0.1, m + 0.1, 20.6, 21, F, 0.9);
         slab('iron', m - 0.75, m + 0.75, 20.3, 20.8, F + 0.3, 1.5);
-        slab('lamp', m - 0.5, m + 0.5, 18.4, 20.3, F + 0.55, 0.95, 0xffa040);
+        slab('lantern', m - 0.5, m + 0.5, 18.4, 20.3, F + 0.55, 0.95, 0xffa040);
         slab('iron', m - 0.7, m + 0.7, 18.0, 18.4, F + 0.35, 1.35);
         glowAt(m, 19.4, 11, 0xff8a30);
       }
@@ -969,15 +976,17 @@ export function backBar(kit, m, width, { glow = 0x6a3a10 } = {}) {
   kit.add('glow', g, glow, m);
 }
 
-/** The bar's counter: panelled front, marble top, a leather bumper and a brass foot rail. m: +z towards the drinkers. */
-export function barCounter(kit, m, width) {
+/** The bar's counter: panelled front, marble top, a leather bumper and a brass foot rail. m: +z towards the drinkers.
+ *  top, lip, rim, foot: how long the marble, the bumper, the brass under them and the foot rail are, where
+ *  it meets another one round a corner (hall3d.js: the island). */
+export function barCounter(kit, m, width, { top = width + 1, lip = width + 1, rim = width + 1.2, foot = width - 1 } = {}) {
   const B = (key, w, h, d, x, y, z) => kit.box(key, w, h, d, x, y, z, undefined, m);
   B('wood', width, 1.2, 2.6, 0, 0.6, 0);
   B('panel', width, 8.8, 2.4, 0, 5.6, 0);
-  B('marble', width + 1, 0.6, 3.8, 0, 10.3, 0.3);
-  B('leather', width + 1, 0.9, 0.9, 0, 10.2, 2.4);
-  B('gold', width + 1.2, 0.18, 4.0, 0, 9.95, 0.3);
-  kit.add('gold', new THREE.CylinderGeometry(0.22, 0.22, width - 1, 10).rotateZ(Math.PI / 2).translate(0, 1.6, 2.2), undefined, m);
+  B('marble', top, 0.6, 3.8, 0, 10.3, 0.3);
+  B('leather', lip, 0.9, 0.9, 0, 10.2, 2.4);
+  B('gold', rim, 0.18, 4.0, 0, 9.95, 0.3);
+  kit.add('gold', new THREE.CylinderGeometry(0.22, 0.22, foot, 10).rotateZ(Math.PI / 2).translate(0, 1.6, 2.2), undefined, m);
   for (let x = -width / 2 + 1; x <= width / 2 - 1; x += 6) kit.add('gold', new THREE.CylinderGeometry(0.12, 0.12, 1.2, 6).rotateX(Math.PI / 2).translate(x, 1.6, 1.6), undefined, m);
 }
 
